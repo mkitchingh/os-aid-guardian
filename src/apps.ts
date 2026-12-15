@@ -1,0 +1,54 @@
+// The DIY apps Guardian supports. Each user's repo is recognized by the numeric
+// ID of the upstream repo it was forked from, which survives upstream renames.
+
+export interface AppConfig {
+  key: "trio" | "loop" | "loopfollow";
+  name: string;
+  upstreamId: number;
+  upstream: string;
+  workflowFile: string;
+  // The fork's own weekly schedule, in UTC. Guardian checks after it.
+  slot: { weekday: number; hour: number; minute: number }; // weekday: 0 = Sunday
+  buildJob: string;
+}
+
+export const APPS: AppConfig[] = [
+  {
+    key: "trio",
+    name: "Trio",
+    upstreamId: 766196692,
+    upstream: "nightscout/Trio",
+    workflowFile: "build_trio.yml",
+    slot: { weekday: 0, hour: 6, minute: 43 },
+    buildJob: "Build",
+  },
+  {
+    key: "loop",
+    name: "Loop",
+    upstreamId: 197956863,
+    upstream: "LoopKit/LoopWorkspace",
+    workflowFile: "build_loop.yml",
+    slot: { weekday: 0, hour: 7, minute: 33 },
+    buildJob: "Build",
+  },
+  {
+    key: "loopfollow",
+    name: "LoopFollow",
+    upstreamId: 269483437,
+    upstream: "loopandlearn/LoopFollow",
+    workflowFile: "build_LoopFollow.yml",
+    slot: { weekday: 0, hour: 10, minute: 17 },
+    buildJob: "Build",
+  },
+];
+
+export function appByKey(key: string): AppConfig | undefined {
+  return APPS.find((a) => a.key === key);
+}
+
+// A repo's "source" is the root of its fork network. A fork of a fork still
+// points at the original upstream.
+export function recognize(repo: { source?: { id: number } | null; parent?: { id: number } | null }): AppConfig | undefined {
+  const rootId = repo.source?.id ?? repo.parent?.id;
+  return APPS.find((a) => a.upstreamId === rootId);
+}

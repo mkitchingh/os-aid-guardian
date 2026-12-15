@@ -1,0 +1,339 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { APPS } from "../src/apps";
+import { Engine, initialState, publicStatus, type Client, type RepoState } from "../src/engine";
+import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
+import { DAY, MINUTE } from "../src/time";
+import { job, run } from "./decide.test";
+
+const utc = (s: string) => Date.parse(s + "Z");
+const trio = APPS.find((a) => a.key === "trio")!;
+const FULL = "family-org/Trio";
+
+class FakeGitHub implements Client {
+  repo: Repo = { id: 77, full_name: FULL, default_branch: "main", archived: false, disabled: false, fork: true, owner: { login: "family-org" }, source: { id: 766196692, full_name: "nightscout/Trio" } };
+  workflow: Workflow = { id: 9, path: ".github/workflows/build_trio.yml", state: "disabled_manually" };
+  runs: Run[] = [];
+  jobs = new Map<number, Job[]>();
+  vars: Record<string, string> = {};
+  varsError: Error | null = null;
+  ahead = 0;
+  dispatchReturns: number | null = 500;
+  dispatchCreatesRun = true;
+  repoError: Error | null = null;
+  calls: string[] = [];
+  clock: () => number = () => 0;
+
+  async getRepo() {
+    this.calls.push("getRepo");
+    if (this.repoError) throw this.repoError;
+    return this.repo;
+  }
+  async getWorkflow() {
+    this.calls.push("getWorkflow");
+    return this.workflow;
+  }
+  async listRuns() {
+    this.calls.push("listRuns");
+    return [...this.runs];
+  }
+  async getRun(_f: string, id: number) {
+    this.calls.push(`getRun ${id}`);
+    const r = this.runs.find((x) => x.id === id);
+    if (!r) throw new GitHubError(404, "run", "nope");
+    return r;
+  }
+  async listJobs(_f: string, id: number) {
+    this.calls.push(`listJobs ${id}`);
+    return this.jobs.get(id) ?? [];
+  }
+  async getVariable(_f: string, name: string) {
+    if (this.varsError) throw this.varsError;
+    return this.vars[name] ?? null;
+  }
+  async upstreamAhead() {
+    this.calls.push("compare");
+    return this.ahead;
+  }
+  async enableWorkflow() {
+    this.calls.push("enable");
+    this.workflow = { ...this.workflow, state: "active" };
+  }
+  async dispatch() {
+    this.calls.push("dispatch");
+    if (this.dispatchCreatesRun) {
+      const id = this.dispatchReturns ?? 501;
+      this.runs.unshift(run({ id, status: "queued", conclusion: null, created_at: new Date(this.clock()).toISOString(), html_url: `https://gh/runs/${id}` }));
+    }
+    return this.dispatchReturns;
+  }
+  async rerunFailedJobs(_f: string, id: number) {
+    this.calls.push(`rerun ${id}`);
+    const r = this.runs.find((x) => x.id === id)!;
+    r.status = "queued";
+    r.conclusion = null;
+  }
+  mutations() {
+    return this.calls.filter((c) => c === "enable" || c === "dispatch" || c.startsWith("rerun"));
+  }
+}
+
+let now: number;
+let gh: FakeGitHub;
+const engine = () => {
+  const e = new Engine({ now: () => now, client: async () => gh, sleep: async () => {} });
+  return e;
+};
+function state(mode: "dry" | "live" = "live", over: Partial<RepoState> = {}): RepoState {
+  return { ...initialState({ repoId: 77, fullName: FULL, installationId: 1, app: trio, check: { weekday: 0, hour: 8, minute: 43 }, offsetMinutes: 0, mode, now: now - DAY }), ...over };
+}
+const kinds = (e: Engine) => e.events.map((x) => x.kind);
+
+beforeEach(() => {
+  gh = new FakeGitHub();
+  gh.clock = () => now;
+});
+
+describe("weekly check", () => {
+  it("does nothing on a week with nothing due", async () => {
+    now = utc("2026-12-20T08:43:00");
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["not_due"]);
+    expect(gh.mutations()).toEqual([]);
+    expect(s.nextAt).toBe(utc("2026-12-27T08:43:00"));
+    expect(publicStatus(s)).toBe("protected");
+  });
+
+  it("on the monthly Sunday enables the disabled workflow, starts the build, and follows it to TestFlight", async () => {
+    now = utc("2027-01-10T08:43:00");
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(kinds(e)).toEqual(["enabled", "dispatched"]);
+    expect(s.phase).toBe("following");
+    expect(s.nextAt).toBe(now + 15 * MINUTE);
+
+    // Still running 15 minutes later.
+    now += 15 * MINUTE;
+    gh.runs[0]!.status = "in_progress";
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.phase).toBe("following");
+
+    // Finished.
+    now += 60 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [job()]);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["built"]);
+    expect(s.lastUploadAt).toBe(now);
+    expect(s.phase).toBe("idle");
+    expect(s.nextAt).toBe(utc("2027-01-17T08:43:00"));
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+  });
+
+  it("builds when upstream has new commits", async () => {
+    now = utc("2026-12-20T08:43:00");
+    gh.ahead = 2;
+    gh.workflow.state = "active";
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["dispatch"]);
+    expect(s.phase).toBe("following");
+  });
+
+  it("in dry-run mode only says what it would do", async () => {
+    now = utc("2027-01-10T08:43:00");
+    const e = engine();
+    const s = await e.wake(state("dry", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["would_enable", "would_dispatch"]);
+    expect(gh.mutations()).toEqual([]);
+    expect(s.phase).toBe("idle");
+  });
+
+  it("honors SCHEDULED_BUILD=false set in the fork", async () => {
+    now = utc("2027-01-10T08:43:00");
+    gh.vars.SCHEDULED_BUILD = "false";
+    const e = engine();
+    await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(kinds(e)).toEqual(["not_due"]);
+  });
+
+  it("does not compare with upstream when SCHEDULED_SYNC=false", async () => {
+    now = utc("2026-12-20T08:43:00");
+    gh.vars.SCHEDULED_SYNC = "false";
+    gh.ahead = 9;
+    const e = engine();
+    await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.calls).not.toContain("compare");
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("uses defaults and says so when the fork's settings cannot be read", async () => {
+    now = utc("2027-01-10T08:43:00");
+    gh.varsError = new GitHubError(403, "vars", "Resource not accessible by integration");
+    const e = engine();
+    await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toContain("settings_unreadable");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+  });
+
+  it("follows a run the fork's own schedule started instead of starting another", async () => {
+    now = utc("2027-01-10T08:50:00");
+    gh.runs = [run({ id: 42, event: "schedule", status: "in_progress", conclusion: null, created_at: "2027-01-10T06:43:30Z" })];
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(s.phase).toBe("following");
+    expect(s.run?.id).toBe(42);
+    expect(s.run?.startedBy).toBe("fork");
+  });
+
+  it("learns the last upload date from history on its first check", async () => {
+    now = utc("2026-12-20T08:43:00");
+    gh.runs = [run({ id: 40, created_at: "2026-12-13T16:32:00Z", updated_at: "2026-12-14T00:54:00Z" })];
+    gh.jobs.set(40, [job()]);
+    const e = engine();
+    const s = await e.wake(state("live", { nextAt: now }), "alarm");
+    expect(s.lastUploadAt).toBe(utc("2026-12-14T00:54:00"));
+  });
+
+  it("catches up a missed monthly build", async () => {
+    now = utc("2027-01-24T08:43:00");
+    gh.workflow.state = "active";
+    const e = engine();
+    await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["dispatch"]);
+    expect(e.events.find((x) => x.kind === "dispatched")?.detail).toContain("monthly_overdue");
+  });
+});
+
+describe("runner recovery", () => {
+  async function startedBuild(): Promise<RepoState> {
+    now = utc("2027-01-10T08:43:00");
+    return engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+  }
+  function failNoRunner() {
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ name: "Check certificates / Create Certificates", conclusion: "cancelled", runner_name: null, steps: [] })]);
+  }
+
+  it("waits 30 minutes, re-enables if GitHub disabled it again, and reruns only the failed jobs", async () => {
+    let s = await startedBuild();
+    now += 20 * MINUTE;
+    failNoRunner();
+    let e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["runner_start"]);
+    expect(s.phase).toBe("retry_wait");
+    expect(s.nextAt).toBe(now + 30 * MINUTE);
+
+    gh.workflow.state = "disabled_manually"; // GitHub disabled it again meanwhile
+    now = s.nextAt;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch", "enable", "rerun 500"]);
+    expect(s.phase).toBe("following");
+    expect(s.run?.retries).toBe(1);
+  });
+
+  it("stops after 3 reruns and asks for attention", async () => {
+    let s = await startedBuild();
+    for (const delay of [30, 60, 120]) {
+      now += 20 * MINUTE;
+      failNoRunner();
+      s = await engine().wake(s, "alarm");
+      expect(s.nextAt - now).toBe(delay * MINUTE);
+      now = s.nextAt;
+      s = await engine().wake(s, "alarm");
+    }
+    now += 20 * MINUTE;
+    failNoRunner();
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["runner_retries_exhausted"]);
+    expect(publicStatus(s)).toBe("attention");
+    expect(gh.mutations().filter((m) => m.startsWith("rerun"))).toHaveLength(3);
+  });
+
+  it("never retries a real build failure", async () => {
+    let s = await startedBuild();
+    now += 40 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ conclusion: "failure", steps: [{ name: "Fastlane Build & Archive", conclusion: "failure" }] })]);
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["build_failed"]);
+    expect(publicStatus(s)).toBe("attention");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+  });
+
+  it("flags a build stuck for more than 10 hours", async () => {
+    let s = await startedBuild();
+    now += 11 * 60 * MINUTE;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["stuck"]);
+    expect(publicStatus(s)).toBe("attention");
+  });
+});
+
+describe("safety", () => {
+  it("never sends a second dispatch when the first run cannot be confirmed", async () => {
+    now = utc("2027-01-10T08:43:00");
+    gh.dispatchReturns = null;
+    gh.dispatchCreatesRun = false;
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(kinds(e)).toContain("dispatch_unconfirmed");
+    expect(publicStatus(s)).toBe("attention");
+  });
+
+  it("finds the run when GitHub does not return its ID", async () => {
+    now = utc("2027-01-10T08:43:00");
+    gh.dispatchReturns = null;
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(s.run?.id).toBe(501);
+    expect(s.phase).toBe("following");
+  });
+
+  it("reports lost access instead of crashing", async () => {
+    now = utc("2026-12-20T08:43:00");
+    gh.repoError = new GitHubError(404, "/repos/x", "Not Found");
+    const e = engine();
+    const s = await e.wake(state("live", { nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["access_lost"]);
+    expect(publicStatus(s)).toBe("attention");
+  });
+
+  it("keeps the schedule when woken early", async () => {
+    now = utc("2026-12-16T10:00:00");
+    const s0 = state("live", { nextAt: utc("2026-12-20T08:43:00") });
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(gh.calls).toEqual([]);
+    expect(s.nextAt).toBe(s0.nextAt);
+  });
+
+  it("does nothing while paused", async () => {
+    now = utc("2027-01-10T08:43:00");
+    const s = await engine().wake(state("live", { paused: true, nextAt: now }), "alarm");
+    expect(gh.calls).toEqual([]);
+    expect(publicStatus(s)).toBe("paused");
+  });
+
+  it("warns 20 days before the TestFlight build expires, once", async () => {
+    now = utc("2027-02-21T08:43:00");
+    const up = now - 71 * DAY;
+    gh.workflow.state = "active";
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: up, nextAt: now }), "alarm");
+    // 71 days old is also past the 35-day catch-up, so it starts a build too.
+    expect(kinds(e)).toContain("expiry_warning");
+    expect(gh.mutations()).toEqual(["dispatch"]);
+  });
+});

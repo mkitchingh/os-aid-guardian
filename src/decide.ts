@@ -1,0 +1,81 @@
+import type { Job, Run } from "./github";
+import { DAY, inMonthlyWindow } from "./time";
+
+export type RunVerdict =
+  | "running" // still queued or in progress
+  | "built" // the build job succeeded, so the TestFlight upload step ran
+  | "nothing_due" // a scheduled run cancelled itself because nothing needed building
+  | "runner_start" // no runner was ever assigned; safe to rerun
+  | "failed"; // anything else: needs a person
+
+const FAILED = new Set(["failure", "cancelled", "timed_out"]);
+
+function isBuildJob(job: Job, buildJob: string): boolean {
+  return job.name.toLowerCase() === buildJob.toLowerCase();
+}
+
+// A job that failed without ever getting a hosted macOS runner: no runner name,
+// no steps, and it asked for a macOS or Xcode image.
+export function neverStarted(job: Job): boolean {
+  return (
+    FAILED.has(job.conclusion ?? "") &&
+    !job.runner_name &&
+    (job.steps?.length ?? 0) === 0 &&
+    job.labels.some((l) => /macos|xcode/i.test(l))
+  );
+}
+
+export function classifyRun(run: Run, jobs: Job[], buildJob: string): RunVerdict {
+  if (run.status !== "completed") return "running";
+  const build = jobs.find((j) => isBuildJob(j, buildJob));
+  if (run.conclusion === "success") return build?.conclusion === "success" ? "built" : "nothing_due";
+  const failed = jobs.filter((j) => FAILED.has(j.conclusion ?? ""));
+  if (failed.length > 0 && failed.every(neverStarted)) return "runner_start";
+  if (run.conclusion === "cancelled" && run.event === "schedule" && (!build || build.conclusion === "skipped")) {
+    return "nothing_due";
+  }
+  return "failed";
+}
+
+export interface ForkSettings {
+  scheduledSync: string | null; // value of SCHEDULED_SYNC, if set
+  scheduledBuild: string | null; // value of SCHEDULED_BUILD, if set
+}
+
+export interface DueInput {
+  slotAt: number; // the scheduled check time this decision is for
+  now: number;
+  lastUploadAt: number | null;
+  upstreamAhead: number | null; // null when not checked
+  settings: ForkSettings;
+}
+
+export type DueReason = "monthly" | "monthly_overdue" | "upstream_updates";
+
+// Mirrors the fork's own rule ("build if the monthly window or new upstream
+// commits"), honoring the fork's opt-outs. A missed monthly build is caught up
+// once the last upload is 35 days old.
+export function buildDue(i: DueInput): DueReason | null {
+  const monthlyOn = i.settings.scheduledBuild !== "false";
+  const syncOn = i.settings.scheduledSync !== "false";
+  if (monthlyOn && inMonthlyWindow(i.slotAt)) return "monthly";
+  if (monthlyOn && i.lastUploadAt !== null && i.now - i.lastUploadAt >= 35 * DAY) return "monthly_overdue";
+  if (syncOn && (i.upstreamAhead ?? 0) > 0) return "upstream_updates";
+  return null;
+}
+
+export const LOOKBACK_MS = 6 * 60 * 60_000;
+
+// The most recent run on the branch inside the lookback window, if any.
+export function recentRun(runs: Run[], branch: string, now: number): Run | undefined {
+  return runs
+    .filter((r) => r.head_branch === branch && now - Date.parse(r.created_at) <= LOOKBACK_MS)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+}
+
+export const RETRY_DELAYS_MIN = [30, 60, 120];
+export const TESTFLIGHT_DAYS = 90;
+
+export function daysLeft(lastUploadAt: number, now: number): number {
+  return Math.floor((lastUploadAt + TESTFLIGHT_DAYS * DAY - now) / DAY);
+}
