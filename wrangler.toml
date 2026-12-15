@@ -9,10 +9,15 @@ routes = [{ pattern = "guardian.mkitchin.com", custom_domain = true }]
 # "dry" logs what Guardian would do without touching any repo. "live" acts.
 MODE = "dry"
 GITHUB_APP_ID = "6174902"
+GITHUB_CLIENT_ID = "Iv23liLuIwdTt84gcDJ1"
+# "true" shows the Set up with GitHub button on the home page.
+SIGNUP_OPEN = "false"
 
 # Secrets, set with `wrangler secret put` and never committed:
 #   GITHUB_APP_PRIVATE_KEY  the App's private key (PEM)
 #   ENROLL_ALLOWLIST        owner/repo names allowed before signup opens
+#   GITHUB_CLIENT_SECRET    the App's client secret, for Sign in with GitHub
+#   ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAILS  admin page behind Cloudflare Access
 
 [triggers]
 crons = ["17 * * * *"]

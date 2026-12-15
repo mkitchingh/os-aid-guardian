@@ -1,0 +1,216 @@
+import { appByKey } from "./apps";
+import { DAY } from "./time";
+
+// Public and signed-in pages, in the look of the approved mockup. Server
+// rendered, no framework. Times are sent as ISO and shown in the reader's own
+// time zone by a few lines of script, with US Eastern as the fallback text.
+
+export const esc = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const SHIELD = `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#1F5FBF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path><path d="M9 12l2 2 4-4"></path></svg>`;
+const GITHUB = `<svg width="20" height="20" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="M12 2a10 10 0 00-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.6.4-1.1.7-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 015 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0012 2z"></path></svg>`;
+
+const CSS = `
+*{box-sizing:border-box}body{margin:0;background:#F7F8FA;color:#14181F;font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:#1F5FBF}a:hover{color:#174A96}
+.wrap{max-width:1040px;margin:0 auto;padding:0 32px}
+header.top{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:24px 0}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:#14181F;text-decoration:none}
+.muted{color:#4A5361}
+.card{background:#fff;border:1px solid #E2E6EC;border-radius:16px;padding:24px 28px}
+.card.warn{background:#FFF8EF;border-color:#F1C99A}
+.card.warn a{color:#8A3F06}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;display:inline-block}
+h1{letter-spacing:-0.02em}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;padding:16px 0;border-top:1px solid #EDF0F4;border-bottom:1px solid #EDF0F4}
+.warn .facts{border-color:#F3DDC2}
+.facts .k{font-size:13px;color:#4A5361}.warn .facts .k{color:#5C4630}
+.facts .v{font-size:17px;font-weight:600;margin-top:4px}
+.btns{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
+.btns form{margin:0}
+button,.btn{font:inherit;font-size:15px;padding:10px 18px;min-height:44px;border-radius:10px;border:1px solid #C5CCD6;background:#fff;color:#3C4450;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+button.primary{border-color:#14181F;color:#14181F;font-weight:600}
+button:disabled{color:#666;border-color:#bbb;cursor:wait}
+.cta{display:inline-flex;align-items:center;gap:10px;background:#14181F;color:#fff;text-decoration:none;font-weight:600;font-size:17px;padding:14px 24px;border-radius:10px;min-height:48px}
+.cta:hover{color:#fff;background:#2A313C}
+.cta.off{background:#5B6470;cursor:default}
+.notice{background:#F3F6FF;border:1px solid #C9D6FF;padding:12px 16px;border-radius:10px;margin:0 0 20px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
+footer.bottom{border-top:1px solid #E2E6EC;padding:24px 32px;text-align:center;font-size:14px;color:#4A5361;margin-top:72px}
+`;
+
+const LOCAL_TIMES = `<script>
+document.querySelectorAll("time[datetime]").forEach(function(t){
+  var d=new Date(t.getAttribute("datetime"));if(isNaN(d))return;
+  var o=t.dataset.f==="date"?{weekday:"short",month:"short",day:"numeric"}:{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"};
+  t.textContent=d.toLocaleString(undefined,o);
+});
+document.querySelectorAll("form[data-busy]").forEach(function(f){
+  f.addEventListener("submit",function(){var b=f.querySelector("button");b.disabled=true;b.textContent=f.dataset.busy;});
+});
+</script>`;
+
+export function layout(title: string, body: string, signedIn: string | null): Response {
+  const right = signedIn
+    ? `<div style="display:flex;align-items:center;gap:16px;font-size:15px" class="muted"><span>${esc(signedIn)}</span><a href="/auth/logout" style="padding:10px 4px">Sign out</a></div>`
+    : `<a href="/auth/login" style="font-size:15px;font-weight:500;text-decoration:none;padding:10px 4px">Sign in</a>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title><style>${CSS}</style></head><body>
+<div class="wrap"><header class="top"><a class="brand" href="/">${SHIELD}OS-AID Guardian</a>${right}</header></div>
+${body}
+<footer class="bottom">A free community service. Not affiliated with Trio, Loop, LoopFollow, Apple or GitHub.</footer>
+${LOCAL_TIMES}</body></html>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
+
+const t = (ms: number, f: "date" | "datetime") => {
+  const fallback = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(f === "datetime" ? { hour: "numeric", minute: "2-digit", timeZoneName: "short" } : {}),
+  }).format(ms);
+  return `<time datetime="${new Date(ms).toISOString()}" data-f="${f}">${esc(fallback)}</time>`;
+};
+
+// ---------- Home ----------
+
+export function homePage(opts: { signupOpen: boolean; signedIn: string | null; notice: string | null }): Response {
+  const cta = opts.signupOpen
+    ? `<a class="cta" href="https://github.com/apps/os-aid-guardian/installations/new">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes.</span>`
+    : `<span class="cta off">${GITHUB}Signup opens in January</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
+  const body = `<main class="wrap" style="padding-top:40px">
+${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
+<section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
+  <div style="flex:1 1 460px;min-width:0">
+    <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
+    <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian watches the automatic build of your Trio, Loop or LoopFollow fork. When GitHub turns it off, skips it, or can't find a Mac, Guardian fixes it, so a fresh TestFlight build arrives before the old one runs out.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">${cta}</div>
+  </div>
+  <div class="card" style="flex:1 1 380px;min-width:0">
+    <p class="muted" style="margin:0 0 16px;font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase">What you will see</p>
+    <div style="display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:12px;background:#EEF6F1">
+      <span class="dot" style="background:#1E7A46;width:10px;height:10px;margin-top:7px"></span>
+      <div><div style="font-weight:600;font-size:17px">Trio is protected</div><div style="font-size:15px;color:#3C4450;margin-top:4px">Last TestFlight build Dec 13. Good until about Mar 13. Next check Sunday morning.</div></div>
+    </div>
+    <p class="muted" style="margin:16px 0 0;font-size:15px">One sentence per app. If something needs you, it says what in plain words.</p>
+  </div>
+</section>
+<section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
+<div class="grid3">
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">Pick the fork Guardian should watch. You choose the repos, not Guardian.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Two hours after your normal build time. If the build didn't run and one is due, it starts it.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">You hear only when it matters</h3><p class="muted" style="margin:0">An email only if a build needs a person, or your app is close to expiring.</p></div>
+</div></section>
+<section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
+  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
+  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop or LoopFollow, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
+</section></main>`;
+  return layout("OS-AID Guardian", body, opts.signedIn);
+}
+
+// ---------- Your apps ----------
+
+export interface RepoRow {
+  repo_id: number;
+  full_name: string;
+  app: string;
+  status: string;
+  mode: string;
+  next_check_at: number | null;
+  last_check_at: number | null;
+  last_upload_at: number | null;
+  last_outcome: string | null;
+  run_url?: string | null;
+}
+
+export const PROBLEMS: Record<string, string> = {
+  build_failed: "The last build failed. This usually means your Apple certificates or secrets need attention, which only you can fix.",
+  runner_retries_exhausted: "GitHub could not find a Mac to build on, even after three tries. Guardian will try again at the next check.",
+  stuck: "A build has been running for more than 10 hours. It may need to be cancelled on GitHub.",
+  dispatch_unconfirmed: "Guardian asked GitHub to start a build but could not confirm it began. Check the Actions tab on GitHub.",
+  access_lost: "Guardian lost access to this repo. Make sure the GitHub App is still installed on it.",
+  repo_changed: "The repo was renamed, archived or disabled.",
+  expiry_warning: "Your TestFlight build expires soon and no new build has landed.",
+  config: "Guardian does not recognize this app.",
+};
+
+// The next Sunday that falls on the 8th to the 14th: when forks do their monthly build.
+export function nextMonthlySunday(now: number): number {
+  const d = new Date(now);
+  d.setUTCHours(12, 0, 0, 0);
+  for (let i = 0; i < 70; i++) {
+    const x = new Date(d.getTime() + i * DAY);
+    if (x.getUTCDay() === 0 && x.getUTCDate() >= 8 && x.getUTCDate() <= 14) return x.getTime();
+  }
+  return d.getTime();
+}
+
+export function cardModel(r: RepoRow, now: number) {
+  const app = appByKey(r.app)?.name ?? r.app;
+  const expires = r.last_upload_at ? r.last_upload_at + 90 * DAY : null;
+  const daysLeft = expires ? Math.max(0, Math.floor((expires - now) / DAY)) : null;
+  let tone: "ok" | "busy" | "warn" | "paused" = "ok";
+  let headline = `${app} is protected`;
+  let sentence = r.next_check_at ? `Nothing to do. Guardian checks again ${t(r.next_check_at, "datetime")}.` : "Nothing to do.";
+  if (r.status === "building") {
+    tone = "busy";
+    headline = `${app} is building now`;
+    sentence = `A build is running and Guardian is watching it.${r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : ""}`;
+  } else if (r.status === "attention") {
+    tone = "warn";
+    headline = `${app} needs a look`;
+    sentence = esc(PROBLEMS[r.last_outcome ?? ""] ?? "Something needs a look. See the latest run on GitHub.") +
+      (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "");
+  } else if (r.status === "paused") {
+    tone = "paused";
+    headline = `${app} protection is paused`;
+    sentence = "Guardian is not checking this app until you resume it.";
+  }
+  return { app, headline, sentence, tone, expires, daysLeft };
+}
+
+function card(r: RepoRow, now: number): string {
+  const m = cardModel(r, now);
+  const color = { ok: "#1E7A46", busy: "#1F5FBF", warn: "#9A4708", paused: "#6B7380" }[m.tone];
+  const marker =
+    m.tone === "warn"
+      ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9A4708" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Needs attention"><path d="M12 3l9.5 17h-19L12 3z"></path><path d="M12 10v4M12 17.5v.5"></path></svg>`
+      : `<span class="dot" style="background:${color}"></span>`;
+  const action = (path: string, label: string, busy: string, primary = false) =>
+    `<form method="post" action="/apps/${r.repo_id}/${path}" data-busy="${busy}"><button${primary ? ' class="primary"' : ""}>${label}</button></form>`;
+  const buttons =
+    m.tone === "paused"
+      ? action("resume", "Resume", "Resuming...", true)
+      : m.tone === "busy"
+        ? action("pause", "Pause", "Pausing...")
+        : action("check", m.tone === "warn" ? "I fixed it, try again" : "Check now", "Checking...", true) + action("pause", "Pause", "Pausing...");
+  return `<article class="card${m.tone === "warn" ? " warn" : ""}">
+  <div class="row"><div style="display:flex;gap:12px;align-items:center">${marker}<h2 style="margin:0;font-size:22px">${esc(m.headline)}</h2></div>
+  <span class="muted" style="font-size:14px">${esc(r.full_name)}${r.mode === "live" ? "" : " · dry run"}</span></div>
+  <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>
+  <div class="facts">
+    <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not known yet"}</div></div>
+    <div><div class="k">App works until about</div><div class="v">${m.expires ? `${t(m.expires, "date")} (${m.daysLeft} days)` : "Not known yet"}</div></div>
+    <div><div class="k">Next monthly build</div><div class="v">${t(nextMonthlySunday(now), "date")}</div></div>
+  </div>
+  <div class="btns">${buttons}</div>
+</article>`;
+}
+
+export function appsPage(login: string, rows: RepoRow[], notice: string | null, now = Date.now()): Response {
+  const list = rows.length
+    ? rows.map((r) => card(r, now)).join("\n")
+    : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach. If you just installed it, Guardian picks new repos up within an hour. Then sign out and back in.</p></div>`;
+  const body = `<main class="wrap" style="padding-top:24px">
+<h1 style="margin:0 0 8px;font-size:34px">Your apps</h1>
+<p class="muted" style="margin:0 0 28px">Alerts by email are coming soon.</p>
+${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
+<div style="display:flex;flex-direction:column;gap:20px">${list}</div>
+<p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access straight away.</p>
+</main>`;
+  return layout("Your apps · OS-AID Guardian", body, login);
+}
