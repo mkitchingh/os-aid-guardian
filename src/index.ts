@@ -1,5 +1,5 @@
 import { accessConfig, verifyAdmin } from "./access";
-import { adminPage, checkNow } from "./admin";
+import { adminPage, checkNow, sendTestEmail, setAlertEmail } from "./admin";
 import { recognize } from "./apps";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { appsPage, homePage, type RepoRow } from "./pages";
@@ -101,11 +101,15 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === "GET" && url.pathname === "/admin") {
     return adminPage(env, email, url.searchParams.get("notice"));
   }
-  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/check$/);
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|test-email)$/);
   if (req.method === "POST" && m) {
     // Only accept form posts from this page, not from other sites.
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
-    const notice = await checkNow(env, Number(m[1]));
+    const repoId = Number(m[1]);
+    let notice: string;
+    if (m[2] === "check") notice = await checkNow(env, repoId);
+    else if (m[2] === "email") notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
+    else notice = await sendTestEmail(env, repoId);
     return Response.redirect(`${url.origin}/admin?notice=${encodeURIComponent(notice)}`, 303);
   }
   return notFound;

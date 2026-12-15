@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
 import { Engine, initialState, publicStatus, type Mode, type RepoState } from "./engine";
 import { GitHubApp } from "./github";
+import { emailEvent, FROM, planEmail, renderEmail } from "./notify";
 import { addEvents, markRemoved, saveRepo } from "./store";
 import { defaultCheckTime, repoOffsetMinutes } from "./time";
 
@@ -18,6 +19,7 @@ export interface Env {
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   SIGNUP_OPEN?: string;
+  EMAIL?: SendEmail;
 }
 
 export interface Enrollment {
@@ -82,8 +84,39 @@ export class RepoGuardian extends DurableObject<Env> {
       engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
       next = { ...s, nextAt: Date.now() + 15 * 60_000 };
     }
+    await this.notify(next, engine.events);
     await this.persist(next, engine.events);
     return next;
+  }
+
+  // One email per problem, to the repo's alert address. In dry mode it only
+  // logs what it would send. A failed send is logged and never blocks the check.
+  private async notify(next: RepoState, events: Engine["events"]): Promise<void> {
+    const now = Date.now();
+    const emailed = (await this.ctx.storage.get<string>("emailed")) ?? null;
+    const plan = planEmail(next, emailed, now);
+    if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
+    if (!plan.send) return;
+    const row = await this.env.DB.prepare("SELECT notify_email FROM repos WHERE repo_id = ?1").bind(next.repoId).first<{ notify_email: string | null }>();
+    const to = row?.notify_email;
+    if (!to) {
+      events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set.` });
+      return;
+    }
+    if (next.mode !== "live" || !this.env.EMAIL) {
+      events.push(emailEvent(plan.send, to, true));
+      return;
+    }
+    try {
+      const msg = renderEmail(plan.send.kind, next, now);
+      await this.env.EMAIL.send({ from: FROM, to, subject: msg.subject, text: msg.text, html: msg.html });
+      events.push(emailEvent(plan.send, to, false));
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
+      events.push(emailEvent(plan.send, to, false, code));
+      // Let the next problem check try again rather than marking this one sent.
+      await this.ctx.storage.put("emailed", emailed);
+    }
   }
 
   async alarm(): Promise<void> {

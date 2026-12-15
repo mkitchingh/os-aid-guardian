@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import type { RepoState } from "../src/engine";
+import { emailEvent, planEmail, renderEmail } from "../src/notify";
+import { DAY } from "../src/time";
+
+const now = Date.parse("2026-12-20T09:15:00Z");
+const base: RepoState = {
+  repoId: 1, fullName: "yourname/Trio", installationId: 1, appKey: "trio",
+  check: { weekday: 0, hour: 8, minute: 43 }, offsetMinutes: 0, mode: "live", paused: false,
+  phase: "idle", lastUploadAt: now - 7 * DAY, lastCheckAt: now, nextAt: now + 7 * DAY, lastOutcome: "not_due",
+};
+const attention = (outcome: string, extra: Partial<RepoState> = {}): RepoState => ({ ...base, phase: "attention", lastOutcome: outcome, ...extra });
+
+describe("one email per problem", () => {
+  it("sends nothing for routine outcomes", () => {
+    for (const o of ["not_due", "built", "building", "would_dispatch"]) {
+      expect(planEmail({ ...base, lastOutcome: o }, null, now).send).toBeNull();
+    }
+  });
+
+  it("emails a new problem once, then stays quiet while it lasts", () => {
+    const first = planEmail(attention("build_failed"), null, now);
+    expect(first.send?.kind).toBe("build_failed");
+    const again = planEmail(attention("build_failed"), first.emailed, now + 7 * DAY);
+    expect(again.send).toBeNull();
+  });
+
+  it("emails again for a different problem", () => {
+    const r = planEmail(attention("runner_retries_exhausted"), "problem:build_failed", now);
+    expect(r.send?.kind).toBe("runner_retries_exhausted");
+  });
+
+  it("forgets the problem once things are healthy, so a repeat later emails", () => {
+    const healed = planEmail({ ...base, lastOutcome: "built" }, "problem:build_failed", now);
+    expect(healed.emailed).toBeNull();
+    expect(planEmail(attention("build_failed"), healed.emailed, now).send).not.toBeNull();
+  });
+
+  it("warns about expiry at 20 days and once more at 10", () => {
+    const at20 = planEmail(attention("expiry_warning", { lastUploadAt: now - 71 * DAY }), null, now);
+    expect(at20.send?.key).toBe("expiry:20");
+    expect(planEmail(attention("expiry_warning", { lastUploadAt: now - 75 * DAY }), at20.emailed, now).send).toBeNull();
+    const at10 = planEmail(attention("expiry_warning", { lastUploadAt: now - 81 * DAY }), at20.emailed, now);
+    expect(at10.send?.key).toBe("expiry:10");
+  });
+
+  it("sends nothing while paused", () => {
+    expect(planEmail(attention("build_failed", { paused: true }), null, now).send).toBeNull();
+  });
+});
+
+describe("email content", () => {
+  it("says what happened and what to do, in plain words", () => {
+    const m = renderEmail("build_failed", attention("build_failed", { lastUploadAt: Date.parse("2026-10-11T12:00:00Z") }), now);
+    expect(m.subject).toBe("Trio needs you: the build failed");
+    expect(m.text).toContain("What to do:");
+    expect(m.text).toContain("Jan 9");
+    expect(m.html).toContain("https://guardian.mkitchin.com/apps");
+    expect(m.text + m.html).not.toMatch(/\u2014|\u2013/);
+  });
+
+  it("escapes repo names in HTML", () => {
+    const m = renderEmail("stuck", attention("stuck", { fullName: "x/<b>evil</b>" }), now);
+    expect(m.html).not.toContain("<b>evil</b>");
+  });
+
+  it("logs dry-run and failures clearly", () => {
+    const plan = { key: "problem:stuck", kind: "stuck" };
+    expect(emailEvent(plan, "a@b.c", true).kind).toBe("would_email");
+    expect(emailEvent(plan, "a@b.c", false).kind).toBe("emailed");
+    expect(emailEvent(plan, "a@b.c", false, "E_RECIPIENT_PLAN_RESTRICTED").kind).toBe("email_failed");
+  });
+});
