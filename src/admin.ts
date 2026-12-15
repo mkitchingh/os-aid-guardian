@@ -1,5 +1,6 @@
 import { appByKey } from "./apps";
 import type { Env } from "./guardian";
+import { FROM, testEmail } from "./notify";
 
 // A deliberately plain admin page: one sentence per repo, its recent events,
 // and a "Check now" button. The full dashboard comes later.
@@ -14,6 +15,7 @@ interface RepoRow {
   last_check_at: number | null;
   last_upload_at: number | null;
   last_outcome: string | null;
+  notify_email?: string | null;
 }
 
 interface EventRow {
@@ -90,7 +92,13 @@ export async function adminPage(env: Env, email: string, notice: string | null):
     sections.push(`<section>
   <h2>${esc(r.full_name)} <span class="mode">${r.mode === "live" ? "live" : "dry run"}</span></h2>
   <p class="s">${esc(sentence(r))}</p>
-  <form method="post" action="/admin/repos/${r.repo_id}/check" onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Checking...'"><button>Check now</button></form>
+  <form method="post" action="/admin/repos/${r.repo_id}/email" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px">
+    <label for="e${r.repo_id}" style="font-size:14px;color:#555">Alerts go to</label>
+    <input id="e${r.repo_id}" name="email" type="email" value="${esc(r.notify_email ?? "")}" placeholder="not set" style="font:inherit;padding:.35rem .5rem;border:1px solid #ccc;border-radius:6px;min-width:240px">
+    <button>Save</button>
+  </form>
+  <form method="post" action="/admin/repos/${r.repo_id}/test-email" style="display:inline" onsubmit="this.querySelector('button').disabled=true"><button${r.notify_email ? "" : " disabled"}>Send test email</button></form>
+  <form method="post" action="/admin/repos/${r.repo_id}/check" style="display:inline" onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Checking...'"><button>Check now</button></form>
   <table>${rows || '<tr><td colspan="2">No events yet.</td></tr>'}</table>
 </section>`);
   }
@@ -124,4 +132,29 @@ export async function checkNow(env: Env, repoId: number): Promise<string> {
   const code = s.lastOutcome ?? "";
   const plain = RESULTS[code] ?? (PROBLEMS[code] ? `Needs a look: ${PROBLEMS[code]}.` : "See the events below.");
   return `Check finished. ${plain}`;
+}
+
+export async function setAlertEmail(env: Env, repoId: number, email: string): Promise<string> {
+  const clean = email.trim().toLowerCase();
+  if (clean && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return "That doesn't look like an email address.";
+  await env.DB.prepare("UPDATE repos SET notify_email = ?2 WHERE repo_id = ?1").bind(repoId, clean || null).run();
+  return clean
+    ? `Alerts will go to ${clean}. It must be a verified destination address in Cloudflare, or sending fails.`
+    : "Alert address removed.";
+}
+
+export async function sendTestEmail(env: Env, repoId: number): Promise<string> {
+  const row = await env.DB.prepare("SELECT notify_email FROM repos WHERE repo_id = ?1").bind(repoId).first<{ notify_email: string | null }>();
+  if (!row?.notify_email) return "Set an alert address first.";
+  if (!env.EMAIL) return "Email sending is not set up on this Worker.";
+  const m = testEmail();
+  try {
+    await env.EMAIL.send({ from: FROM, to: row.notify_email, subject: m.subject, text: m.text, html: m.html });
+    return `Test email sent to ${row.notify_email}.`;
+  } catch (e) {
+    const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
+    if (code === "E_RECIPIENT_PLAN_RESTRICTED" || code === "E_RECIPIENT_NOT_ALLOWED")
+      return `Not sent: ${row.notify_email} is not a verified destination address in Cloudflare yet.`;
+    return `Not sent: ${code}.`;
+  }
 }

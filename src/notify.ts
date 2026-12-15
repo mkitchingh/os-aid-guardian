@@ -1,0 +1,152 @@
+import { appByKey } from "./apps";
+import type { GuardianEvent, RepoState } from "./engine";
+import { DAY } from "./time";
+
+// Alert emails. One email per problem, never a reminder for the same one,
+// except that an expiring app gets a second note when it gets closer.
+// Nothing is sent for routine work: a build Guardian started and finished
+// needs no email.
+
+export const SITE = "https://guardian.mkitchin.com";
+export const FROM = { email: "guardian@notify.mkitchin.com", name: "OS-AID Guardian" };
+
+const HEALTHY = new Set(["not_due", "built", "building", "would_dispatch", "enrolled"]);
+
+export interface EmailPlan {
+  key: string; // what this email is about; the same key is never sent twice in a row
+  kind: string;
+}
+
+function daysLeft(s: RepoState, now: number): number | null {
+  return s.lastUploadAt ? Math.floor((s.lastUploadAt + 90 * DAY - now) / DAY) : null;
+}
+
+// Decide whether this wake deserves an email. `emailed` is the key of the last
+// email sent for this repo, or null.
+export function planEmail(next: RepoState, emailed: string | null, now: number): { send: EmailPlan | null; emailed: string | null } {
+  if (next.paused) return { send: null, emailed };
+  if (next.phase === "attention" && next.lastOutcome) {
+    let key = `problem:${next.lastOutcome}`;
+    if (next.lastOutcome === "expiry_warning") {
+      const d = daysLeft(next, now);
+      key = `expiry:${d !== null && d <= 10 ? 10 : 20}`;
+    }
+    if (key === emailed) return { send: null, emailed };
+    return { send: { key, kind: next.lastOutcome }, emailed: key };
+  }
+  // Back to normal: forget the last problem so a new one emails again.
+  if (next.lastOutcome && HEALTHY.has(next.lastOutcome)) return { send: null, emailed: null };
+  return { send: null, emailed };
+}
+
+const fmtDate = (ms: number) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" }).format(ms);
+
+interface Copy {
+  subject: string;
+  headline: string;
+  what: string;
+  todo: string[];
+}
+
+function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null): Copy {
+  const expiryLine = expires ? ` Your current TestFlight build works until about ${expires}, so there is time, but it won't fix itself.` : "";
+  switch (kind) {
+    case "build_failed":
+      return {
+        subject: `${app} needs you: the build failed`,
+        headline: `Your ${app} build failed and needs a person`,
+        what: `Guardian checked ${repo} and the latest build failed. This usually means your Apple certificates or one of your secrets needs attention.${expiryLine}`,
+        todo: ["Open the failed run on GitHub and look at the first red step.", "Fix the cause, often by renewing certificates.", "On your Guardian page, press I fixed it, try again."],
+      };
+    case "runner_retries_exhausted":
+      return {
+        subject: `${app}: GitHub couldn't find a Mac to build on`,
+        headline: `GitHub couldn't find a Mac for your ${app} build`,
+        what: `Guardian tried your ${app} build four times and GitHub never started it. This is a GitHub problem, not yours. Guardian will try again at the next weekly check.${expiryLine}`,
+        todo: ["Nothing, unless your build is close to expiring.", "If it is, press Check now on your Guardian page later today."],
+      };
+    case "stuck":
+      return {
+        subject: `${app}: a build has been running for over 10 hours`,
+        headline: `Your ${app} build seems stuck`,
+        what: `A build of ${repo} has been running for more than 10 hours. Builds normally take about an hour.`,
+        todo: ["Open the Actions tab of your fork on GitHub.", "Cancel the stuck run.", "On your Guardian page, press Check now."],
+      };
+    case "dispatch_unconfirmed":
+      return {
+        subject: `${app}: please check that your build started`,
+        headline: `Guardian couldn't confirm your ${app} build started`,
+        what: `Guardian asked GitHub to start a build of ${repo} but could not confirm it began. To be safe it did not ask twice.`,
+        todo: ["Open the Actions tab of your fork on GitHub and look for a run started in the last hour.", "If there is none, press Check now on your Guardian page."],
+      };
+    case "access_lost":
+      return {
+        subject: `${app}: Guardian lost access to your repo`,
+        headline: `Guardian can no longer see ${repo}`,
+        what: `GitHub refused Guardian's access to ${repo}. The GitHub App may have been removed from it.${expiryLine}`,
+        todo: ["If you meant to stop using Guardian, you can ignore this.", "Otherwise, add the repo back to the OS-AID Guardian app in your GitHub settings."],
+      };
+    case "repo_changed":
+      return {
+        subject: `${app}: your repo was renamed, archived or disabled`,
+        headline: `Something changed about ${repo}`,
+        what: `Guardian found that ${repo} was renamed, archived or disabled, so it stopped acting on it.`,
+        todo: ["If this was on purpose, you can ignore this.", "Otherwise, check the repo on GitHub."],
+      };
+    case "expiry_warning":
+      return {
+        subject: `${app} expires in ${days ?? "a few"} days`,
+        headline: `Your ${app} TestFlight build expires in ${days ?? "a few"} days`,
+        what: `No new build of ${repo} has reached TestFlight recently. Your current build works until about ${expires ?? "soon"}. After that the app stops opening.`,
+        todo: ["Open your Guardian page and press Check now.", "If the build fails, the page will say why."],
+      };
+    default:
+      return {
+        subject: `${app} needs a look`,
+        headline: `Your ${app} needs a look`,
+        what: `Guardian found something it could not fix on ${repo}.`,
+        todo: ["Open your Guardian page to see what happened."],
+      };
+  }
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+export function renderEmail(kind: string, s: RepoState, now: number) {
+  const app = appByKey(s.appKey)?.name ?? s.appKey;
+  const days = daysLeft(s, now);
+  const expires = s.lastUploadAt ? fmtDate(s.lastUploadAt + 90 * DAY) : null;
+  const c = copyFor(kind, app, s.fullName, days, expires);
+  const footer = "You get this only when a build needs you or your app is close to expiring. One email per problem.";
+
+  const text = [c.headline, "", c.what, "", "What to do:", ...c.todo.map((t, i) => `${i + 1}. ${t}`), "", `Your Guardian page: ${SITE}/apps`, "", footer].join("\n");
+
+  const html = `<!doctype html><html><body style="margin:0;background:#EEF0F3;font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:#14181F">
+<div style="max-width:560px;margin:0 auto;padding:24px">
+<div style="background:#ffffff;border:1px solid #DDE1E7;border-radius:12px;padding:32px">
+<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3">${esc(c.headline)}</h1>
+<p style="margin:0 0 20px;font-size:16px;line-height:1.6;color:#3C4450">${esc(c.what)}</p>
+<p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
+<ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
+<a href="${SITE}/apps" style="display:inline-block;background:#14181F;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:10px">Open my Guardian page</a>
+<p style="margin:28px 0 0;font-size:13px;line-height:1.6;color:#4A5361">${esc(footer)}</p>
+</div></div></body></html>`;
+
+  return { subject: c.subject, text, html };
+}
+
+export function testEmail() {
+  return {
+    subject: "OS-AID Guardian test email",
+    text: `This is a test from OS-AID Guardian. If you can read this, alert emails reach you.\n\nYour Guardian page: ${SITE}/apps`,
+    html: `<p style="font-family:system-ui,sans-serif;font-size:16px">This is a test from OS-AID Guardian. If you can read this, alert emails reach you.</p><p style="font-family:system-ui,sans-serif"><a href="${SITE}/apps">Open my Guardian page</a></p>`,
+  };
+}
+
+export function emailEvent(plan: EmailPlan, to: string, dry: boolean, error?: string): GuardianEvent {
+  if (error) return { kind: "email_failed", detail: `Could not email ${to}: ${error}` };
+  return dry
+    ? { kind: "would_email", detail: `Would email ${to} about ${plan.kind} (dry run, not sent).` }
+    : { kind: "emailed", detail: `Emailed ${to} about ${plan.kind}.` };
+}

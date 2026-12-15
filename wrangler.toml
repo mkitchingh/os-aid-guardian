@@ -36,5 +36,11 @@ database_name = "os-aid-guardian"
 database_id = "00000000-0000-0000-0000-000000000000" # filled in by scripts/ensure-d1.mjs at deploy
 migrations_dir = "migrations"
 
+# Alert emails. Only this sender, and on the free plan only verified
+# destination addresses can receive.
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["guardian@notify.mkitchin.com"]
+
 [observability]
 enabled = true
