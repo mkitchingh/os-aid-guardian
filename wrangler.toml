@@ -1,7 +1,9 @@
 name = "os-aid-guardian"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
-workers_dev = true
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "guardian.mkitchin.com", custom_domain = true }]
 
 [vars]
 # "dry" logs what Guardian would do without touching any repo. "live" acts.
