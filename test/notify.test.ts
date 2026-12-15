@@ -56,7 +56,7 @@ describe("email content", () => {
     expect(m.text).toContain("What to do:");
     expect(m.text).toContain("Jan 9");
     expect(m.html).toContain("https://guardian.mkitchin.com/apps");
-    expect(m.text + m.html).not.toMatch(/—|–/);
+    expect(m.text + m.html).not.toMatch(/\u2014|\u2013/);
   });
 
   it("escapes repo names in HTML", () => {
