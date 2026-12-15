@@ -1,3 +1,5 @@
+import { accessConfig, verifyAdmin } from "./access";
+import { adminPage, checkNow } from "./admin";
 import { recognize } from "./apps";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
@@ -84,9 +86,32 @@ async function status(env: Env): Promise<Response> {
   );
 }
 
+// Admin pages sit behind Cloudflare Access and are checked again here. Without
+// Access configured they do not exist.
+async function admin(req: Request, env: Env, url: URL): Promise<Response> {
+  const notFound = new Response("Not found", { status: 404 });
+  const cfg = accessConfig(env);
+  if (!cfg) return notFound;
+  const email = await verifyAdmin(req, cfg);
+  if (!email) return notFound;
+
+  if (req.method === "GET" && url.pathname === "/admin") {
+    return adminPage(env, email, url.searchParams.get("notice"));
+  }
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/check$/);
+  if (req.method === "POST" && m) {
+    // Only accept form posts from this page, not from other sites.
+    if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+    const notice = await checkNow(env, Number(m[1]));
+    return Response.redirect(`${url.origin}/admin?notice=${encodeURIComponent(notice)}`, 303);
+  }
+  return notFound;
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     if (url.pathname === "/status") return status(env);
