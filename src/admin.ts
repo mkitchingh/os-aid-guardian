@@ -49,6 +49,14 @@ const PROBLEMS: Record<string, string> = {
   expiry_warning: "the TestFlight build expires soon with no new build",
 };
 
+const RESULTS: Record<string, string> = {
+  not_due: "No build is due right now.",
+  would_dispatch: "A build is due. In live mode Guardian would start it now.",
+  building: "A build is due, so Guardian started it.",
+  built: "The latest build finished and uploaded to TestFlight.",
+  expiry_warning: "The TestFlight build expires soon.",
+};
+
 export function sentence(r: RepoRow): string {
   const app = appByKey(r.app)?.name ?? r.app;
   const upload = r.last_upload_at ? `Last TestFlight build ${fmt(r.last_upload_at)}.` : "Last TestFlight build not known yet.";
@@ -82,7 +90,7 @@ export async function adminPage(env: Env, email: string, notice: string | null):
     sections.push(`<section>
   <h2>${esc(r.full_name)} <span class="mode">${r.mode === "live" ? "live" : "dry run"}</span></h2>
   <p class="s">${esc(sentence(r))}</p>
-  <form method="post" action="/admin/repos/${r.repo_id}/check"><button>Check now</button></form>
+  <form method="post" action="/admin/repos/${r.repo_id}/check" onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Checking...'"><button>Check now</button></form>
   <table>${rows || '<tr><td colspan="2">No events yet.</td></tr>'}</table>
 </section>`);
   }
@@ -93,7 +101,7 @@ export async function adminPage(env: Env, email: string, notice: string | null):
 body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
 h1{font-size:1.4rem}h2{font-size:1.1rem;margin-bottom:.25rem}.mode{font-size:.8rem;font-weight:normal;color:#666;border:1px solid #ccc;border-radius:4px;padding:0 .4rem}
 .s{margin:.25rem 0 .75rem}section{border-top:1px solid #ddd;padding-top:1rem;margin-top:1.5rem}
-button{font:inherit;padding:.4rem 1rem;border-radius:6px;border:1px solid #1a1a1a;background:#fff;cursor:pointer}
+button{font:inherit;padding:.4rem 1rem;border-radius:6px;border:1px solid #1a1a1a;background:#fff;cursor:pointer}button:disabled{color:#666;border-color:#bbb;cursor:wait}
 table{width:100%;border-collapse:collapse;margin-top:1rem;font-size:.9rem}td{padding:.35rem .25rem;border-bottom:1px solid #eee;vertical-align:top}.t{white-space:nowrap;color:#666;width:1%}
 .n{background:#f3f6ff;border:1px solid #c9d6ff;padding:.6rem .8rem;border-radius:6px}.who{color:#666;font-size:.85rem}
 </style></head><body>
@@ -109,6 +117,11 @@ export async function checkNow(env: Env, repoId: number): Promise<string> {
   const exists = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
   if (!exists) return "That repo is not enrolled.";
   const stub = env.REPO_GUARDIAN.get(env.REPO_GUARDIAN.idFromName(String(repoId)));
+  const before = await stub.state();
+  if (before?.lastCheckAt && Date.now() - before.lastCheckAt < 30_000) return "Checked moments ago. The result is below.";
   const s = await stub.checkNow();
-  return s ? `Check finished: ${s.lastOutcome ?? "done"}.` : "Nothing to check.";
+  if (!s) return "Nothing to check.";
+  const code = s.lastOutcome ?? "";
+  const plain = RESULTS[code] ?? (PROBLEMS[code] ? `Needs a look: ${PROBLEMS[code]}.` : "See the events below.");
+  return `Check finished. ${plain}`;
 }
