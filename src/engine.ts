@@ -1,0 +1,354 @@
+// The per-repo state machine. It is pure logic over a small client interface so
+// it can be tested without Cloudflare or GitHub.
+
+import { appByKey, type AppConfig } from "./apps";
+import {
+  buildDue,
+  classifyRun,
+  daysLeft,
+  RETRY_DELAYS_MIN,
+  recentRun,
+  type ForkSettings,
+} from "./decide";
+import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
+import { HOUR, MINUTE, nextWeekly, type WeeklyTime } from "./time";
+
+export type Mode = "dry" | "live";
+export type Phase = "idle" | "following" | "retry_wait" | "attention";
+
+export interface TrackedRun {
+  id: number;
+  url: string;
+  startedBy: "guardian" | "fork";
+  retries: number;
+  firstSeenAt: number;
+  retryAt?: number;
+}
+
+export interface RepoState {
+  repoId: number;
+  fullName: string;
+  installationId: number;
+  appKey: string;
+  check: WeeklyTime;
+  offsetMinutes: number;
+  mode: Mode;
+  paused: boolean;
+  phase: Phase;
+  run?: TrackedRun;
+  lastUploadAt: number | null;
+  lastCheckAt: number | null;
+  nextAt: number;
+  lastOutcome: string;
+  warned?: { uploadAt: number; level: number };
+}
+
+export interface GuardianEvent {
+  kind: string;
+  detail: string;
+  runUrl?: string;
+}
+
+// The subset of the GitHub client the engine uses.
+export interface Client {
+  getRepo(full: string): Promise<Repo>;
+  getWorkflow(full: string, file: string): Promise<Workflow>;
+  listRuns(full: string, workflowId: number, branch: string, perPage?: number): Promise<Run[]>;
+  getRun(full: string, runId: number): Promise<Run>;
+  listJobs(full: string, runId: number): Promise<Job[]>;
+  getVariable(full: string, name: string): Promise<string | null>;
+  upstreamAhead(full: string, branch: string, upstreamOwner: string): Promise<number>;
+  enableWorkflow(full: string, workflowId: number): Promise<void>;
+  dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
+  rerunFailedJobs(full: string, runId: number): Promise<void>;
+}
+
+export interface Deps {
+  now(): number;
+  client(installationId: number): Promise<Client>;
+  sleep(ms: number): Promise<void>;
+}
+
+export const FOLLOW_EVERY = 15 * MINUTE;
+export const STUCK_AFTER = 10 * HOUR;
+
+export class Engine {
+  events: GuardianEvent[] = [];
+
+  constructor(private deps: Deps) {}
+
+  private log(kind: string, detail: string, runUrl?: string) {
+    this.events.push({ kind, detail, runUrl });
+  }
+
+  // One wake of the repo's timer. Returns the updated state, including when to
+  // wake next. Never throws for GitHub errors: they become events.
+  async wake(input: RepoState, reason: "alarm" | "check_now"): Promise<RepoState> {
+    const s: RepoState = structuredClone(input);
+    const now = this.deps.now();
+    const app = appByKey(s.appKey);
+    if (!app) {
+      this.attention(s, "config", `Unknown app ${s.appKey}.`);
+      s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
+      return s;
+    }
+    if (s.paused) {
+      s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
+      return s;
+    }
+    try {
+      const gh = await this.deps.client(s.installationId);
+      if (s.phase === "following" && s.run) {
+        await this.follow(s, app, gh);
+      } else if (s.phase === "retry_wait" && s.run) {
+        if (now >= (s.run.retryAt ?? 0)) await this.retry(s, app, gh);
+        else s.nextAt = s.run.retryAt ?? now + FOLLOW_EVERY;
+      } else if (reason === "check_now" || now >= s.nextAt - MINUTE) {
+        await this.weeklyCheck(s, app, gh, reason === "check_now" ? now : s.nextAt);
+      } else {
+        // Woken early (for example by the sweep): keep the existing schedule.
+      }
+    } catch (e) {
+      this.handleError(s, e);
+    }
+    return s;
+  }
+
+  private attention(s: RepoState, kind: string, detail: string, runUrl?: string) {
+    s.phase = "attention";
+    s.lastOutcome = kind;
+    this.log(kind, detail, runUrl);
+  }
+
+  private handleError(s: RepoState, e: unknown) {
+    const now = this.deps.now();
+    if (e instanceof GitHubError && [401, 403, 404].includes(e.status)) {
+      this.attention(s, "access_lost", `GitHub refused access (${e.status}). The App may have been removed from this repo.`);
+      s.nextAt = now + 6 * HOUR;
+      return;
+    }
+    this.log("error", e instanceof Error ? e.message : String(e));
+    s.nextAt = now + (s.phase === "following" ? FOLLOW_EVERY : HOUR);
+  }
+
+  private settle(s: RepoState) {
+    s.nextAt = nextWeekly(this.deps.now(), s.check, s.offsetMinutes);
+  }
+
+  private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number) {
+    const now = this.deps.now();
+    s.lastCheckAt = now;
+    // Each weekly check starts fresh. Anything still wrong is raised again.
+    if (s.phase === "attention") s.phase = "idle";
+    const repo = await gh.getRepo(s.fullName);
+    if (repo.id !== s.repoId || repo.archived || repo.disabled) {
+      this.attention(s, "repo_changed", "The repo was renamed, archived or disabled.");
+      return this.settle(s);
+    }
+    const branch = repo.default_branch;
+    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
+
+    if (s.lastUploadAt === null) s.lastUploadAt = await this.findLastUpload(s, app, gh, runs);
+
+    const recent = recentRun(runs, branch, now);
+    if (recent) {
+      this.log("found_recent_run", `A run started ${recent.event === "schedule" ? "by the fork's schedule" : "recently"} is being followed.`, recent.html_url);
+      s.run = { id: recent.id, url: recent.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
+      s.phase = "following";
+      return this.follow(s, app, gh);
+    }
+
+    const settings = await this.readSettings(s, gh);
+    let ahead: number | null = null;
+    if (settings.scheduledSync !== "false") {
+      try {
+        ahead = await gh.upstreamAhead(s.fullName, branch, app.upstream.split("/")[0]!);
+      } catch (e) {
+        this.log("compare_failed", `Could not compare with upstream: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+
+    const due = buildDue({ slotAt, now, lastUploadAt: s.lastUploadAt, upstreamAhead: ahead, settings });
+    this.checkExpiry(s);
+    if (!due) {
+      this.log("not_due", ahead === null ? "No build due." : `No build due. Upstream is ${ahead} commits ahead.`);
+      if ((s.phase as Phase) !== "attention") s.lastOutcome = "not_due";
+      return this.settle(s);
+    }
+    await this.start(s, gh, wf, branch, due);
+  }
+
+  private async readSettings(s: RepoState, gh: Client): Promise<ForkSettings> {
+    const read = async (name: string) => {
+      try {
+        return await gh.getVariable(s.fullName, name);
+      } catch (e) {
+        this.log("settings_unreadable", `Could not read ${name}; using the default.`);
+        return null;
+      }
+    };
+    return { scheduledSync: await read("SCHEDULED_SYNC"), scheduledBuild: await read("SCHEDULED_BUILD") };
+  }
+
+  private async findLastUpload(s: RepoState, app: AppConfig, gh: Client, runs: Run[]): Promise<number | null> {
+    const candidates = runs.filter((r) => r.status === "completed" && r.conclusion === "success").slice(0, 3);
+    for (const r of candidates) {
+      const jobs = await gh.listJobs(s.fullName, r.id);
+      if (classifyRun(r, jobs, app.buildJob) === "built") return Date.parse(r.updated_at ?? r.created_at);
+    }
+    return null;
+  }
+
+  private checkExpiry(s: RepoState) {
+    if (s.lastUploadAt === null) return;
+    const left = daysLeft(s.lastUploadAt, this.deps.now());
+    const level = left <= 10 ? 10 : left <= 20 ? 20 : 0;
+    if (level === 0) return;
+    const already = s.warned && s.warned.uploadAt === s.lastUploadAt && s.warned.level <= level;
+    s.phase = "attention";
+    s.lastOutcome = "expiry_warning";
+    if (already) return;
+    s.warned = { uploadAt: s.lastUploadAt, level };
+    this.log("expiry_warning", `The TestFlight build expires in about ${left} days.`);
+  }
+
+  private async start(s: RepoState, gh: Client, wf: Workflow, branch: string, reason: string) {
+    const now = this.deps.now();
+    if (s.mode === "dry") {
+      if (wf.state !== "active") this.log("would_enable", `Dry run: would enable the workflow (${wf.state}).`);
+      this.log("would_dispatch", `Dry run: a build is due (${reason}) and would be started now.`);
+      s.lastOutcome = "would_dispatch";
+      return this.settle(s);
+    }
+    if (wf.state !== "active") {
+      await gh.enableWorkflow(s.fullName, wf.id);
+      this.log("enabled", `Workflow was ${wf.state}; enabled it.`);
+    }
+    let runId = await gh.dispatch(s.fullName, wf.id, branch);
+    if (runId === null) runId = await this.findDispatchedRun(s, gh, wf.id, branch, now);
+    if (runId === null) {
+      this.attention(s, "dispatch_unconfirmed", "A build was requested but no new run appeared. Not resending, to avoid a duplicate.");
+      return this.settle(s);
+    }
+    const run = await gh.getRun(s.fullName, runId);
+    this.log("dispatched", `Started a build (${reason}).`, run.html_url);
+    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now };
+    s.phase = "following";
+    s.lastOutcome = "building";
+    s.nextAt = now + FOLLOW_EVERY;
+  }
+
+  private async findDispatchedRun(s: RepoState, gh: Client, workflowId: number, branch: string, since: number) {
+    for (let i = 0; i < 4; i++) {
+      await this.deps.sleep(5000);
+      const runs = await gh.listRuns(s.fullName, workflowId, branch, 5);
+      const hit = runs.find((r) => r.event === "workflow_dispatch" && Date.parse(r.created_at) >= since - MINUTE);
+      if (hit) return hit.id;
+    }
+    return null;
+  }
+
+  private async follow(s: RepoState, app: AppConfig, gh: Client) {
+    const now = this.deps.now();
+    const tracked = s.run!;
+    const run = await gh.getRun(s.fullName, tracked.id);
+    const jobs = run.status === "completed" ? await gh.listJobs(s.fullName, tracked.id) : [];
+    const verdict = classifyRun(run, jobs, app.buildJob);
+    switch (verdict) {
+      case "running":
+        if (now - tracked.firstSeenAt > STUCK_AFTER) {
+          this.attention(s, "stuck", "The build has been queued or running for over 10 hours.", tracked.url);
+          s.run = undefined;
+          return this.settle(s);
+        }
+        s.nextAt = now + FOLLOW_EVERY;
+        return;
+      case "built":
+        s.lastUploadAt = Date.parse(run.updated_at ?? run.created_at);
+        s.phase = "idle";
+        s.lastOutcome = "built";
+        s.run = undefined;
+        this.log("built", "Build and TestFlight upload succeeded.", run.html_url);
+        return this.settle(s);
+      case "nothing_due":
+        s.phase = "idle";
+        s.lastOutcome = "not_due";
+        s.run = undefined;
+        this.log("not_due", "The fork's own run found nothing to build.", run.html_url);
+        return this.settle(s);
+      case "runner_start":
+        if (tracked.retries >= RETRY_DELAYS_MIN.length) {
+          this.attention(s, "runner_retries_exhausted", "No macOS runner after 3 retries.", run.html_url);
+          s.run = undefined;
+          return this.settle(s);
+        }
+        tracked.retryAt = now + RETRY_DELAYS_MIN[tracked.retries]! * MINUTE;
+        s.phase = "retry_wait";
+        s.nextAt = tracked.retryAt;
+        this.log("runner_start", `No runner was assigned. Retrying in ${RETRY_DELAYS_MIN[tracked.retries]} minutes.`, run.html_url);
+        return;
+      case "failed":
+        this.attention(s, "build_failed", "The build failed for a reason Guardian does not retry. It needs a look.", run.html_url);
+        s.run = undefined;
+        return this.settle(s);
+    }
+  }
+
+  private async retry(s: RepoState, app: AppConfig, gh: Client) {
+    const now = this.deps.now();
+    const tracked = s.run!;
+    if (s.mode === "dry") {
+      this.log("would_rerun", "Dry run: would rerun the failed jobs now.", tracked.url);
+      s.phase = "idle";
+      s.run = undefined;
+      return this.settle(s);
+    }
+    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    if (wf.state !== "active") {
+      await gh.enableWorkflow(s.fullName, wf.id);
+      this.log("enabled", `Workflow was ${wf.state}; enabled it before the retry.`);
+    }
+    await gh.rerunFailedJobs(s.fullName, tracked.id);
+    tracked.retries += 1;
+    tracked.firstSeenAt = now;
+    tracked.retryAt = undefined;
+    s.phase = "following";
+    s.nextAt = now + FOLLOW_EVERY;
+    this.log("rerun", `Rerun ${tracked.retries} of ${RETRY_DELAYS_MIN.length} requested.`, tracked.url);
+  }
+}
+
+export function initialState(opts: {
+  repoId: number;
+  fullName: string;
+  installationId: number;
+  app: AppConfig;
+  check: WeeklyTime;
+  offsetMinutes: number;
+  mode: Mode;
+  now: number;
+}): RepoState {
+  return {
+    repoId: opts.repoId,
+    fullName: opts.fullName,
+    installationId: opts.installationId,
+    appKey: opts.app.key,
+    check: opts.check,
+    offsetMinutes: opts.offsetMinutes,
+    mode: opts.mode,
+    paused: false,
+    phase: "idle",
+    lastUploadAt: null,
+    lastCheckAt: null,
+    nextAt: nextWeekly(opts.now, opts.check, opts.offsetMinutes),
+    lastOutcome: "enrolled",
+  };
+}
+
+export function publicStatus(s: RepoState): "protected" | "building" | "attention" | "paused" {
+  if (s.paused) return "paused";
+  if (s.phase === "attention") return "attention";
+  if (s.phase === "following" || s.phase === "retry_wait") return "building";
+  return "protected";
+}

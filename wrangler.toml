@@ -1,0 +1,33 @@
+name = "os-aid-guardian"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# "dry" logs what Guardian would do without touching any repo. "live" acts.
+MODE = "dry"
+GITHUB_APP_ID = "6174902"
+
+# Secrets, set with `wrangler secret put` and never committed:
+#   GITHUB_APP_PRIVATE_KEY  the App's private key (PEM)
+#   ENROLL_ALLOWLIST        owner/repo names allowed before signup opens
+
+[triggers]
+crons = ["17 * * * *"]
+
+[[durable_objects.bindings]]
+name = "REPO_GUARDIAN"
+class_name = "RepoGuardian"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RepoGuardian"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "os-aid-guardian"
+database_id = "00000000-0000-0000-0000-000000000000" # filled in by scripts/ensure-d1.mjs at deploy
+migrations_dir = "migrations"
+
+[observability]
+enabled = true

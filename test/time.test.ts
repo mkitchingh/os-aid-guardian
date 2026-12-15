@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { APPS, recognize } from "../src/apps";
+import { defaultCheckTime, inMonthlyWindow, nextWeekly, repoOffsetMinutes } from "../src/time";
+
+const utc = (s: string) => Date.parse(s + "Z");
+
+describe("schedule", () => {
+  it("checks two hours after each app's own slot", () => {
+    const trio = APPS.find((a) => a.key === "trio")!;
+    expect(defaultCheckTime(trio.slot)).toEqual({ weekday: 0, hour: 8, minute: 43 });
+    const lf = APPS.find((a) => a.key === "loopfollow")!;
+    expect(defaultCheckTime(lf.slot)).toEqual({ weekday: 0, hour: 12, minute: 17 });
+  });
+
+  it("wraps past midnight into the next day", () => {
+    expect(defaultCheckTime({ weekday: 6, hour: 23, minute: 30 })).toEqual({ weekday: 0, hour: 1, minute: 30 });
+  });
+
+  it("finds the next Sunday slot strictly after now", () => {
+    const t = { weekday: 0, hour: 8, minute: 43 };
+    // Tuesday Dec 15 2026 -> Sunday Dec 20
+    expect(nextWeekly(utc("2026-12-15T21:00:00"), t, 0)).toBe(utc("2026-12-20T08:43:00"));
+    // Exactly at the slot -> the following week
+    expect(nextWeekly(utc("2026-12-20T08:43:00"), t, 0)).toBe(utc("2026-12-27T08:43:00"));
+    // Same Sunday, before the slot
+    expect(nextWeekly(utc("2026-12-20T07:00:00"), t, 0)).toBe(utc("2026-12-20T08:43:00"));
+    // With an offset
+    expect(nextWeekly(utc("2026-12-15T21:00:00"), t, 17)).toBe(utc("2026-12-20T09:00:00"));
+  });
+
+  it("gives each repo a stable offset of 0 to 30 minutes", () => {
+    const seen = new Set<number>();
+    for (let id = 1000; id < 1200; id++) {
+      const o = repoOffsetMinutes(id);
+      expect(o).toBeGreaterThanOrEqual(0);
+      expect(o).toBeLessThanOrEqual(30);
+      expect(repoOffsetMinutes(id)).toBe(o);
+      seen.add(o);
+    }
+    expect(seen.size).toBeGreaterThan(20);
+  });
+
+  it("matches the forks' monthly window of days 8 to 14", () => {
+    expect(inMonthlyWindow(utc("2027-01-07T12:00:00"))).toBe(false);
+    expect(inMonthlyWindow(utc("2027-01-08T00:00:00"))).toBe(true);
+    expect(inMonthlyWindow(utc("2027-01-10T08:43:00"))).toBe(true);
+    expect(inMonthlyWindow(utc("2027-01-14T23:59:00"))).toBe(true);
+    expect(inMonthlyWindow(utc("2027-01-15T00:00:00"))).toBe(false);
+  });
+});
+
+describe("app recognition", () => {
+  it("recognizes forks by the upstream repo ID", () => {
+    expect(recognize({ source: { id: 766196692 } })?.key).toBe("trio");
+    expect(recognize({ parent: { id: 197956863 } })?.key).toBe("loop");
+    expect(recognize({ source: { id: 269483437 }, parent: { id: 5 } })?.key).toBe("loopfollow");
+    expect(recognize({ source: { id: 42 } })).toBeUndefined();
+    expect(recognize({})).toBeUndefined();
+  });
+});
