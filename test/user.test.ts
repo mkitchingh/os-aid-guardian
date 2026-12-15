@@ -1,0 +1,100 @@
+import { generateKeyPairSync } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { accessibleRepoIds, finishSignIn } from "../src/auth";
+import type { Env } from "../src/guardian";
+import { cardModel, nextMonthlySunday, type RepoRow } from "../src/pages";
+import { getSession, seal, sessionKey, SESSION_COOKIE, STATE_COOKIE, unseal } from "../src/session";
+import { DAY } from "../src/time";
+
+const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+const utc = (s: string) => Date.parse(s + "Z");
+
+describe("signed cookies", () => {
+  it("round-trips and rejects tampering", async () => {
+    const key = await sessionKey(pem);
+    const token = await seal(key, { uid: 1, login: "a", repos: [5], exp: 9e15 });
+    expect(await unseal(key, token)).toEqual({ uid: 1, login: "a", repos: [5], exp: 9e15 });
+    const [body, sig] = token.split(".");
+    const forged = Buffer.from(JSON.stringify({ uid: 1, login: "a", repos: [5, 6], exp: 9e15 })).toString("base64url");
+    expect(await unseal(key, `${forged}.${sig}`)).toBeNull();
+    expect(await unseal(key, `${body}.AAAA`)).toBeNull();
+    expect(await unseal(key, "garbage")).toBeNull();
+  });
+
+  it("uses a different key for sign-in state than for sessions", async () => {
+    const token = await seal(await sessionKey(pem, "guardian-oauth-v1"), { uid: 1, login: "a", repos: [], exp: 9e15 });
+    expect(await unseal(await sessionKey(pem), token)).toBeNull();
+  });
+
+  it("ignores expired sessions", async () => {
+    const key = await sessionKey(pem);
+    const req = (exp: number) =>
+      seal(key, { uid: 1, login: "a", repos: [], exp }).then((v) => new Request("https://x/apps", { headers: { cookie: `${SESSION_COOKIE}=${v}` } }));
+    expect(await getSession(await req(Date.now() + 1000), key)).not.toBeNull();
+    expect(await getSession(await req(Date.now() - 1000), key)).toBeNull();
+  });
+});
+
+describe("sign-in", () => {
+  it("refuses a callback whose state does not match", async () => {
+    const env = { GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s" } as unknown as Env;
+    const state = await seal(await sessionKey(pem, "guardian-oauth-v1"), { n: "good", exp: Date.now() + 60_000 });
+    const req = new Request("https://g.example/auth/callback?code=c&state=evil", { headers: { cookie: `${STATE_COOKIE}=${state}` } });
+    let called = false;
+    const res = await finishSignIn(env, req, new URL(req.url), (async () => {
+      called = true;
+      return new Response("{}");
+    }) as unknown as typeof fetch);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("signin=expired");
+    expect(called).toBe(false);
+  });
+
+  it("collects repo ids across installations and pages", async () => {
+    const page = (n: number, start: number) => ({ repositories: Array.from({ length: n }, (_, i) => ({ id: start + i })) });
+    const f = (async (url: string) => {
+      if (url.includes("/user/installations?")) return Response.json({ installations: [{ id: 1 }, { id: 2 }] });
+      if (url.includes("/installations/1/") && url.endsWith("page=1")) return Response.json(page(100, 0));
+      if (url.includes("/installations/1/") && url.endsWith("page=2")) return Response.json(page(3, 100));
+      if (url.includes("/installations/2/")) return Response.json(page(2, 50)); // overlaps
+      return new Response("", { status: 404 });
+    }) as unknown as typeof fetch;
+    const ids = await accessibleRepoIds("t", f);
+    expect(ids).toHaveLength(103);
+  });
+});
+
+describe("app cards", () => {
+  const base: RepoRow = {
+    repo_id: 1, full_name: "x/Trio", app: "trio", status: "protected", mode: "dry",
+    next_check_at: utc("2026-12-20T09:11:00"), last_check_at: null, last_upload_at: utc("2026-12-14T01:54:00"), last_outcome: "not_due",
+  };
+  const now = utc("2026-12-15T23:00:00");
+
+  it("says plainly what is going on", () => {
+    const ok = cardModel(base, now);
+    expect(ok.headline).toBe("Trio is protected");
+    expect(ok.daysLeft).toBe(88);
+    expect(cardModel({ ...base, status: "building", run_url: "https://gh/run/1" }, now).sentence).toContain("Watch it on GitHub");
+    const warn = cardModel({ ...base, status: "attention", last_outcome: "runner_retries_exhausted" }, now);
+    expect(warn.headline).toBe("Trio needs a look");
+    expect(warn.sentence).toContain("could not find a Mac");
+    expect(cardModel({ ...base, status: "paused" }, now).headline).toBe("Trio protection is paused");
+  });
+
+  it("escapes repo data in links", () => {
+    const m = cardModel({ ...base, status: "building", run_url: 'https://gh/"><script>' }, now);
+    expect(m.sentence).not.toContain("<script>");
+  });
+
+  it("finds the next monthly build Sunday", () => {
+    expect(new Date(nextMonthlySunday(now)).toISOString().slice(0, 10)).toBe("2027-01-10");
+    expect(new Date(nextMonthlySunday(utc("2027-01-10T05:00:00"))).toISOString().slice(0, 10)).toBe("2027-01-10");
+    expect(new Date(nextMonthlySunday(utc("2027-01-11T05:00:00"))).toISOString().slice(0, 10)).toBe("2027-02-14");
+  });
+
+  it("does not crash without an upload date", () => {
+    expect(cardModel({ ...base, last_upload_at: null }, now).daysLeft).toBeNull();
+    expect(DAY).toBe(86_400_000);
+  });
+});

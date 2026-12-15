@@ -1,6 +1,9 @@
 import { accessConfig, verifyAdmin } from "./access";
 import { adminPage, checkNow } from "./admin";
 import { recognize } from "./apps";
+import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
+import { appsPage, homePage, type RepoRow } from "./pages";
+import { getSession, sessionKey } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { activeRepoIds, overdueRepoIds, setMeta, summary } from "./store";
@@ -108,16 +111,68 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   return notFound;
 }
 
+// Signed-in pages for people whose repos Guardian protects.
+async function user(req: Request, env: Env, url: URL): Promise<Response> {
+  if (!signInConfigured(env)) return new Response("Not found", { status: 404 });
+  if (url.pathname === "/auth/login") return startSignIn(env, url);
+  if (url.pathname === "/auth/callback") return finishSignIn(env, req, url);
+  if (url.pathname === "/auth/logout") return signOut();
+
+  const session = await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY));
+  if (!session) return Response.redirect(`${url.origin}/auth/login`, 302);
+
+  if (req.method === "GET" && url.pathname === "/apps") {
+    const ids = session.repos.slice(0, 100);
+    let rows: RepoRow[] = [];
+    if (ids.length) {
+      const marks = ids.map((_, i) => `?${i + 1}`).join(",");
+      rows = (
+        await env.DB.prepare(
+          `SELECT r.*, (SELECT run_url FROM events e WHERE e.repo_id = r.repo_id AND e.run_url IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS run_url
+           FROM repos r WHERE r.status != 'removed' AND r.repo_id IN (${marks}) ORDER BY r.full_name`,
+        )
+          .bind(...ids)
+          .all<RepoRow>()
+      ).results;
+    }
+    return appsPage(session.login, rows, url.searchParams.get("notice"));
+  }
+
+  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume)$/);
+  if (req.method === "POST" && m) {
+    if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+    const repoId = Number(m[1]);
+    // Only repos this person can reach through the App, checked at sign-in.
+    if (!session.repos.includes(repoId)) return new Response("Not found", { status: 404 });
+    let notice: string;
+    if (m[2] === "check") {
+      notice = await checkNow(env, repoId);
+    } else {
+      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
+      if (!enrolled) return new Response("Not found", { status: 404 });
+      await guardian(env, repoId).setPaused(m[2] === "pause");
+      notice = m[2] === "pause" ? "Paused. Guardian won't check this app until you resume it." : "Resumed. Guardian is protecting this app again.";
+    }
+    return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
+  }
+  return new Response("Not found", { status: 404 });
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
+    if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/")) return user(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     if (url.pathname === "/status") return status(env);
     if (url.pathname === "/") {
-      return new Response("OS-AID Guardian keeps DIY diabetes app build workflows running. Not yet open for signup.\n", {
-        headers: { "content-type": "text/plain; charset=utf-8" },
+      const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;
+      const why = url.searchParams.get("signin");
+      return homePage({
+        signupOpen: env.SIGNUP_OPEN === "true",
+        signedIn: session?.login ?? null,
+        notice: why ? "Sign-in didn't finish. Please try again." : null,
       });
     }
     return new Response("Not found", { status: 404 });

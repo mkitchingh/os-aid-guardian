@@ -1,0 +1,111 @@
+import type { Env } from "./guardian";
+import { cookie, readCookie, seal, sessionKey, SESSION_COOKIE, SESSION_HOURS, STATE_COOKIE, unseal, type Session } from "./session";
+
+// "Sign in with GitHub" through the GitHub App. Guardian asks GitHub only who
+// the person is and which repos they can reach through the App, then forgets
+// the GitHub token. Nothing is stored except the signed cookie.
+
+const GH_API = "https://api.github.com";
+type Fetcher = typeof fetch;
+
+function ghHeaders(token: string) {
+  return {
+    authorization: `Bearer ${token}`,
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    "user-agent": "os-aid-guardian",
+  };
+}
+
+export function signInConfigured(env: Env): boolean {
+  return Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+}
+
+export async function startSignIn(env: Env, url: URL): Promise<Response> {
+  const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY, "guardian-oauth-v1");
+  const nonce = crypto.randomUUID();
+  const state = await seal(key, { n: nonce, exp: Date.now() + 10 * 60_000 });
+  const auth = new URL("https://github.com/login/oauth/authorize");
+  auth.searchParams.set("client_id", env.GITHUB_CLIENT_ID!);
+  auth.searchParams.set("redirect_uri", `${url.origin}/auth/callback`);
+  auth.searchParams.set("state", nonce);
+  return new Response(null, {
+    status: 302,
+    headers: { location: auth.toString(), "set-cookie": cookie(STATE_COOKIE, state, 600, "/auth") },
+  });
+}
+
+// Every repo id this person can see through Guardian's App installations.
+export async function accessibleRepoIds(token: string, fetcher: Fetcher = fetch): Promise<number[]> {
+  const ids: number[] = [];
+  const insts = (await (await fetcher(`${GH_API}/user/installations?per_page=100`, { headers: ghHeaders(token) })).json()) as {
+    installations?: { id: number }[];
+  };
+  for (const inst of (insts.installations ?? []).slice(0, 20)) {
+    for (let page = 1; page <= 5; page++) {
+      const res = await fetcher(`${GH_API}/user/installations/${inst.id}/repositories?per_page=100&page=${page}`, { headers: ghHeaders(token) });
+      if (!res.ok) break;
+      const body = (await res.json()) as { repositories?: { id: number }[] };
+      const repos = body.repositories ?? [];
+      ids.push(...repos.map((r) => r.id));
+      if (repos.length < 100) break;
+    }
+  }
+  return [...new Set(ids)];
+}
+
+export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fetcher = fetch): Promise<Response> {
+  const fail = (why: string) =>
+    new Response(null, { status: 302, headers: { location: `/?signin=${encodeURIComponent(why)}`, "set-cookie": cookie(STATE_COOKIE, "", 0, "/auth") } });
+
+  const stateKey = await sessionKey(env.GITHUB_APP_PRIVATE_KEY, "guardian-oauth-v1");
+  const saved = await unseal<{ n: string; exp: number }>(stateKey, readCookie(req, STATE_COOKIE));
+  const code = url.searchParams.get("code");
+  if (!saved || saved.exp < Date.now() || saved.n !== url.searchParams.get("state") || !code) return fail("expired");
+
+  const tokenRes = await fetcher("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json", "user-agent": "os-aid-guardian" },
+    body: JSON.stringify({
+      client_id: env.GITHUB_CLIENT_ID,
+      client_secret: env.GITHUB_CLIENT_SECRET,
+      code,
+      redirect_uri: `${url.origin}/auth/callback`,
+    }),
+  });
+  const tok = (await tokenRes.json()) as { access_token?: string };
+  if (!tok.access_token) return fail("github");
+
+  const userRes = await fetcher(`${GH_API}/user`, { headers: ghHeaders(tok.access_token) });
+  if (!userRes.ok) return fail("github");
+  const user = (await userRes.json()) as { id: number; login: string };
+  const reachable = await accessibleRepoIds(tok.access_token, fetcher);
+  // Keep only repos Guardian protects, so the cookie stays small.
+  const enrolled = new Set(
+    (await env.DB.prepare("SELECT repo_id FROM repos WHERE status != 'removed'").all<{ repo_id: number }>()).results.map((r) => r.repo_id),
+  );
+  const repos = reachable.filter((id) => enrolled.has(id)).slice(0, 200);
+
+  // Done with GitHub: revoke the token so nothing usable is left behind.
+  await fetcher(`${GH_API}/applications/${env.GITHUB_CLIENT_ID}/token`, {
+    method: "DELETE",
+    headers: {
+      authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "os-aid-guardian",
+    },
+    body: JSON.stringify({ access_token: tok.access_token }),
+  }).catch(() => undefined);
+
+  const session: Session = { uid: user.id, login: user.login, repos, exp: Date.now() + SESSION_HOURS * 3600_000 };
+  const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);
+  const headers = new Headers({ location: "/apps" });
+  headers.append("set-cookie", cookie(SESSION_COOKIE, await seal(key, session), SESSION_HOURS * 3600));
+  headers.append("set-cookie", cookie(STATE_COOKIE, "", 0, "/auth"));
+  return new Response(null, { status: 302, headers });
+}
+
+export function signOut(): Response {
+  return new Response(null, { status: 302, headers: { location: "/", "set-cookie": cookie(SESSION_COOKIE, "", 0) } });
+}
