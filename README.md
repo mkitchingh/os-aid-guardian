@@ -4,7 +4,11 @@ OS-AID Guardian keeps the automatic build of your DIY diabetes app running, so a
 
 It works with your own fork of **Trio**, **Loop** or **LoopFollow**, built with GitHub Actions ("Browser Build"). It is free.
 
-> **Status:** Guardian is being tested on a single repo and is not yet open for signup. This page describes how it will work.
+**Website:** [guardian.mkitchin.com](https://guardian.mkitchin.com)
+
+> **Status:** Guardian is live and being tested on its first repo. Signup opens in January. This page describes how it works.
+
+<p align="center"><img src="docs/images/apps.png" alt="The Your apps page: one card per app, each with a headline, one plain sentence, the last TestFlight build date, how long the app keeps working, and buttons to check now or pause." width="800"></p>
 
 ## Why it exists
 
@@ -29,6 +33,18 @@ Once a week, about two hours after your fork's normal build time, Guardian check
 4. **If the build itself fails** (for example an expired certificate), Guardian does not retry. That needs a person, so it tells you.
 
 Guardian also tells you when your TestFlight build is 20 days and 10 days from expiring with no new build.
+
+## Your apps page
+
+Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to see every app Guardian protects for you. Each app gets one card:
+
+- **A headline and one plain sentence**: protected, building now, needs a look, or paused. When something needs you, it says what in plain words.
+- **Three dates**: your last TestFlight build, roughly when that build stops working (TestFlight builds last 90 days), and your next monthly build.
+- **Buttons**: **Check now** runs Guardian's check straight away. **Pause** stops Guardian until you **Resume**. When a build failed and you have fixed the cause, **I fixed it, try again** runs a fresh check.
+
+<p align="center"><img src="docs/images/apps-phone.png" alt="The Your apps page on a phone." width="300"></p>
+
+Signing in tells Guardian only who you are and which repos you can reach through it. Guardian then throws GitHub's sign-in token away. It keeps nothing but a signed cookie that expires after 12 hours, and you only ever see repos you can reach yourself.
 
 ### What Guardian never does
 
@@ -58,6 +74,16 @@ Guardian is a GitHub App. You choose which repos it can see, and you can remove 
 | Metadata: read | Required by GitHub for every App. Lets Guardian see the repo's name and that it is a fork. |
 
 Guardian only acts on forks of Trio, Loop and LoopFollow. Any other repo you give it is ignored.
+
+## Getting started
+
+Signup opens in January. When it does:
+
+1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Set up with GitHub**.
+2. On GitHub, choose your Trio, Loop or LoopFollow fork. You pick the repos, not Guardian.
+3. That's it. Guardian checks your fork once a week from then on. Sign in any time to see how it's doing.
+
+<p align="center"><img src="docs/images/home.png" alt="The Guardian home page with a Set up with GitHub button." width="800"></p>
 
 ---
 
@@ -95,8 +121,11 @@ Each repo's check is shifted by a stable 0 to 30 minutes so checks spread out.
 
 Every action is logged as an event with a link to the run.
 
-### Endpoints
+### Pages and endpoints
 
+- `/` is the home page.
+- `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked straight after sign-in.
+- `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker.
 - `GET /health` returns `ok`.
 - `GET /status` returns service health and counts only: no repo names or owners.
 
@@ -109,7 +138,7 @@ Every action is logged as an event with a link to the run.
 1. Create a GitHub App with the permissions above, generate a private key, and install it on your fork.
 2. Set the App ID in `wrangler.toml`.
 3. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and an Actions environment named `production`.
-4. Set Worker secrets: `npx wrangler secret put GITHUB_APP_PRIVATE_KEY` and `npx wrangler secret put ENROLL_ALLOWLIST` (comma-separated `owner/repo` names).
+4. Set Worker secrets: `GITHUB_APP_PRIVATE_KEY`, `ENROLL_ALLOWLIST` (comma-separated `owner/repo` names), and `GITHUB_CLIENT_SECRET` for sign-in, with `npx wrangler secret put NAME`. Set the App's callback URL to `https://<your host>/auth/callback` and put its client ID in `wrangler.toml`. For the admin page, also set `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ADMIN_EMAILS` and protect `/admin` with Cloudflare Access.
 5. Merge to `main`. The deploy workflow creates the database, applies migrations and deploys.
 6. Set the repository variable `GUARDIAN_STATUS_URL` to your Worker's `/status` URL to turn on the watchdog.
 

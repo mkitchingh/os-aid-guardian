@@ -38,6 +38,7 @@ button:disabled{color:#666;border-color:#bbb;cursor:wait}
 .cta.off{background:#5B6470;cursor:default}
 .notice{background:#F3F6FF;border:1px solid #C9D6FF;padding:12px 16px;border-radius:10px;margin:0 0 20px}
 .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
+@media (max-width:600px){.wrap{padding:0 18px}.card{padding:20px}h1{font-size:30px!important}}
 footer.bottom{border-top:1px solid #E2E6EC;padding:24px 32px;text-align:center;font-size:14px;color:#4A5361;margin-top:72px}
 `;
 
