@@ -42,6 +42,10 @@ details.sched summary{cursor:pointer;font-weight:600;font-size:15px;color:#1F5FB
 .sched .f{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
 .sched input[type=datetime-local]{font:inherit;font-size:16px;padding:9px 12px;border:1px solid #C5CCD6;border-radius:10px;min-height:44px}
 .hint{font-size:14px;color:#4A5361;margin:10px 0 0}
+.alerts{background:#fff;border:1px solid #DDE1E7;border-radius:14px;padding:18px 20px;margin:0 0 24px}
+.alerts .f{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.alerts input[type=email]{font:inherit;font-size:16px;padding:9px 12px;border:1px solid #C5CCD6;border-radius:10px;min-height:44px;flex:1 1 240px;max-width:360px}
+.welcome{background:#EEF6F1;border:1px solid #B7DCC5;border-radius:14px;padding:18px 20px;margin:0 0 24px}
 .notice{background:#F3F6FF;border:1px solid #C9D6FF;padding:12px 16px;border-radius:10px;margin:0 0 20px}
 .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
 @media (max-width:600px){.wrap{padding:0 18px}.card{padding:20px}h1{font-size:30px!important}}
@@ -140,6 +144,7 @@ export interface RepoRow {
   run_url?: string | null;
   scheduled_at?: number | null;
   notify_email?: string | null;
+  notify_pending?: string | null;
 }
 
 export const PROBLEMS: Record<string, string> = {
@@ -226,6 +231,31 @@ function alertLine(rows: RepoRow[]): string {
   return `Alerts go to ${emails.map(esc).join(", ")}. Only when something needs a person.`;
 }
 
+// Where alerts go, and a way to change it. Applies to all of this person's apps.
+function alertsBlock(rows: RepoRow[], selfService: boolean): string {
+  if (!rows.length) return "";
+  if (!selfService) return `<p class="muted" style="margin:0 0 28px">${alertLine(rows)}</p>`;
+  const emails = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
+  const pending = [...new Set(rows.map((r) => r.notify_pending).filter((e): e is string => Boolean(e)))];
+  const current = emails.length
+    ? `Alerts go to <strong>${emails.map(esc).join(", ")}</strong>, only when something needs you.`
+    : pending.length
+      ? "One step left to turn on alert emails."
+      : "No alert email is set. Add one so Guardian can tell you when a build needs you.";
+  const wait = pending.length
+    ? `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Cloudflare sent a link to that inbox (check spam too). Click it, then come back here.</p>
+<form method="post" action="/apps/alerts/check" data-busy="Checking..." class="f"><button class="primary">I've verified it</button></form>`
+    : "";
+  return `<section class="alerts"><p style="margin:0">${current}</p>${wait}
+<details${emails.length || pending.length ? "" : " open"} class="sched" style="margin-top:12px"><summary>${emails.length || pending.length ? "Use a different email" : "Add alert email"}</summary>
+<form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
+<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
+<button class="primary">Save</button></form>
+<p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>
+${emails.length ? `<form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f"><button>Turn off alert emails</button></form>` : ""}
+</details></section>`;
+}
+
 function scheduleBlock(r: RepoRow, now: number): string {
   if (r.scheduled_at) {
     return `<details class="sched" open><summary>Scheduled build</summary>
@@ -240,15 +270,39 @@ function scheduleBlock(r: RepoRow, now: number): string {
 <p class="hint">GitHub's Macs are usually least busy early morning UTC (about 10 PM to 6 AM US Eastern) and on weekends, so this starts at the next quiet window. Change it if you need. If no Mac is free, Guardian keeps retrying for about 4 hours.</p></details>`;
 }
 
-export function appsPage(login: string, rows: RepoRow[], notice: string | null, now = Date.now()): Response {
+export interface WaitingRow {
+  full_name: string;
+  state: string; // new or pending
+}
+
+export interface AppsOptions {
+  selfService?: boolean; // people can set their own alert address
+  welcome?: number | null; // just installed: how many times the page has refreshed waiting for repos
+  waiting?: WaitingRow[]; // repos still being looked at, or waiting for the operator
+}
+
+export function appsPage(login: string, rows: RepoRow[], notice: string | null, now = Date.now(), o: AppsOptions = {}): Response {
+  const waiting = o.waiting ?? [];
+  const settingUp = o.welcome !== undefined && o.welcome !== null && !rows.length && o.welcome < 6;
   const list = rows.length
     ? rows.map((r) => card(r, now)).join("\n")
-    : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach. If you just installed it, Guardian picks new repos up within an hour. Then sign out and back in.</p></div>`;
-  const body = `<main class="wrap" style="padding-top:24px">
+    : settingUp
+      ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Setting up your apps</h2><p class="muted" style="margin:0">Guardian is looking at the repos you picked. This usually takes under a minute, and this page refreshes on its own.</p></div>`
+      : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p></div>`;
+  const waitingHtml = waiting.length
+    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Waiting for review</h2><p class="muted" style="margin:0 0 8px">Guardian protects Trio, Loop and LoopFollow forks straight away. These repos need a person to look at them first. You'll see them here once approved.</p><ul style="margin:0;padding-left:20px">${waiting.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
+    : "";
+  const welcome =
+    o.welcome !== undefined && o.welcome !== null && rows.length
+      ? `<section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week after your fork's own scheduled run, and emails you only if something needs you.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
+      : "";
+  const refresh = settingUp ? `<meta http-equiv="refresh" content="10;url=/auth/login?welcome=${(o.welcome ?? 0) + 1}">` : "";
+  const body = `${refresh}<main class="wrap" style="padding-top:24px">
 <h1 style="margin:0 0 8px;font-size:34px">Your apps</h1>
-<p class="muted" style="margin:0 0 28px">${alertLine(rows)}</p>
+${welcome}
+${alertsBlock(rows, Boolean(o.selfService))}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
-<div style="display:flex;flex-direction:column;gap:20px">${list}</div>
+<div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}</div>
 <p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access straight away.</p>
 </main>`;
   return layout("Your apps · OS-AID Guardian", body, login);

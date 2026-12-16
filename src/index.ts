@@ -1,11 +1,12 @@
 import { accessConfig, verifyAdmin } from "./access";
 import { adminHome, adminRepo, adminSetup, checkNow, sendTestEmail, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { appsPage, homePage, type RepoRow } from "./pages";
+import { appsPage, homePage, type RepoRow, type WaitingRow } from "./pages";
 import { derivedSecretHex, getSession, hmacSha256Hex, safeEqual, sessionKey } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
+import { cfConfig, promoteVerified, removeAlertAddress, requestAlertAddress } from "./alerts";
 import { approve, deny, handleWebhook, processNew, reconcile, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
 
@@ -69,6 +70,8 @@ async function sweep(env: Env): Promise<void> {
     const next = await reconcile(d, cursor);
     await setMeta(env.DB, { reconcile_cursor: JSON.stringify(next) });
     await processNew(d, PROCESS_PER_SWEEP);
+    const cf = cfConfig(env);
+    if (cf) await promoteVerified(env.DB, cf).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
       await guardian(env, id).poke();
     }
@@ -105,7 +108,15 @@ async function status(env: Env): Promise<Response> {
   const email = Boolean(env.EMAIL);
   const ok = sweepFresh && s.sweep_error === null && s.overdue_wakes === 0 && signIn && email;
   return Response.json(
-    { ok, mode: env.MODE === "live" ? "live" : "dry", checked_at: new Date(now).toISOString(), sign_in_ready: signIn, email_ready: email, ...s },
+    {
+      ok,
+      mode: env.MODE === "live" ? "live" : "dry",
+      checked_at: new Date(now).toISOString(),
+      sign_in_ready: signIn,
+      email_ready: email,
+      self_service_alerts: Boolean(cfConfig(env)),
+      ...s,
+    },
     { headers: { "cache-control": "no-store" } },
   );
 }
@@ -150,19 +161,43 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   return notFound;
 }
 
+// Each new address makes Cloudflare send a verification email, so cap how
+// often one person can ask: 5 a day.
+async function allowAlertRequest(db: D1Database, uid: number): Promise<boolean> {
+  const key = `alert_requests:${uid}`;
+  const day = new Date().toISOString().slice(0, 10);
+  const row = await db.prepare("SELECT value FROM meta WHERE key = ?1").bind(key).first<{ value: string }>();
+  const prev = row ? (JSON.parse(row.value) as { day: string; n: number }) : null;
+  const n = prev?.day === day ? prev.n : 0;
+  if (n >= 5) return false;
+  await setMeta(db, { [key]: JSON.stringify({ day, n: n + 1 }) });
+  return true;
+}
+
 // Signed-in pages for people whose repos Guardian protects.
 async function user(req: Request, env: Env, url: URL): Promise<Response> {
   if (!signInConfigured(env)) return new Response("Not found", { status: 404 });
   if (url.pathname === "/auth/login") return startSignIn(env, url);
   if (url.pathname === "/auth/callback") return finishSignIn(env, req, url);
   if (url.pathname === "/auth/logout") return signOut();
+  // The GitHub App's Setup URL: right after someone installs it. GitHub's
+  // query parameters are not trusted; the person simply signs in.
+  if (url.pathname === "/setup") return Response.redirect(`${url.origin}/auth/login?welcome=0`, 302);
 
   const session = await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY));
   if (!session) return Response.redirect(`${url.origin}/auth/login`, 302);
 
+  const cf = cfConfig(env);
+  const ids = session.repos.slice(0, 100);
+
   if (req.method === "GET" && url.pathname === "/apps") {
-    const ids = session.repos.slice(0, 100);
     let rows: RepoRow[] = [];
+    if (ids.length && cf) {
+      // Pick up an address the person has just verified with Cloudflare.
+      const marks = ids.map((_, i) => `?${i + 1}`).join(",");
+      const hasPending = await env.DB.prepare(`SELECT 1 FROM repos WHERE notify_pending IS NOT NULL AND repo_id IN (${marks}) LIMIT 1`).bind(...ids).first();
+      if (hasPending) await promoteVerified(env.DB, cf, ids).catch(() => 0);
+    }
     if (ids.length) {
       const marks = ids.map((_, i) => `?${i + 1}`).join(",");
       rows = (
@@ -174,7 +209,44 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
           .all<RepoRow>()
       ).results;
     }
-    return appsPage(session.login, rows, url.searchParams.get("notice"));
+    const waitIds = (session.waiting ?? []).slice(0, 50);
+    const waiting = waitIds.length
+      ? (
+          await env.DB.prepare(`SELECT full_name, state FROM candidates WHERE state IN ('new', 'pending') AND repo_id IN (${waitIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY full_name`)
+            .bind(...waitIds)
+            .all<WaitingRow>()
+        ).results
+      : [];
+    const w = url.searchParams.get("welcome");
+    return appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
+      selfService: Boolean(cf),
+      welcome: w !== null && /^\d$/.test(w) ? Number(w) : null,
+      waiting,
+    });
+  }
+
+  const a = url.pathname.match(/^\/apps\/alerts(?:\/(check|remove))?$/);
+  if (req.method === "POST" && a) {
+    if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+    if (!cf) return new Response("Not found", { status: 404 });
+    const marks = ids.map((_, i) => `?${i + 1}`).join(",");
+    const mine = ids.length
+      ? (await env.DB.prepare(`SELECT repo_id FROM repos WHERE status != 'removed' AND repo_id IN (${marks})`).bind(...ids).all<{ repo_id: number }>()).results.map((r) => r.repo_id)
+      : [];
+    let notice: string;
+    if (a[1] === "check") {
+      const n = await promoteVerified(env.DB, cf, mine).catch(() => -1);
+      notice = n > 0 ? "Verified. Alerts will go to that address." : n === 0 ? "Cloudflare hasn't seen the click yet. Open the link in Cloudflare's email, then try again." : "Couldn't check just now. Please try again in a minute.";
+    } else if (a[1] === "remove") {
+      notice = (await removeAlertAddress(env.DB, cf, mine, (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).filter(Boolean))).notice;
+    } else if (!(await allowAlertRequest(env.DB, session.uid))) {
+      notice = "That's a lot of address changes for one day. Please try again tomorrow.";
+    } else {
+      const r = await requestAlertAddress(env.DB, cf, mine, String((await req.formData()).get("email") ?? ""));
+      if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+      notice = r.notice;
+    }
+    return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
 
   const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|schedule|unschedule)$/);
@@ -213,7 +285,7 @@ export default {
     const url = new URL(req.url);
     if (url.pathname === "/github/webhook" && req.method === "POST") return webhook(req, env, ctx);
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
-    if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/")) return user(req, env, url);
+    if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     if (url.pathname === "/status") return status(env);

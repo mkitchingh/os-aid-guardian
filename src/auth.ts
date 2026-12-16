@@ -24,7 +24,10 @@ export function signInConfigured(env: Env): boolean {
 export async function startSignIn(env: Env, url: URL): Promise<Response> {
   const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY, "guardian-oauth-v1");
   const nonce = crypto.randomUUID();
-  const state = await seal(key, { n: nonce, exp: Date.now() + 10 * 60_000 });
+  // Coming from the GitHub App install: land on the welcome screen afterwards.
+  const w = url.searchParams.get("welcome");
+  const welcome = w !== null && /^\d$/.test(w) ? Number(w) : undefined;
+  const state = await seal(key, { n: nonce, exp: Date.now() + 10 * 60_000, w: welcome });
   const auth = new URL("https://github.com/login/oauth/authorize");
   auth.searchParams.set("client_id", env.GITHUB_CLIENT_ID!);
   auth.searchParams.set("redirect_uri", `${url.origin}/auth/callback`);
@@ -59,7 +62,7 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
     new Response(null, { status: 302, headers: { location: `/?signin=${encodeURIComponent(why)}`, "set-cookie": cookie(STATE_COOKIE, "", 0, "/auth") } });
 
   const stateKey = await sessionKey(env.GITHUB_APP_PRIVATE_KEY, "guardian-oauth-v1");
-  const saved = await unseal<{ n: string; exp: number }>(stateKey, readCookie(req, STATE_COOKIE));
+  const saved = await unseal<{ n: string; exp: number; w?: number }>(stateKey, readCookie(req, STATE_COOKIE));
   const code = url.searchParams.get("code");
   if (!saved || saved.exp < Date.now() || saved.n !== url.searchParams.get("state") || !code) return fail("expired");
 
@@ -89,6 +92,10 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
     (await env.DB.prepare("SELECT repo_id FROM repos WHERE status != 'removed'").all<{ repo_id: number }>()).results.map((r) => r.repo_id),
   );
   const repos = reachable.filter((id) => enrolled.has(id)).slice(0, 200);
+  const waitingIds = new Set(
+    (await env.DB.prepare("SELECT repo_id FROM candidates WHERE state IN ('new', 'pending')").all<{ repo_id: number }>()).results.map((r) => r.repo_id),
+  );
+  const waiting = reachable.filter((id) => waitingIds.has(id)).slice(0, 50);
 
   // Done with GitHub: revoke the token so nothing usable is left behind.
   await fetcher(`${GH_API}/applications/${env.GITHUB_CLIENT_ID}/token`, {
@@ -110,9 +117,9 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
     .bind(user.id, user.login, Date.now())
     .run();
 
-  const session: Session = { uid: user.id, login: user.login, repos, exp: Date.now() + SESSION_HOURS * 3600_000 };
+  const session: Session = { uid: user.id, login: user.login, repos, waiting, exp: Date.now() + SESSION_HOURS * 3600_000 };
   const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);
-  const headers = new Headers({ location: "/apps" });
+  const headers = new Headers({ location: saved.w !== undefined ? `/apps?welcome=${saved.w}` : "/apps" });
   headers.append("set-cookie", cookie(SESSION_COOKIE, await seal(key, session), SESSION_HOURS * 3600));
   headers.append("set-cookie", cookie(STATE_COOKIE, "", 0, "/auth"));
   return new Response(null, { status: 302, headers });

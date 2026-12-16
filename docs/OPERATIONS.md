@@ -36,6 +36,8 @@ To stop all action at once, set it back to `dry` and merge. Nothing else changes
 
 ### Set where a repo's alerts go
 
+People normally do this themselves on their Guardian page, once self-service is on (see Opening signup). To set one yourself:
+
 1. In Cloudflare › Email Service › Email Routing › Destination addresses, add the address. Cloudflare emails it a confirmation link that must be clicked. On the free plan Guardian can only email verified addresses, up to 200 per account.
 2. On the admin page, enter the address on that repo's card and press **Save**.
 3. Press **Send test email** to confirm it arrives.
@@ -75,8 +77,9 @@ Enrollment already follows GitHub install events. Until `SIGNUP_OPEN` is on, a r
 Before turning it on:
 
 1. The webhook must be set up: in the GitHub App's settings, paste the URL and secret from [/admin/setup](https://guardian.mkitchin.com/admin/setup) and tick **Active**.
-2. People need a way to set and verify their own alert address.
-3. Set `SIGNUP_OPEN = "true"` in `wrangler.toml`. That shows the **Set up with GitHub** button and lets Trio, Loop and LoopFollow forks in without approval.
+2. Turn on self-service alert addresses. In Cloudflare, under My Profile › API Tokens, create a custom token with one permission: **Account › Email Routing Addresses › Edit**, for this account only. Then add two Worker secrets in Workers › os-aid-guardian › Settings › Variables and Secrets, as type **Secret**: `CF_EMAIL_TOKEN` (the token) and `CF_ACCOUNT_ID` (the account ID from the account's overview page). [/admin/setup](https://guardian.mkitchin.com/admin/setup) confirms it works and shows how many of the 200 addresses are used.
+3. In the GitHub App's settings, set the Setup URL to `https://guardian.mkitchin.com/setup` and tick **Redirect on update**, so people land on their Guardian page after installing.
+4. Set `SIGNUP_OPEN = "true"` in `wrangler.toml`. That shows the **Set up with GitHub** button and lets Trio, Loop and LoopFollow forks in without approval.
 
 ## Free plan limits
 
