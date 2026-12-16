@@ -1,5 +1,5 @@
 import { appByKey } from "./apps";
-import { defaultScheduleTime } from "./engine";
+import { defaultScheduleTime, type Progress } from "./engine";
 import { DAY } from "./time";
 
 // Public and signed-in pages, in the look of the approved mockup. Server
@@ -55,7 +55,7 @@ footer.bottom{border-top:1px solid #E2E6EC;padding:24px 32px;text-align:center;f
 const LOCAL_TIMES = `<script>
 document.querySelectorAll("time[datetime]").forEach(function(t){
   var d=new Date(t.getAttribute("datetime"));if(isNaN(d))return;
-  var o=t.dataset.f==="date"?{weekday:"short",month:"short",day:"numeric"}:{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"};
+  var o=t.dataset.f==="date"?{weekday:"short",month:"short",day:"numeric"}:t.dataset.f==="time"?{hour:"numeric",minute:"2-digit"}:{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"};
   t.textContent=d.toLocaleString(undefined,o);
 });
 document.querySelectorAll("input[data-default]").forEach(function(i){
@@ -81,13 +81,11 @@ ${LOCAL_TIMES}</body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
-const t = (ms: number, f: "date" | "datetime") => {
+const t = (ms: number, f: "date" | "datetime" | "time") => {
   const fallback = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/New_York",
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    ...(f === "datetime" ? { hour: "numeric", minute: "2-digit", timeZoneName: "short" } : {}),
+    ...(f === "time" ? {} : { weekday: "short", month: "short", day: "numeric" }),
+    ...(f !== "date" ? { hour: "numeric", minute: "2-digit", timeZoneName: "short" } : {}),
   }).format(ms);
   return `<time datetime="${new Date(ms).toISOString()}" data-f="${f}">${esc(fallback)}</time>`;
 };
@@ -145,6 +143,8 @@ export interface RepoRow {
   scheduled_at?: number | null;
   notify_email?: string | null;
   notify_pending?: string | null;
+  progress?: string | null; // JSON Progress while a build is under way
+  activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
 export const PROBLEMS: Record<string, string> = {
@@ -178,8 +178,24 @@ export function cardModel(r: RepoRow, now: number) {
   let sentence = r.next_check_at ? `Nothing to do. Guardian checks again ${t(r.next_check_at, "datetime")}.` : "Nothing to do.";
   if (r.status === "building") {
     tone = "busy";
-    headline = `${app} is building now`;
-    sentence = `A build is running and Guardian is watching it.${r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : ""}`;
+    let p: Progress | null = null;
+    try {
+      p = r.progress ? (JSON.parse(r.progress) as Progress) : null;
+    } catch {
+      p = null;
+    }
+    if (p?.state === "waiting_retry" && p.retryAt) {
+      headline = `${app} is waiting for a Mac`;
+      sentence =
+        `Attempt ${p.attempt} didn't get a Mac from GitHub. That's GitHub being busy, not a problem with your setup. ` +
+        `Guardian tries again at ${t(p.retryAt, "time")} (attempt ${p.attempt + 1} of ${p.attempts})` +
+        (p.giveUpBy ? ` and keeps trying until about ${t(p.giveUpBy, "time")}.` : ".") +
+        (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See the last attempt</a>` : "");
+    } else {
+      headline = `${app} is building now`;
+      const which = p && p.attempt > 1 ? `Attempt ${p.attempt} of ${p.attempts} is running` : "A build is running";
+      sentence = `${which} and Guardian is watching it. A full build takes about 30 to 40 minutes once it has a Mac.${r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : ""}`;
+    }
   } else if (r.status === "attention") {
     tone = "warn";
     headline = `${app} needs a look`;
@@ -193,6 +209,15 @@ export function cardModel(r: RepoRow, now: number) {
   }
   if (r.scheduled_at && tone !== "paused") sentence += ` A build you scheduled starts ${t(r.scheduled_at, "datetime")}.`;
   return { app, headline, sentence, tone, expires, daysLeft };
+}
+
+// What Guardian has done on this build so far, newest first.
+function activityList(r: RepoRow): string {
+  if (!r.activity?.length || (r.status !== "building" && r.status !== "attention")) return "";
+  const items = r.activity
+    .map((e) => `<li><span class="muted">${t(e.at, "time")}</span> ${esc(e.detail)}${e.run_url ? ` <a href="${esc(e.run_url)}" target="_blank" rel="noopener">run</a>` : ""}</li>`)
+    .join("");
+  return `<details class="sched" style="margin:-8px 0 16px"><summary>What Guardian has done</summary><ul style="margin:10px 0 0;padding-left:20px;font-size:15px;line-height:1.7">${items}</ul></details>`;
 }
 
 function card(r: RepoRow, now: number): string {
@@ -213,7 +238,7 @@ function card(r: RepoRow, now: number): string {
   return `<article class="card${m.tone === "warn" ? " warn" : ""}">
   <div class="row"><div style="display:flex;gap:12px;align-items:center">${marker}<h2 style="margin:0;font-size:22px">${esc(m.headline)}</h2></div>
   <span class="muted" style="font-size:14px">${esc(r.full_name)}${r.mode === "live" ? "" : " · dry run"}</span></div>
-  <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>
+  <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>${activityList(r)}
   <div class="facts">
     <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not known yet"}</div></div>
     <div><div class="k">App works until about</div><div class="v">${m.expires ? `${t(m.expires, "date")} (${m.daysLeft} days)` : "Not known yet"}</div></div>
