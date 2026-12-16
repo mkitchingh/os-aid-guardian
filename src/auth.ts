@@ -102,6 +102,14 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
     body: JSON.stringify({ access_token: tok.access_token }),
   }).catch(() => undefined);
 
+  // Remember who signs in and when, for the admin page. Nothing else.
+  await env.DB.prepare(
+    `INSERT INTO users (github_id, login, first_seen, last_signin) VALUES (?1, ?2, ?3, ?3)
+     ON CONFLICT (github_id) DO UPDATE SET login = excluded.login, last_signin = excluded.last_signin`,
+  )
+    .bind(user.id, user.login, Date.now())
+    .run();
+
   const session: Session = { uid: user.id, login: user.login, repos, exp: Date.now() + SESSION_HOURS * 3600_000 };
   const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);
   const headers = new Headers({ location: "/apps" });

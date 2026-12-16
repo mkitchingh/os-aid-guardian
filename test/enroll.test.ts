@@ -1,0 +1,166 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { approve, deny, handleWebhook, judge, processNew, reconcile, type EnrollDeps } from "../src/enroll";
+import { GitHubError, type Installation, type Repo } from "../src/github";
+import { derivedSecretHex, hmacSha256Hex, safeEqual } from "../src/session";
+import { makeD1 } from "./d1-shim";
+
+const TRIO = 766196692;
+const repo = (id: number, full: string, p: Partial<Repo> = {}): Repo =>
+  ({ id, full_name: full, default_branch: "main", archived: false, disabled: false, fork: false, owner: { login: full.split("/")[0]! }, ...p }) as Repo;
+
+describe("who gets in", () => {
+  const trio = repo(1, "a/Trio", { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } });
+  it("protects a Trio, Loop or LoopFollow fork once signup is open", () => {
+    expect(judge(trio, { signupOpen: true, allowlisted: false })).toEqual({ state: "enrolled", app: "trio" });
+  });
+  it("holds recognized forks for approval before signup opens, unless allowlisted", () => {
+    expect(judge(trio, { signupOpen: false, allowlisted: false }).state).toBe("pending");
+    expect(judge(trio, { signupOpen: false, allowlisted: true }).state).toBe("enrolled");
+  });
+  it("sends any other fork to the operator", () => {
+    const v = judge(repo(2, "a/iAPS", { fork: true, parent: { id: 5, full_name: "Artificial-Pancreas/iAPS" } }), { signupOpen: true, allowlisted: false });
+    expect(v).toMatchObject({ state: "pending", app: null, upstream: "Artificial-Pancreas/iAPS" });
+  });
+  it("ignores repos that are not forks, and archived ones", () => {
+    expect(judge(repo(3, "a/notes"), { signupOpen: true, allowlisted: false }).state).toBe("ignored");
+    expect(judge({ ...trio, archived: true }, { signupOpen: true, allowlisted: false }).state).toBe("ignored");
+  });
+});
+
+describe("webhook signatures", () => {
+  it("derives a stable secret and checks the signature", async () => {
+    const a = await derivedSecretHex("pem-text", "guardian-webhook-v1");
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(await derivedSecretHex("pem-text", "guardian-webhook-v1")).toBe(a);
+    expect(await derivedSecretHex("pem-text", "guardian-session-v1")).not.toBe(a);
+    const body = new TextEncoder().encode('{"action":"created"}');
+    const sig = await hmacSha256Hex(a, body);
+    expect(safeEqual(sig, await hmacSha256Hex(a, body))).toBe(true);
+    expect(safeEqual(sig, await hmacSha256Hex("other", body))).toBe(false);
+  });
+});
+
+describe("enrollment flow", () => {
+  let d: EnrollDeps;
+  let repos: Map<string, Repo>;
+  let enrolled: { repoId: number; appKey: string }[];
+  let removed: number[];
+  let mail: string[];
+  let installs: Installation[];
+  let listed: Map<number, Repo[]>;
+  let now: number;
+
+  beforeEach(() => {
+    now = Date.parse("2026-12-16T03:00:00Z");
+    repos = new Map();
+    enrolled = [];
+    removed = [];
+    mail = [];
+    installs = [];
+    listed = new Map();
+    d = {
+      db: makeD1(),
+      gh: {
+        listInstallations: async (page = 1) => (page === 1 ? installs : []),
+        forInstallation: async (id: number) => ({
+          getRepo: async (full: string) => {
+            const r = repos.get(full);
+            if (!r) throw new GitHubError(404, full, "Not Found");
+            return r;
+          },
+          listRepos: async () => listed.get(id) ?? [],
+        }),
+      },
+      guardian: (id) => ({
+        enroll: async (e) => {
+          enrolled.push({ repoId: e.repoId, appKey: e.appKey });
+          await d.db.prepare("INSERT OR REPLACE INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (?1, ?2, ?3, ?4, 'protected', 'dry', 0)").bind(e.repoId, e.fullName, e.installationId, e.appKey).run();
+          return "protected";
+        },
+        remove: async () => {
+          removed.push(id);
+        },
+      }),
+      notifyAdmin: async (subject) => {
+        mail.push(subject);
+      },
+      signupOpen: true,
+      allowlist: new Set(),
+      now: () => now,
+    };
+  });
+
+  const install = (repoList: { id: number; full_name: string }[]) =>
+    handleWebhook(d, "installation", { action: "created", installation: { id: 77, account: { login: "a", type: "User" } }, repositories: repoList });
+
+  it("protects a Trio fork on install, ignores other repos, and emails the operator", async () => {
+    repos.set("a/Trio", repo(1, "a/Trio", { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } }));
+    repos.set("a/notes", repo(2, "a/notes"));
+    await install([{ id: 1, full_name: "a/Trio" }, { id: 2, full_name: "a/notes" }]);
+    expect(enrolled).toEqual([{ repoId: 1, appKey: "trio" }]);
+    expect(mail).toEqual(["New Guardian signup: a/Trio (Trio)"]);
+    const states = (await d.db.prepare("SELECT repo_id, state FROM candidates ORDER BY repo_id").all<{ repo_id: number; state: string }>()).results;
+    expect(states).toEqual([{ repo_id: 1, state: "enrolled" }, { repo_id: 2, state: "ignored" }]);
+    expect((await d.db.prepare("SELECT account_login FROM installations").first<{ account_login: string }>())?.account_login).toBe("a");
+  });
+
+  it("queues another app for approval, emails, and lets the operator approve or deny", async () => {
+    repos.set("a/iAPS", repo(3, "a/iAPS", { fork: true, parent: { id: 5, full_name: "Artificial-Pancreas/iAPS" } }));
+    repos.set("a/Other", repo(4, "a/Other", { fork: true, parent: { id: 6, full_name: "x/Other" } }));
+    await install([{ id: 3, full_name: "a/iAPS" }, { id: 4, full_name: "a/Other" }]);
+    expect(enrolled).toEqual([]);
+    expect(mail).toEqual(["Guardian needs your approval: a/iAPS", "Guardian needs your approval: a/Other"]);
+    expect(await approve(d, 3, "trio")).toContain("now protected as Trio");
+    expect(enrolled).toEqual([{ repoId: 3, appKey: "trio" }]);
+    expect(await deny(d, 4)).toContain("denied");
+    expect(await approve(d, 99, "trio")).toContain("not waiting");
+    expect(await approve(d, 4, "nope")).toContain("Pick Trio");
+  });
+
+  it("spreads a large install over several runs instead of one", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ id: 100 + i, full_name: `a/r${i}` }));
+    for (const r of many) repos.set(r.full_name, repo(r.id, r.full_name));
+    await install(many);
+    const left = async () => (await d.db.prepare("SELECT COUNT(*) AS n FROM candidates WHERE state = 'new'").first<{ n: number }>())!.n;
+    expect(await left()).toBe(7);
+    await processNew(d, 10);
+    expect(await left()).toBe(0);
+  });
+
+  it("removes protection when a repo or the whole install goes away", async () => {
+    repos.set("a/Trio", repo(1, "a/Trio", { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } }));
+    await install([{ id: 1, full_name: "a/Trio" }]);
+    await handleWebhook(d, "installation_repositories", { action: "removed", installation: { id: 77 }, repositories_removed: [{ id: 1, full_name: "a/Trio" }] });
+    expect(removed).toEqual([1]);
+    await handleWebhook(d, "installation_repositories", { action: "added", installation: { id: 77 }, repositories_added: [{ id: 1, full_name: "a/Trio" }] });
+    expect(enrolled).toHaveLength(2);
+    await handleWebhook(d, "installation", { action: "deleted", installation: { id: 77 } });
+    expect(removed).toEqual([1, 1]);
+  });
+
+  it("catches up on a missed webhook, a couple of installations per run", async () => {
+    installs = [1, 2, 3].map((id) => ({ id, account: { login: `u${id}`, type: "User" } }));
+    for (const id of [1, 2, 3]) {
+      const r = repo(id * 10, `u${id}/Trio`, { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } });
+      repos.set(r.full_name, r);
+      listed.set(id, [r]);
+    }
+    let cursor = await reconcile(d, { page: 1, index: 0 });
+    expect(cursor).toEqual({ page: 1, index: 2 });
+    await processNew(d, 10);
+    expect(enrolled.map((e) => e.repoId)).toEqual([10, 20]);
+    cursor = await reconcile(d, cursor);
+    expect(cursor).toEqual({ page: 1, index: 0 });
+    await processNew(d, 10);
+    expect(enrolled.map((e) => e.repoId)).toEqual([10, 20, 30]);
+    // A repo no longer granted is removed on the next pass over its installation.
+    listed.set(1, []);
+    await reconcile(d, { page: 1, index: 0 });
+    expect(removed).toEqual([10]);
+  });
+
+  it("drops a repo GitHub no longer lets Guardian read", async () => {
+    await install([{ id: 9, full_name: "a/gone" }]);
+    expect((await d.db.prepare("SELECT state FROM candidates WHERE repo_id = 9").first<{ state: string }>())?.state).toBe("removed");
+  });
+});

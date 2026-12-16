@@ -1,9 +1,10 @@
-import { appByKey } from "./apps";
+import { appByKey, APPS } from "./apps";
 import type { Env } from "./guardian";
 import { FROM, testEmail } from "./notify";
 
-// A deliberately plain admin page: one sentence per repo, its recent events,
-// and a "Check now" button. The full dashboard comes later.
+// The operator's pages: totals, the approval queue, a searchable table of
+// everyone, a page per repo, and setup details. Built to stay usable with
+// thousands of repos: everything is paged and filtered in the database.
 
 interface RepoRow {
   repo_id: number;
@@ -16,6 +17,7 @@ interface RepoRow {
   last_upload_at: number | null;
   last_outcome: string | null;
   notify_email?: string | null;
+  scheduled_at?: number | null;
 }
 
 interface EventRow {
@@ -74,51 +76,215 @@ export function sentence(r: RepoRow): string {
   }
 }
 
-export async function adminPage(env: Env, email: string, notice: string | null): Promise<Response> {
-  const repos = (await env.DB.prepare("SELECT * FROM repos WHERE status != 'removed' ORDER BY full_name").all<RepoRow>()).results;
-  const sections: string[] = [];
-  for (const r of repos) {
-    const events = (
-      await env.DB.prepare("SELECT at, kind, detail, run_url FROM events WHERE repo_id = ?1 ORDER BY id DESC LIMIT 25").bind(r.repo_id).all<EventRow>()
-    ).results;
-    const rows = events
-      .map(
-        (e) =>
-          `<tr><td class="t">${esc(fmt(e.at))}</td><td>${esc(e.detail)}${
-            e.run_url ? ` <a href="${esc(e.run_url)}" target="_blank" rel="noopener">run</a>` : ""
-          }</td></tr>`,
-      )
-      .join("");
-    sections.push(`<section>
-  <h2>${esc(r.full_name)} <span class="mode">${r.mode === "live" ? "live" : "dry run"}</span></h2>
-  <p class="s">${esc(sentence(r))}</p>
-  <form method="post" action="/admin/repos/${r.repo_id}/email" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px">
-    <label for="e${r.repo_id}" style="font-size:14px;color:#555">Alerts go to</label>
-    <input id="e${r.repo_id}" name="email" type="email" value="${esc(r.notify_email ?? "")}" placeholder="not set" style="font:inherit;padding:.35rem .5rem;border:1px solid #ccc;border-radius:6px;min-width:240px">
-    <button>Save</button>
-  </form>
-  <form method="post" action="/admin/repos/${r.repo_id}/test-email" style="display:inline" onsubmit="this.querySelector('button').disabled=true"><button${r.notify_email ? "" : " disabled"}>Send test email</button></form>
-  <form method="post" action="/admin/repos/${r.repo_id}/check" style="display:inline" onsubmit="const b=this.querySelector('button');b.disabled=true;b.textContent='Checking...'"><button>Check now</button></form>
-  <table>${rows || '<tr><td colspan="2">No events yet.</td></tr>'}</table>
-</section>`);
-  }
+const STYLE = `
+*{box-sizing:border-box}body{font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;color:#14181F;background:#F7F8FA}
+a{color:#1F5FBF}main{max-width:1180px;margin:0 auto;padding:24px}
+header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:baseline;justify-content:space-between;margin-bottom:8px}
+header nav a{margin-left:16px}h1{font-size:22px;margin:0}h2{font-size:18px;margin:28px 0 10px}
+.who{color:#4A5361;font-size:13px}.n{background:#F3F6FF;border:1px solid #C9D6FF;padding:10px 14px;border-radius:8px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0}
+.tile{background:#fff;border:1px solid #E2E6EC;border-radius:10px;padding:12px 14px}.tile .k{font-size:12px;color:#4A5361}.tile .v{font-size:24px;font-weight:700}
+.box{background:#fff;border:1px solid #E2E6EC;border-radius:10px;padding:16px;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;font-size:12px;color:#4A5361;font-weight:600;padding:8px;border-bottom:1px solid #E2E6EC;white-space:nowrap}
+td{padding:8px;border-bottom:1px solid #EDF0F4;vertical-align:top}tr:last-child td{border-bottom:0}
+.pill{display:inline-block;font-size:12px;padding:1px 8px;border-radius:999px;border:1px solid #C5CCD6;white-space:nowrap}
+.protected{background:#EEF6F1;border-color:#B7DCC5}.building{background:#EEF3FC;border-color:#BFD0F2}.attention{background:#FFF4E5;border-color:#F1C99A}.paused{background:#F1F2F4}
+form.inline{display:inline-flex;gap:6px;align-items:center;margin:0}
+button,select,input{font:inherit;font-size:14px}button{padding:6px 12px;border-radius:8px;border:1px solid #14181F;background:#fff;cursor:pointer}button:disabled{color:#666;border-color:#bbb;cursor:wait}
+select,input[type=search],input[type=email]{padding:6px 8px;border:1px solid #C5CCD6;border-radius:8px}
+.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.muted{color:#4A5361}.t{white-space:nowrap;color:#4A5361;width:1%}
+code{background:#F1F2F4;padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
+`;
 
+function shell(title: string, email: string, notice: string | null, body: string): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OS-AID Guardian admin</title>
-<style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1a1a1a}
-h1{font-size:1.4rem}h2{font-size:1.1rem;margin-bottom:.25rem}.mode{font-size:.8rem;font-weight:normal;color:#666;border:1px solid #ccc;border-radius:4px;padding:0 .4rem}
-.s{margin:.25rem 0 .75rem}section{border-top:1px solid #ddd;padding-top:1rem;margin-top:1.5rem}
-button{font:inherit;padding:.4rem 1rem;border-radius:6px;border:1px solid #1a1a1a;background:#fff;cursor:pointer}button:disabled{color:#666;border-color:#bbb;cursor:wait}
-table{width:100%;border-collapse:collapse;margin-top:1rem;font-size:.9rem}td{padding:.35rem .25rem;border-bottom:1px solid #eee;vertical-align:top}.t{white-space:nowrap;color:#666;width:1%}
-.n{background:#f3f6ff;border:1px solid #c9d6ff;padding:.6rem .8rem;border-radius:6px}.who{color:#666;font-size:.85rem}
-</style></head><body>
-<h1>OS-AID Guardian</h1>
+<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>
+<header><h1><a href="/admin" style="color:inherit;text-decoration:none">OS-AID Guardian admin</a></h1>
+<nav><a href="/admin">Everyone</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
 <p class="who">Signed in as ${esc(email)}</p>
 ${notice ? `<p class="n">${esc(notice)}</p>` : ""}
-${sections.join("\n") || "<p>No repos enrolled yet.</p>"}
-</body></html>`;
+${body}
+</main><script>document.querySelectorAll("form[data-busy]").forEach(function(f){f.addEventListener("submit",function(){var b=f.querySelector("button");b.disabled=true;b.textContent=f.dataset.busy;});});</script></body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
+
+const day = (ms: number | null | undefined) =>
+  ms ? new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "2-digit" }).format(ms) : "";
+
+const STATUS_LABEL: Record<string, string> = { protected: "protected", building: "building", attention: "needs a look", paused: "paused" };
+const PAGE = 50;
+const SORTS: Record<string, string> = {
+  attention: "CASE r.status WHEN 'attention' THEN 0 WHEN 'building' THEN 1 WHEN 'paused' THEN 3 ELSE 2 END, r.full_name",
+  name: "r.full_name",
+  newest: "r.enrolled_at DESC",
+  expiry: "r.last_upload_at IS NULL, r.last_upload_at",
+};
+
+interface ListRow extends RepoRow {
+  account_login: string | null;
+  enrolled_at: number | null;
+  last_signin: number | null;
+}
+
+interface PendingRow {
+  repo_id: number;
+  full_name: string;
+  app: string | null;
+  upstream: string | null;
+  reason: string | null;
+  created_at: number;
+  account_login: string | null;
+}
+
+export async function adminHome(env: Env, email: string, url: URL): Promise<Response> {
+  const now = Date.now();
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 80);
+  const status = url.searchParams.get("status") ?? "";
+  const sort = SORTS[url.searchParams.get("sort") ?? ""] ? url.searchParams.get("sort")! : "attention";
+  const page = Math.max(1, Number(url.searchParams.get("page") ?? 1) || 1);
+
+  const counts = Object.fromEntries(
+    (await env.DB.prepare("SELECT status, COUNT(*) AS n FROM repos WHERE status != 'removed' GROUP BY status").all<{ status: string; n: number }>()).results.map(
+      (r) => [r.status, r.n],
+    ),
+  );
+  const totalRepos = Object.values(counts).reduce((a, b) => a + b, 0);
+  const people = (await env.DB.prepare("SELECT COUNT(*) AS n FROM installations WHERE removed_at IS NULL").first<{ n: number }>())?.n ?? 0;
+  const week = (await env.DB.prepare("SELECT COUNT(*) AS n FROM repos WHERE status != 'removed' AND enrolled_at >= ?1").bind(now - 7 * 86_400_000).first<{ n: number }>())?.n ?? 0;
+  const pending = (
+    await env.DB.prepare(
+      `SELECT c.repo_id, c.full_name, c.app, c.upstream, c.reason, c.created_at, i.account_login
+       FROM candidates c LEFT JOIN installations i ON i.installation_id = c.installation_id
+       WHERE c.state = 'pending' ORDER BY c.created_at LIMIT 100`,
+    ).all<PendingRow>()
+  ).results;
+  const waiting = (await env.DB.prepare("SELECT COUNT(*) AS n FROM candidates WHERE state = 'new'").first<{ n: number }>())?.n ?? 0;
+
+  const where = ["r.status != 'removed'"];
+  const binds: (string | number)[] = [];
+  if (q) {
+    binds.push(`%${q.toLowerCase()}%`);
+    where.push(`(lower(r.full_name) LIKE ?${binds.length} OR lower(COALESCE(i.account_login, '')) LIKE ?${binds.length} OR lower(COALESCE(r.notify_email, '')) LIKE ?${binds.length})`);
+  }
+  if (STATUS_LABEL[status]) {
+    binds.push(status);
+    where.push(`r.status = ?${binds.length}`);
+  }
+  const whereSql = where.join(" AND ");
+  const matched = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id WHERE ${whereSql}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
+  const rows = (
+    await env.DB.prepare(
+      `SELECT r.*, i.account_login,
+         (SELECT MAX(u.last_signin) FROM users u WHERE lower(u.login) = lower(i.account_login)) AS last_signin
+       FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id
+       WHERE ${whereSql} ORDER BY ${SORTS[sort]} LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`,
+    )
+      .bind(...binds)
+      .all<ListRow>()
+  ).results;
+
+  const tile = (k: string, v: number, href?: string) =>
+    `<div class="tile"><div class="k">${k}</div><div class="v">${href ? `<a href="${href}" style="color:inherit">${v}</a>` : v}</div></div>`;
+  const tiles = `<div class="tiles">
+${tile("People", people)}${tile("Repos protected", totalRepos)}${tile("Needs a look", counts.attention ?? 0, "/admin?status=attention")}
+${tile("Building now", counts.building ?? 0, "/admin?status=building")}${tile("Paused", counts.paused ?? 0, "/admin?status=paused")}
+${tile("New this week", week, "/admin?sort=newest")}${tile("Waiting for you", pending.length)}</div>`;
+
+  const appOptions = APPS.map((a) => `<option value="${a.key}">${a.name}</option>`).join("");
+  const pendingHtml = pending.length
+    ? `<h2>Waiting for your approval</h2><div class="box"><table><tr><th>Repo</th><th>Account</th><th>Forked from</th><th>Why it's waiting</th><th>Added</th><th></th></tr>
+${pending
+  .map(
+    (p) => `<tr><td><a href="https://github.com/${esc(p.full_name)}" target="_blank" rel="noopener">${esc(p.full_name)}</a></td>
+<td>${esc(p.account_login ?? "")}</td><td>${esc(p.upstream ?? "")}</td><td>${esc(p.reason ?? "")}</td><td class="t">${day(p.created_at)}</td>
+<td style="white-space:nowrap"><form class="inline" method="post" action="/admin/candidates/${p.repo_id}/approve" data-busy="Approving...">
+<select name="app" aria-label="Protect as">${p.app ? appOptions.replace(`value="${p.app}"`, `value="${p.app}" selected`) : `<option value="">Protect as...</option>${appOptions}`}</select><button>Approve</button></form>
+<form class="inline" method="post" action="/admin/candidates/${p.repo_id}/deny" data-busy="Denying..."><button>Deny</button></form></td></tr>`,
+  )
+  .join("")}</table></div>`
+    : "";
+
+  const link = (o: Record<string, string | number>) => {
+    const u = new URLSearchParams({ q, status, sort, page: String(page), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) });
+    for (const [k, v] of [...u.entries()]) if (!v || (k === "page" && v === "1")) u.delete(k);
+    return `/admin${u.toString() ? `?${u}` : ""}`;
+  };
+  const pages = Math.max(1, Math.ceil(matched / PAGE));
+  const table = rows.length
+    ? `<table><tr><th>Repo</th><th>Account</th><th>App</th><th>Status</th><th>Last build</th><th>Works until</th><th>Alerts to</th><th>Signed up</th><th>Last sign-in</th></tr>
+${rows
+  .map((r) => {
+    const expires = r.last_upload_at ? r.last_upload_at + 90 * 86_400_000 : null;
+    return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
+<td>${esc(r.account_login ?? "")}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
+<td><span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span></td>
+<td class="t">${day(r.last_upload_at)}</td><td class="t">${day(expires)}</td><td>${esc(r.notify_email ?? "")}</td>
+<td class="t">${day(r.enrolled_at)}</td><td class="t">${day(r.last_signin)}</td></tr>`;
+  })
+  .join("")}</table>`
+    : `<p class="muted">${q || status ? "No repos match." : "No repos protected yet."}</p>`;
+
+  const body = `${tiles}${pendingHtml}${waiting ? `<p class="muted">${waiting} newly added repo${waiting === 1 ? " is" : "s are"} still being looked at. They appear here within the hour.</p>` : ""}
+<h2>Everyone</h2>
+<form class="filters" method="get" action="/admin">
+<input type="search" name="q" value="${esc(q)}" placeholder="Search repo, account or email" aria-label="Search" style="min-width:260px">
+<select name="status" aria-label="Status"><option value="">Any status</option>${Object.entries(STATUS_LABEL)
+    .map(([k, v]) => `<option value="${k}"${k === status ? " selected" : ""}>${v}</option>`)
+    .join("")}</select>
+<select name="sort" aria-label="Sort"><option value="attention"${sort === "attention" ? " selected" : ""}>Needs a look first</option><option value="name"${sort === "name" ? " selected" : ""}>Name</option><option value="newest"${sort === "newest" ? " selected" : ""}>Newest signups</option><option value="expiry"${sort === "expiry" ? " selected" : ""}>Expiring soonest</option></select>
+<button>Show</button>${q || status ? ` <a href="/admin">Clear</a>` : ""}</form>
+<div class="box">${table}</div>
+<p class="muted">${matched} repo${matched === 1 ? "" : "s"}${pages > 1 ? `, page ${page} of ${pages}` : ""}.
+${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>`;
+  return shell("OS-AID Guardian admin", email, url.searchParams.get("notice"), body);
+}
+
+export async function adminRepo(env: Env, email: string, repoId: number, notice: string | null): Promise<Response | null> {
+  const r = await env.DB.prepare(
+    `SELECT r.*, i.account_login FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id WHERE r.repo_id = ?1`,
+  )
+    .bind(repoId)
+    .first<ListRow>();
+  if (!r) return null;
+  const events = (
+    await env.DB.prepare("SELECT at, kind, detail, run_url FROM events WHERE repo_id = ?1 ORDER BY id DESC LIMIT 100").bind(repoId).all<EventRow>()
+  ).results;
+  const rows = events
+    .map(
+      (e) =>
+        `<tr><td class="t">${esc(fmt(e.at))}</td><td>${esc(e.detail)}${e.run_url ? ` <a href="${esc(e.run_url)}" target="_blank" rel="noopener">run</a>` : ""}</td></tr>`,
+    )
+    .join("");
+  const body = `<p><a href="/admin">Everyone</a></p>
+<div class="box">
+<h2 style="margin-top:0">${esc(r.full_name)} <span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span> <span class="muted" style="font-size:13px;font-weight:normal">${r.mode === "live" ? "live" : "dry run"}${r.account_login ? ` · account ${esc(r.account_login)}` : ""}</span></h2>
+<p>${esc(sentence(r))}</p>
+<form method="post" action="/admin/repos/${r.repo_id}/email" class="inline" style="flex-wrap:wrap;margin:0 0 12px">
+<label for="e${r.repo_id}" class="muted">Alerts go to</label>
+<input id="e${r.repo_id}" name="email" type="email" value="${esc(r.notify_email ?? "")}" placeholder="not set" style="min-width:260px"><button>Save</button></form>
+<div style="display:flex;flex-wrap:wrap;gap:8px">
+<form method="post" action="/admin/repos/${r.repo_id}/test-email" class="inline" data-busy="Sending..."><button${r.notify_email ? "" : " disabled"}>Send test email</button></form>
+<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>
+<a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
+</div>
+<h2>Events</h2><div class="box"><table>${rows || '<tr><td colspan="2">No events yet.</td></tr>'}</table></div>`;
+  return shell(`${r.full_name} · Guardian admin`, email, notice, body);
+}
+
+export async function adminSetup(env: Env, email: string, webhookSecret: string, origin: string): Promise<Response> {
+  const meta = Object.fromEntries((await env.DB.prepare("SELECT key, value FROM meta").all<{ key: string; value: string }>()).results.map((r) => [r.key, r.value]));
+  const body = `<h2>GitHub webhook</h2><div class="box">
+<p>Guardian learns about new installs and repo changes instantly through the GitHub App's webhook. In the App's settings, under <strong>Webhook</strong>: tick <strong>Active</strong>, and use these two values.</p>
+<p>Webhook URL<br><code>${esc(origin)}/github/webhook</code></p>
+<p>Webhook secret<br><code>${esc(webhookSecret)}</code></p>
+<p class="muted">The secret is derived from the App's private key, so nothing extra is stored. If you rotate the key, the secret changes: paste the new one here into GitHub.</p></div>
+<h2>Service</h2><div class="box"><table>
+<tr><td>Signup open</td><td>${env.SIGNUP_OPEN === "true" ? "yes" : "no: recognized forks wait for approval unless they are on the allowlist"}</td></tr>
+<tr><td>Mode</td><td>${env.MODE === "live" ? "live" : "dry run"}</td></tr>
+<tr><td>Last hourly sweep</td><td>${meta.last_sweep_ok_at ? esc(fmt(Number(meta.last_sweep_ok_at))) : "never"}${meta.sweep_error ? ` (last error: ${esc(meta.sweep_error)})` : ""}</td></tr>
+<tr><td>Signup emails go to</td><td>${esc((env.ADMIN_EMAILS ?? "").split(/[\s,]+/)[0] ?? "")}</td></tr>
+</table></div>`;
+  return shell("Setup · Guardian admin", email, null, body);
 }
 
 export async function checkNow(env: Env, repoId: number): Promise<string> {

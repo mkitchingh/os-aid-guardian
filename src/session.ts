@@ -85,3 +85,29 @@ export async function getSession(req: Request, key: CryptoKey, now = Date.now())
   if (!s || typeof s.exp !== "number" || s.exp < now || !Array.isArray(s.repos)) return null;
   return s;
 }
+
+// A stable secret derived from the App private key, as hex. Used for the
+// GitHub webhook secret, so there is no extra secret to store.
+export async function derivedSecretHex(appPrivateKey: string, label: string): Promise<string> {
+  const base = await crypto.subtle.importKey("raw", enc.encode(appPrivateKey), "HKDF", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: enc.encode("os-aid-guardian"), info: enc.encode(label) },
+    base,
+    256,
+  );
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function hmacSha256Hex(secret: string, body: ArrayBuffer | Uint8Array): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, body));
+  return [...sig].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Compare without leaking where two strings differ.
+export function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}

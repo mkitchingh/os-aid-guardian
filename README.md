@@ -24,7 +24,9 @@ When that happens nothing tells you, and you find out when the app stops opening
 
 1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Set up with GitHub**.
 2. On GitHub, choose your Trio, Loop or LoopFollow fork. You pick the repos, not Guardian.
-3. That's it. Guardian checks your fork once a week from then on. Sign in any time to see how it's doing.
+3. That's it. Trio, Loop and LoopFollow forks are protected straight away, and Guardian checks them once a week from then on. Sign in any time to see how it's doing.
+
+Forks of any other app are held for a person to review before Guardian touches them.
 
 You never need Python, a terminal or any other tool. Everything happens on GitHub and on the Guardian website.
 
@@ -123,7 +125,8 @@ Guardian runs entirely on the Cloudflare Workers free plan.
 
 - **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm, for its weekly check, a scheduled build, or a follow-up while a build runs. There is no central loop to fall behind.
 - **D1** keeps a directory of repos, an event log, and the runner wait times.
-- **An hourly cron sweep** enrolls repos, removes ones the App can no longer see, and wakes any repo whose alarm is overdue. It is a safety net; each repo normally runs on its own timer.
+- **Enrollment follows GitHub's install events.** The App's webhook tells Guardian the moment someone installs it or adds or removes a repo. Each new repo is looked at once: a Trio, Loop or LoopFollow fork is protected straight away, any other fork waits for the operator to approve it, and anything else is ignored. A large install is worked through a few repos at a time so no single request runs long. The operator gets one email per new protected repo and one per repo waiting for approval.
+- **An hourly cron sweep** is the safety net. It finishes any repos still waiting to be looked at, walks a couple of installations each hour to catch a missed webhook or a removed repo, and wakes any repo whose alarm is overdue. Each repo normally runs on its own timer.
 - **Email** goes out through the Workers `send_email` binding from a Cloudflare sending domain.
 - **A GitHub Actions watchdog** checks `/status` every hour from outside Cloudflare. It fails, which emails the repo owner, if the sweep stops or falls behind, a repo needs attention, or sign-in or email is not configured.
 
@@ -153,7 +156,8 @@ Every action is logged as an event with a link to the run.
 
 - `/` is the home page. The **Set up with GitHub** button appears only when `SIGNUP_OPEN` is `true`.
 - `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked straight after sign-in. Every form post checks the request's origin.
-- `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows every repo with its events, and lets the operator set a repo's alert address, send a test email, and run a check.
+- `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows totals, the approval queue, and a searchable, paged table of every repo. Each repo has its own page with its events, where the operator can set its alert address, send a test email and run a check. `/admin/setup` shows the webhook URL and secret.
+- `POST /github/webhook` receives the GitHub App's events. Each delivery's signature is checked against a secret derived from the App private key.
 - `GET /health` returns `ok`.
 - `GET /status` returns service health and counts only: no repo names or owners. It also reports whether sign-in and email are configured.
 
@@ -168,7 +172,8 @@ Every action is logged as an event with a link to the run.
 | `src/engine.ts` | The per-repo decision engine: weekly check, scheduled builds, following runs, retries. No I/O of its own. |
 | `src/decide.ts` | Pure rules: classifying a run, whether a build is due, retry timings. |
 | `src/guardian.ts` | The `RepoGuardian` Durable Object: timers, storage, alert emails. |
-| `src/index.ts` | The Worker: pages, sign-in, admin, status, and the hourly sweep. |
+| `src/index.ts` | The Worker: pages, sign-in, admin, status, the webhook and the hourly sweep. |
+| `src/enroll.ts` | Who gets in: install events, the approval queue, and the hourly catch-up. |
 | `src/github.ts` | The GitHub App client: JWT, installation tokens, the API calls Guardian uses. |
 | `src/pages.ts`, `src/admin.ts` | The public, signed-in and admin pages. |
 | `src/auth.ts`, `src/session.ts`, `src/access.ts` | Sign in with GitHub, signed cookies, and the Cloudflare Access check. |
@@ -178,7 +183,7 @@ Every action is logged as an event with a link to the run.
 
 ### Running your own copy
 
-1. Create a GitHub App with the permissions above. Set its callback URL to `https://<your host>/auth/callback`, generate a private key, and install it on your fork.
+1. Create a GitHub App with the permissions above. Set its callback URL to `https://<your host>/auth/callback`, generate a private key, and install it on your fork. Once deployed, open `/admin/setup` and copy the webhook URL and secret into the App's webhook settings, and subscribe it to installation events (they are sent by default).
 2. Put the App ID and client ID in `wrangler.toml`, and your host in its `routes`.
 3. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and an Actions environment named `production`. The token needs Workers (Admin), D1 (Edit) and Workers Observability (Edit) on the account, plus Workers Routes (Edit), DNS (Edit) and Zone (Read) on your zone.
 4. Set the Worker secrets with `npx wrangler secret put NAME`: `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_SECRET`, and `ENROLL_ALLOWLIST` (comma-separated `owner/repo` names) until you open signup. Add them as secrets, never as plain variables: plain variables that are not in `wrangler.toml` are removed on every deploy.

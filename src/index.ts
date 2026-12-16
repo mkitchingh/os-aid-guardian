@@ -1,12 +1,13 @@
 import { accessConfig, verifyAdmin } from "./access";
-import { adminPage, checkNow, sendTestEmail, setAlertEmail } from "./admin";
-import { recognize } from "./apps";
+import { adminHome, adminRepo, adminSetup, checkNow, sendTestEmail, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { appsPage, homePage, type RepoRow } from "./pages";
-import { getSession, sessionKey } from "./session";
+import { derivedSecretHex, getSession, hmacSha256Hex, safeEqual, sessionKey } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
-import { activeRepoIds, overdueRepoIds, setMeta, summary } from "./store";
+import { overdueRepoIds, setMeta, summary } from "./store";
+import { approve, deny, handleWebhook, processNew, reconcile, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
+import { FROM } from "./notify";
 
 export { RepoGuardian } from "./guardian";
 
@@ -16,8 +17,8 @@ function guardian(env: Env, repoId: number) {
   return env.REPO_GUARDIAN.get(env.REPO_GUARDIAN.idFromName(String(repoId)));
 }
 
-// Until signup opens, only repos on this list are protected. It is a secret,
-// so no one's account name appears in the public repo.
+// Until signup opens, only repos on this list are protected without approval.
+// It is a secret, so no one's account name appears in the public repo.
 function allowlist(env: Env): Set<string> {
   return new Set(
     (env.ENROLL_ALLOWLIST ?? "")
@@ -27,47 +28,47 @@ function allowlist(env: Env): Set<string> {
   );
 }
 
-// Hourly. Finds allowlisted repos the App can see, enrolls new ones, removes
-// ones that left, and wakes any repo whose timer is overdue. Each repo then
-// runs on its own timer; the sweep is only the safety net.
+export function adminEmail(env: Env): string | null {
+  return (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).map((e) => e.trim()).filter(Boolean)[0] ?? null;
+}
+
+// An email to the operator: new signups and repos waiting for approval.
+async function notifyAdmin(env: Env, subject: string, text: string): Promise<void> {
+  const to = adminEmail(env);
+  if (!to || !env.EMAIL) return;
+  try {
+    await env.EMAIL.send({ from: FROM, to, subject, text: `${text}\n` });
+  } catch (e) {
+    console.log(JSON.stringify({ msg: "admin email failed", error: (e as { code?: string }).code ?? String(e) }));
+  }
+}
+
+export function enrollDeps(env: Env): EnrollDeps {
+  return {
+    db: env.DB,
+    gh: new GitHubApp(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY),
+    guardian: (id) => guardian(env, id),
+    notifyAdmin: (subject, text) => notifyAdmin(env, subject, text),
+    signupOpen: env.SIGNUP_OPEN === "true",
+    allowlist: allowlist(env),
+    now: () => Date.now(),
+  };
+}
+
+// Hourly. Catches up on installations a couple at a time, looks at new repos,
+// and wakes any repo whose timer is overdue. Webhooks do the real-time work;
+// each repo runs on its own timer. This is the safety net, sized to stay
+// inside the free plan's per-run limits however many people sign up.
 async function sweep(env: Env): Promise<void> {
   const now = Date.now();
   await setMeta(env.DB, { last_sweep_at: String(now) });
   try {
-    const allowed = allowlist(env);
-    const owners = new Set([...allowed].map((n) => n.split("/")[0]));
-    const gh = new GitHubApp(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY);
-    const seen = new Set<number>();
-    let listedEveryInstallation = true;
-
-    for (const inst of await gh.listInstallations()) {
-      if (!owners.has(inst.account.login.toLowerCase())) continue;
-      let repos;
-      try {
-        repos = await (await gh.forInstallation(inst.id)).listRepos();
-      } catch {
-        listedEveryInstallation = false;
-        continue;
-      }
-      for (const r of repos) {
-        if (!allowed.has(r.full_name.toLowerCase())) continue;
-        // The installation listing has no fork parent, so fetch the repo.
-        const full = await (await gh.forInstallation(inst.id)).getRepo(r.full_name);
-        const app = recognize(full);
-        if (!app) continue;
-        seen.add(full.id);
-        await guardian(env, full.id).enroll({ repoId: full.id, fullName: full.full_name, installationId: inst.id, appKey: app.key });
-      }
-    }
-
-    // Only drop repos when every installation was read, so a GitHub hiccup
-    // never removes anyone's protection.
-    if (listedEveryInstallation) {
-      for (const id of await activeRepoIds(env.DB)) {
-        if (!seen.has(id)) await guardian(env, id).remove();
-      }
-    }
-
+    const d = enrollDeps(env);
+    const m = await env.DB.prepare("SELECT value FROM meta WHERE key = 'reconcile_cursor'").first<{ value: string }>();
+    const cursor = m ? (JSON.parse(m.value) as { page: number; index: number }) : { page: 1, index: 0 };
+    const next = await reconcile(d, cursor);
+    await setMeta(env.DB, { reconcile_cursor: JSON.stringify(next) });
+    await processNew(d, PROCESS_PER_SWEEP);
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
       await guardian(env, id).poke();
     }
@@ -76,6 +77,22 @@ async function sweep(env: Env): Promise<void> {
     await setMeta(env.DB, { sweep_error: String(err).slice(0, 300) });
     throw err;
   }
+}
+
+// GitHub tells Guardian about installs and repo changes here. Signed with a
+// secret derived from the App key; anything unsigned is refused.
+async function webhook(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const body = await req.arrayBuffer();
+  const secret = await derivedSecretHex(env.GITHUB_APP_PRIVATE_KEY, "guardian-webhook-v1");
+  const expected = "sha256=" + (await hmacSha256Hex(secret, body));
+  if (!safeEqual(expected, req.headers.get("x-hub-signature-256") ?? "")) return new Response("Bad signature", { status: 401 });
+  const event = req.headers.get("x-github-event") ?? "";
+  if (event === "ping") return new Response("pong");
+  const payload = JSON.parse(new TextDecoder().decode(body));
+  ctx.waitUntil(
+    handleWebhook(enrollDeps(env), event, payload).catch((e) => console.log(JSON.stringify({ msg: "webhook failed", event, error: String(e) }))),
+  );
+  return new Response("accepted", { status: 202 });
 }
 
 async function status(env: Env): Promise<Response> {
@@ -102,19 +119,33 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   const email = await verifyAdmin(req, cfg);
   if (!email) return notFound;
 
-  if (req.method === "GET" && url.pathname === "/admin") {
-    return adminPage(env, email, url.searchParams.get("notice"));
+  if (req.method === "GET") {
+    if (url.pathname === "/admin") return adminHome(env, email, url);
+    if (url.pathname === "/admin/setup")
+      return adminSetup(env, email, await derivedSecretHex(env.GITHUB_APP_PRIVATE_KEY, "guardian-webhook-v1"), url.origin);
+    const r = url.pathname.match(/^\/admin\/repos\/(\d+)$/);
+    if (r) return (await adminRepo(env, email, Number(r[1]), url.searchParams.get("notice"))) ?? notFound;
+    return notFound;
   }
+  if (req.method !== "POST") return notFound;
+  // Only accept form posts from these pages, not from other sites.
+  if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+  const back = (path: string, notice: string) => Response.redirect(`${url.origin}${path}?notice=${encodeURIComponent(notice)}`, 303);
+
   const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|test-email)$/);
-  if (req.method === "POST" && m) {
-    // Only accept form posts from this page, not from other sites.
-    if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+  if (m) {
     const repoId = Number(m[1]);
     let notice: string;
     if (m[2] === "check") notice = await checkNow(env, repoId);
     else if (m[2] === "email") notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
     else notice = await sendTestEmail(env, repoId);
-    return Response.redirect(`${url.origin}/admin?notice=${encodeURIComponent(notice)}`, 303);
+    return back(`/admin/repos/${repoId}`, notice);
+  }
+  const c = url.pathname.match(/^\/admin\/candidates\/(\d+)\/(approve|deny)$/);
+  if (c) {
+    const d = enrollDeps(env);
+    const notice = c[2] === "approve" ? await approve(d, Number(c[1]), String((await req.formData()).get("app") ?? "")) : await deny(d, Number(c[1]));
+    return back("/admin", notice);
   }
   return notFound;
 }
@@ -178,8 +209,9 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    if (url.pathname === "/github/webhook" && req.method === "POST") return webhook(req, env, ctx);
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/")) return user(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
