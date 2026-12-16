@@ -11,7 +11,7 @@ MODE = "dry"
 GITHUB_APP_ID = "6174902"
 GITHUB_CLIENT_ID = "Iv23liLuIwdTt84gcDJ1"
 # "true" shows the Set up with GitHub button on the home page.
-SIGNUP_OPEN = "false"
+SIGNUP_OPEN = "true"
 
 # Secrets, set with `wrangler secret put` and never committed:
 #   GITHUB_APP_PRIVATE_KEY  the App's private key (PEM)
