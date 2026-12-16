@@ -1,3 +1,4 @@
+import { cfConfig, DESTINATION_LIMIT, listDestinations } from "./alerts";
 import { appByKey, APPS } from "./apps";
 import type { Env } from "./guardian";
 import { FROM, testEmail } from "./notify";
@@ -272,12 +273,30 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 }
 
 export async function adminSetup(env: Env, email: string, webhookSecret: string, origin: string): Promise<Response> {
+  const cf = cfConfig(env);
+  let alerts: string;
+  if (!cf) {
+    alerts = `<p>People can't set their own alert address yet. To turn it on, create a Cloudflare API token with <strong>Account, Email Routing Addresses, Edit</strong> for this account, then add two Worker secrets: <code>CF_EMAIL_TOKEN</code> (the token) and <code>CF_ACCOUNT_ID</code> (the account ID).</p>`;
+  } else {
+    const used = await listDestinations(cf)
+      .then((d) => d.length)
+      .catch(() => null);
+    alerts =
+      used === null
+        ? `<p>Self-service is on, but Guardian couldn't reach Cloudflare's address list just now. If this keeps happening, check the token's permission.</p>`
+        : `<p>Self-service is on. ${used} of ${DESTINATION_LIMIT} verified addresses used in the Cloudflare account. That limit is Cloudflare's for the Workers free plan.</p>`;
+  }
   const meta = Object.fromEntries((await env.DB.prepare("SELECT key, value FROM meta").all<{ key: string; value: string }>()).results.map((r) => [r.key, r.value]));
   const body = `<h2>GitHub webhook</h2><div class="box">
 <p>Guardian learns about new installs and repo changes instantly through the GitHub App's webhook. In the App's settings, under <strong>Webhook</strong>: tick <strong>Active</strong>, and use these two values.</p>
 <p>Webhook URL<br><code>${esc(origin)}/github/webhook</code></p>
 <p>Webhook secret<br><code>${esc(webhookSecret)}</code></p>
 <p class="muted">The secret is derived from the App's private key, so nothing extra is stored. If you rotate the key, the secret changes: paste the new one here into GitHub.</p></div>
+<h2>After install</h2><div class="box">
+<p>So people land on their Guardian page right after installing, set the App's <strong>Setup URL</strong> (under Post installation in the App's settings) to:</p>
+<p><code>${esc(origin)}/setup</code></p>
+<p class="muted">Also tick <strong>Redirect on update</strong>, so people who add a repo later come back too.</p></div>
+<h2>Alert addresses</h2><div class="box">${alerts}</div>
 <h2>Service</h2><div class="box"><table>
 <tr><td>Signup open</td><td>${env.SIGNUP_OPEN === "true" ? "yes" : "no: recognized forks wait for approval unless they are on the allowlist"}</td></tr>
 <tr><td>Mode</td><td>${env.MODE === "live" ? "live" : "dry run"}</td></tr>

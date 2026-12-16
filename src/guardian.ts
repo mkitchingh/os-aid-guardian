@@ -20,6 +20,8 @@ export interface Env {
   GITHUB_CLIENT_SECRET?: string;
   SIGNUP_OPEN?: string;
   EMAIL?: SendEmail;
+  CF_ACCOUNT_ID?: string;
+  CF_EMAIL_TOKEN?: string;
 }
 
 export interface Enrollment {

@@ -24,7 +24,8 @@ When that happens nothing tells you, and you find out when the app stops opening
 
 1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Set up with GitHub**.
 2. On GitHub, choose your Trio, Loop or LoopFollow fork. You pick the repos, not Guardian.
-3. That's it. Trio, Loop and LoopFollow forks are protected straight away, and Guardian checks them once a week from then on. Sign in any time to see how it's doing.
+3. GitHub sends you back to your Guardian page. Trio, Loop and LoopFollow forks are protected straight away, and Guardian checks them once a week from then on.
+4. Add an alert email on that page. Cloudflare, which runs Guardian, emails you a one-time link to confirm it. Click it, and you're done.
 
 Forks of any other app are held for a person to review before Guardian touches them.
 
@@ -75,6 +76,10 @@ Guardian emails you only when something needs a person:
 - your TestFlight build is 20 days from expiring with no new build, and again at 10 days.
 
 Each problem gets **one** email, with what happened and what to do. There are no reminders for the same problem, and no email for builds that simply work. Emails come from `guardian@notify.mkitchin.com`.
+
+### Your alert address
+
+Set it on your Guardian page. It applies to all your apps there. Because Guardian runs on Cloudflare's free plan, it can only email addresses that have been confirmed with Cloudflare, so a new address gets a one-time link from Cloudflare. Once you click it, press **I've verified it** (Guardian also notices on its own within the hour). You can change the address or turn alert emails off at any time on the same page. Turning them off removes the address from Cloudflare once no app uses it.
 
 ### When a build fails
 
@@ -190,7 +195,8 @@ Every action is logged as an event with a link to the run.
 
 - `/` is the home page. The **Set up with GitHub** button appears only when `SIGNUP_OPEN` is `true`.
 - `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked straight after sign-in. Every form post checks the request's origin.
-- `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows totals, the approval queue, and a searchable, paged table of every repo. Each repo has its own page with its events, where the operator can set its alert address, send a test email and run a check. `/admin/setup` shows the webhook URL and secret.
+- `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows totals, the approval queue, and a searchable, paged table of every repo. Each repo has its own page with its events, where the operator can set its alert address, send a test email and run a check. `/admin/setup` shows the webhook URL and secret, the Setup URL, and how many of Cloudflare's 200 alert addresses are used.
+- `/setup` is the GitHub App's Setup URL. After installing, people are signed in and land on a welcome screen that waits for their repos to appear.
 - `POST /github/webhook` receives the GitHub App's events. Each delivery's signature is checked against a secret derived from the App private key.
 - `GET /health` returns `ok`.
 - `GET /status` returns service health and counts only: no repo names or owners. It also reports whether sign-in and email are configured.
@@ -212,17 +218,18 @@ Every action is logged as an event with a link to the run.
 | `src/pages.ts`, `src/admin.ts` | The public, signed-in and admin pages. |
 | `src/auth.ts`, `src/session.ts`, `src/access.ts` | Sign in with GitHub, signed cookies, and the Cloudflare Access check. |
 | `src/notify.ts` | When to email and what the emails say. |
+| `src/alerts.ts` | Self-service alert addresses, verified through Cloudflare. |
 | `src/failure.ts` | Works out why a build failed from its log. |
 | `migrations/` | D1 schema. |
 | `test/` | Unit tests for all of the above. |
 
 ### Running your own copy
 
-1. Create a GitHub App with the permissions above. Set its callback URL to `https://<your host>/auth/callback`, generate a private key, and install it on your fork. Once deployed, open `/admin/setup` and copy the webhook URL and secret into the App's webhook settings, and subscribe it to installation events (they are sent by default).
+1. Create a GitHub App with the permissions above. Set its callback URL to `https://<your host>/auth/callback` and its Setup URL to `https://<your host>/setup` (tick Redirect on update), generate a private key, and install it on your fork. Once deployed, open `/admin/setup` and copy the webhook URL and secret into the App's webhook settings, and subscribe it to installation events (they are sent by default).
 2. Put the App ID and client ID in `wrangler.toml`, and your host in its `routes`.
 3. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and an Actions environment named `production`. The token needs Workers (Admin), D1 (Edit) and Workers Observability (Edit) on the account, plus Workers Routes (Edit), DNS (Edit) and Zone (Read) on your zone.
 4. Set the Worker secrets with `npx wrangler secret put NAME`: `GITHUB_APP_PRIVATE_KEY`, `GITHUB_CLIENT_SECRET`, and `ENROLL_ALLOWLIST` (comma-separated `owner/repo` names) until you open signup. Add them as secrets, never as plain variables: plain variables that are not in `wrangler.toml` are removed on every deploy.
-5. For email, onboard a sending domain in Cloudflare Email Service and change the sender in `wrangler.toml` and `src/notify.ts`. On the Workers free plan, alerts can only go to verified destination addresses in your account.
+5. For email, onboard a sending domain in Cloudflare Email Service and change the sender in `wrangler.toml` and `src/notify.ts`. On the Workers free plan, alerts can only go to verified destination addresses in your account. To let people add and verify their own address, create an API token with **Account, Email Routing Addresses, Edit** and add the Worker secrets `CF_EMAIL_TOKEN` and `CF_ACCOUNT_ID`.
 6. For the admin page, protect `/admin` with a Cloudflare Access application and set the secrets `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ADMIN_EMAILS`.
 7. Merge to `main`. The deploy workflow creates the database, applies migrations and deploys.
 8. Set the repository variable `GUARDIAN_STATUS_URL` to your `/status` URL to turn on the watchdog.
