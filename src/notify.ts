@@ -1,4 +1,5 @@
 import { appByKey } from "./apps";
+import { ERRORS_PAGE } from "./failure";
 import type { GuardianEvent, RepoState } from "./engine";
 import { DAY } from "./time";
 
@@ -65,7 +66,9 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           what: f.cause
             ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${expiryLine}`
             : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
-          todo: f.cause ? [...f.fix.filter((t) => !/^Build again/.test(t)), tryAgain] : ["Open the failed run on GitHub and look at the first red step.", "Fix the cause, then come back.", tryAgain],
+          todo: f.cause
+            ? [...f.fix.filter((t) => t !== "Run the build action again."), tryAgain]
+            : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`, tryAgain],
           log: f.excerpt ?? undefined,
           runUrl: f.runUrl,
         };
