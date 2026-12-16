@@ -42,8 +42,6 @@ Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to
 - **Three dates**: your last TestFlight build, roughly when that build stops working (TestFlight builds last 90 days), and your next monthly build.
 - **Buttons**: **Check now** runs Guardian's check straight away. **Pause** stops Guardian until you **Resume**. When a build failed and you have fixed the cause, **I fixed it, try again** runs a fresh check.
 
-<p align="center"><img src="docs/images/apps-phone.png" alt="The Your apps page on a phone." width="300"></p>
-
 Signing in tells Guardian only who you are and which repos you can reach through it. Guardian then throws GitHub's sign-in token away. It keeps nothing but a signed cookie that expires after 12 hours, and you only ever see repos you can reach yourself.
 
 ### What Guardian never does
