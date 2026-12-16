@@ -151,6 +151,8 @@ Signing in tells Guardian only who you are and which repos you can reach through
 
 ## Questions and problems
 
+Guardian is a free community project.
+
 - **Something looks wrong with Guardian:** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues).
 - **To stop using Guardian:** uninstall the app on GitHub. It loses access straight away.
 
