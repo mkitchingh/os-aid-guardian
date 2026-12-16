@@ -6,8 +6,6 @@ It works with your own fork of **Trio**, **Loop** or **LoopFollow**, built with 
 
 **Website:** [guardian.mkitchin.com](https://guardian.mkitchin.com)
 
-> **Status:** Guardian is live and being tested on its first repo. Signup is opening soon.
-
 <p align="center"><img src="docs/images/apps.png" alt="The Your apps page: one card per app, each with a headline, one plain sentence, the last TestFlight build date, how long the app keeps working, and buttons to check now, pause, or schedule a build." width="800"></p>
 
 ## Why it exists
@@ -143,13 +141,21 @@ Guardian is a GitHub App. You choose which repos it can see, and you can remove 
 | Variables: read | Read `SCHEDULED_BUILD` and `SCHEDULED_SYNC` so Guardian follows your choices. |
 | Metadata: read | Required by GitHub for every App. Lets Guardian see the repo's name and that it is a fork. |
 
-Guardian only acts on forks of Trio, Loop and LoopFollow. Any other repo you give it is ignored.
+Guardian acts on forks of Trio, Loop and LoopFollow. A fork of any other app waits for a person to review it first, and a repo that isn't a fork is ignored.
 
 ### Signing in
 
 Signing in tells Guardian only who you are and which repos you can reach through it. Guardian then throws GitHub's sign-in token away. It keeps nothing but a signed cookie that expires after 12 hours, and you only ever see repos you can reach yourself.
 
 <p align="center"><img src="docs/images/home.png" alt="The Guardian home page with a Set up with GitHub button." width="800"></p>
+
+## Questions and problems
+
+Guardian is a free community project, run by one volunteer. It is not affiliated with Trio, Loop, LoopFollow, Apple or GitHub, so please don't ask those projects about it.
+
+- **Something looks wrong with Guardian:** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues). Include your repo's name and what your Guardian page says. Never paste secrets, tokens or certificates.
+- **Your build itself fails:** the alert email says why and how to fix it. For anything beyond that, the app's own community (Trio, Loop or LoopFollow) is the best place to ask.
+- **To stop using Guardian:** uninstall the app on GitHub. It loses access straight away.
 
 ---
 
@@ -203,7 +209,7 @@ Every action is logged as an event with a link to the run.
 
 ### Modes
 
-`MODE` in `wrangler.toml` is `dry` (log what would happen, change nothing, send no email) or `live`.
+`MODE` in `wrangler.toml` is `live` (the hosted service) or `dry` (log what would happen, change nothing, send no email). Dry is useful when testing a copy of your own.
 
 ### Code layout
 

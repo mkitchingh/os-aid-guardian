@@ -27,16 +27,13 @@ How to operate Guardian at [guardian.mkitchin.com](https://guardian.mkitchin.com
 
 Forks of anything other than Trio, Loop or LoopFollow wait at the top of the admin page. Pick which app it should be treated as and press **Approve**, or press **Deny**. Only approve a fork whose build workflow works like one of those three.
 
-### Switch from dry run to live
+### Stop all action at once (dry run)
 
-1. Change `MODE = "dry"` to `MODE = "live"` in `wrangler.toml`.
-2. Merge. From the next wake, Guardian acts and sends real emails.
-
-To stop all action at once, set it back to `dry` and merge. Nothing else changes.
+Guardian is live: it starts builds, retries and sends emails. To stop every action at once, change `MODE = "live"` to `MODE = "dry"` in `wrangler.toml` and merge. Guardian keeps checking and logging what it would do, but changes nothing and sends no email. Set it back to `live` to resume.
 
 ### Set where a repo's alerts go
 
-People normally do this themselves on their Guardian page, once self-service is on (see Opening signup). To set one yourself:
+People normally do this themselves on their Guardian page. To set one yourself:
 
 1. In Cloudflare › Email Service › Email Routing › Destination addresses, add the address. Cloudflare emails it a confirmation link that must be clicked. On the free plan Guardian can only email verified addresses, up to 200 per account.
 2. On the admin page, enter the address on that repo's card and press **Save**.
@@ -70,16 +67,16 @@ SELECT datetime(at/1000, 'unixepoch') AS at, kind, detail FROM events ORDER BY i
 SELECT hour_utc, COUNT(*) AS builds, ROUND(AVG(wait_s)/60.0, 1) AS avg_wait_min FROM runner_waits GROUP BY hour_utc ORDER BY hour_utc;
 ```
 
-## Opening signup
+## Signup
 
-Enrollment already follows GitHub install events. Until `SIGNUP_OPEN` is on, a recognized fork that is not on `ENROLL_ALLOWLIST` waits for your approval like any other.
+Signup is open: the home page shows **Set up with GitHub**, Trio, Loop and LoopFollow forks are protected as soon as they're installed, and anything else waits in the approval queue. To close signup, set `SIGNUP_OPEN = "false"` in `wrangler.toml` and merge. The button then reads "Signup opening soon", people already set up keep their protection, and new recognized forks wait for approval unless they're on `ENROLL_ALLOWLIST`.
 
-Before turning it on:
+What signup depends on, all in place now (for reference if any is ever reset):
 
 1. The webhook must be set up: in the GitHub App's settings, paste the URL and secret from [/admin/setup](https://guardian.mkitchin.com/admin/setup) and tick **Active**.
 2. Turn on self-service alert addresses. In Cloudflare, under My Profile › API Tokens, create a custom token with one permission: **Account › Email Routing Addresses › Edit**, for this account only. Then add two Worker secrets in Workers › os-aid-guardian › Settings › Variables and Secrets, as type **Secret**: `CF_EMAIL_TOKEN` (the token) and `CF_ACCOUNT_ID` (the account ID from the account's overview page). [/admin/setup](https://guardian.mkitchin.com/admin/setup) confirms it works and shows how many of the 200 addresses are used.
 3. In the GitHub App's settings, set the Setup URL to `https://guardian.mkitchin.com/setup` and tick **Redirect on update**, so people land on their Guardian page after installing.
-4. Set `SIGNUP_OPEN = "true"` in `wrangler.toml`. That shows the **Set up with GitHub** button and lets Trio, Loop and LoopFollow forks in without approval.
+4. `SIGNUP_OPEN = "true"` in `wrangler.toml`.
 
 ## Free plan limits
 

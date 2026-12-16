@@ -77,7 +77,7 @@ export function layout(title: string, body: string, signedIn: string | null): Re
 <title>${esc(title)}</title>${ICON_LINKS}<style>${CSS}</style></head><body>
 <div class="wrap"><header class="top"><a class="brand" href="/">${SHIELD}OS-AID Guardian</a>${right}</header></div>
 ${body}
-<footer class="bottom">A free community service. Not affiliated with Trio, Loop, LoopFollow, Apple or GitHub.</footer>
+<footer class="bottom">A free community service. Not affiliated with Trio, Loop, LoopFollow, Apple or GitHub. <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a></footer>
 ${LOCAL_TIMES}</body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -95,7 +95,7 @@ const t = (ms: number, f: "date" | "datetime" | "time") => {
 
 export function homePage(opts: { signupOpen: boolean; signedIn: string | null; notice: string | null }): Response {
   const cta = opts.signupOpen
-    ? `<a class="cta" href="https://github.com/apps/os-aid-guardian/installations/new">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes.</span>`
+    ? `<a class="cta" href="https://github.com/apps/os-aid-guardian/installations/new">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes. Already set up? <a href="/auth/login">Sign in</a>.</span>`
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
@@ -150,7 +150,7 @@ export interface RepoRow {
 
 export const PROBLEMS: Record<string, string> = {
   build_failed: "The last build failed. This usually means your Apple certificates or secrets need attention, which only you can fix.",
-  runner_retries_exhausted: "GitHub could not find a Mac to build on, even after three tries. Guardian will try again at the next check.",
+  runner_retries_exhausted: "GitHub could not find a Mac to build on, even after several tries. Guardian will try again at the next check, or you can schedule a build for a quiet time.",
   stuck: "A build has been running for more than 10 hours. It may need to be cancelled on GitHub.",
   dispatch_unconfirmed: "Guardian asked GitHub to start a build but could not confirm it began. Check the Actions tab on GitHub.",
   access_lost: "Guardian lost access to this repo. Make sure the GitHub App is still installed on it.",
