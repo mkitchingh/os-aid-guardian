@@ -151,10 +151,7 @@ Signing in tells Guardian only who you are and which repos you can reach through
 
 ## Questions and problems
 
-Guardian is a free community project, run by one volunteer. It is not affiliated with Trio, Loop, LoopFollow, Apple or GitHub, so please don't ask those projects about it.
-
-- **Something looks wrong with Guardian:** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues). Include your repo's name and what your Guardian page says. Never paste secrets, tokens or certificates.
-- **Your build itself fails:** the alert email says why and how to fix it. For anything beyond that, the app's own community (Trio, Loop or LoopFollow) is the best place to ask.
+- **Something looks wrong with Guardian:** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues).
 - **To stop using Guardian:** uninstall the app on GitHub. It loses access straight away.
 
 ---
