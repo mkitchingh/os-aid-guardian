@@ -201,7 +201,7 @@ export class RepoGuardian extends DurableObject<Env> {
       s.scheduled = { at: t.at, setAt: now };
       if (s.phase === "idle" || s.phase === "attention") s.nextAt = nextWake(s, now);
       else s.nextAt = Math.min(s.nextAt, t.at);
-      await this.persist(s, [{ kind: "scheduled", detail: `Build scheduled for ${new Date(t.at).toISOString()}.` }]);
+      await this.persist(s, [{ kind: "scheduled", detail: "You scheduled a build." }]);
       return { ok: true as const, at: t.at };
     });
   }
