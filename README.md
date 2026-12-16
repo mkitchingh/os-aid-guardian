@@ -6,7 +6,7 @@ It works with your own fork of **Trio**, **Loop** or **LoopFollow**, built with 
 
 **Website:** [guardian.mkitchin.com](https://guardian.mkitchin.com)
 
-> **Status:** Guardian is live and being tested on its first repo. Signup opens in January.
+> **Status:** Guardian is live and being tested on its first repo. Signup is opening soon.
 
 <p align="center"><img src="docs/images/apps.png" alt="The Your apps page: one card per app, each with a headline, one plain sentence, the last TestFlight build date, how long the app keeps working, and buttons to check now, pause, or schedule a build." width="800"></p>
 
@@ -21,8 +21,6 @@ Your fork has a build workflow that is supposed to run every week, pull in any u
 When that happens nothing tells you, and you find out when the app stops opening. Guardian watches for these problems and fixes them.
 
 ## Getting started
-
-Signup opens in January. When it does:
 
 1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Set up with GitHub**.
 2. On GitHub, choose your Trio, Loop or LoopFollow fork. You pick the repos, not Guardian.
