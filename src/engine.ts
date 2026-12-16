@@ -319,7 +319,7 @@ export class Engine {
         const where = failedStep(jobs, app.buildJob);
         let log: string | null = null;
         if (where) log = await gh.jobLogTail(s.fullName, where.job.id).catch(() => null);
-        const f = explainFailure(where?.job.name ?? "", where?.step ?? null, log);
+        const f = explainFailure(where?.job.name ?? "", where?.step ?? null, log, where?.job.conclusion ?? run.conclusion ?? "failure");
         s.failure = { ...f, runUrl: run.html_url };
         this.attention(s, "build_failed", failureSummary(f), run.html_url);
         s.run = undefined;

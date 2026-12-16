@@ -135,14 +135,15 @@ const shorten = (s: string, n = 240) => (s.length > n ? `${s.slice(0, n - 3)}...
 
 // The failed job and step. Prefers the build job; ignores jobs that never ran.
 export function failedStep(jobs: Job[], buildJob: string): { job: Job; step: string | null } | null {
-  const failed = jobs.filter((j) => j.conclusion === "failure");
+  const failed = jobs.filter((j) => ["failure", "timed_out", "cancelled"].includes(j.conclusion ?? ""));
   const job = failed.find((j) => j.name === buildJob) ?? failed[0];
   if (!job) return null;
-  const step = job.steps?.find((s) => s.conclusion === "failure")?.name ?? null;
+  const step = job.steps?.find((s) => s.conclusion === "failure" || s.conclusion === "cancelled" || s.conclusion === "timed_out")?.name ?? null;
   return { job, step };
 }
 
-export function explainFailure(job: string, step: string | null, log: string | null): Failure {
+// `conclusion` is GitHub's verdict on the job: failure, cancelled or timed_out.
+export function explainFailure(job: string, step: string | null, log: string | null, conclusion = "failure"): Failure {
   const lines = (log ?? "").split("\n").map(clean).filter((l) => l && !NOISE.test(l));
   for (const rule of RULES) {
     const hit = lines.find((l) => rule.match.test(l));
@@ -156,6 +157,24 @@ export function explainFailure(job: string, step: string | null, log: string | n
       excerpt = shorten(l);
       break;
     }
+  }
+  if (conclusion === "timed_out") {
+    return {
+      job,
+      step,
+      cause: "GitHub stopped the build because it ran past its time limit. This is a GitHub problem, usually a slow Mac, not something wrong with your setup.",
+      fix: ["Nothing to fix. Try again, ideally at a quiet time such as early morning UTC or a weekend."],
+      excerpt,
+    };
+  }
+  if (conclusion === "cancelled") {
+    return {
+      job,
+      step,
+      cause: "The build was cancelled on GitHub before it finished, by a person or by a newer run.",
+      fix: ["If you cancelled it on purpose, there is nothing to fix."],
+      excerpt,
+    };
   }
   if (/validate|secret/i.test(`${job} ${step ?? ""}`)) {
     return {

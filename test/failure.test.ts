@@ -48,6 +48,24 @@ describe("why a build failed", () => {
     expect(failureSummary(f)).toBe('The build failed at "Fastlane Build & Archive". Log: [!] Something brand new went wrong');
   });
 
+  it("explains a build GitHub stopped for running too long", () => {
+    const f = explainFailure("build", "Fastlane Build & Archive", log("Compiling..."), "timed_out");
+    expect(f.cause).toContain("time limit");
+    expect(f.fix[0]).toContain("Nothing to fix");
+  });
+
+  it("explains a cancelled build", () => {
+    expect(explainFailure("build", null, null, "cancelled").cause).toContain("cancelled");
+  });
+
+  it("still prefers a documented error over the job's verdict", () => {
+    expect(explainFailure("build", null, log("ERROR: Asset validation failed"), "cancelled").cause).toContain("out of date");
+  });
+
+  it("finds a timed-out job", () => {
+    expect(failedStep([job({ id: 3, conclusion: "timed_out", steps: [{ name: "Build", conclusion: "cancelled" }] })], "Build")).toMatchObject({ job: { id: 3 }, step: "Build" });
+  });
+
   it("points at secrets when the Validate step failed", () => {
     expect(explainFailure("validate", "Validate Secrets", null).cause).toContain("secrets");
     expect(explainFailure("Validate secrets after a failed build", "Run", null).cause).toContain("secrets");
