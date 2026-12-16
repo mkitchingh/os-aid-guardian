@@ -46,7 +46,7 @@ const fmt = (ms: number | null) =>
 
 const PROBLEMS: Record<string, string> = {
   build_failed: "the last build failed and needs a person to fix it",
-  runner_retries_exhausted: "GitHub could not find a Mac after three retries",
+  runner_retries_exhausted: "GitHub could not find a Mac after all retries",
   stuck: "a build has been running for more than 10 hours",
   dispatch_unconfirmed: "Guardian started a build but could not confirm it began",
   access_lost: "Guardian lost access to the repo",
