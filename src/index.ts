@@ -82,9 +82,13 @@ async function status(env: Env): Promise<Response> {
   const now = Date.now();
   const s = await summary(env.DB, now);
   const sweepFresh = s.last_sweep_ok_at !== null && now - s.last_sweep_ok_at < 2 * HOUR;
-  const ok = sweepFresh && s.sweep_error === null && s.overdue_wakes === 0;
+  // Sign-in and email are part of the service: report them so the watchdog
+  // notices if a deploy or a settings change breaks either one.
+  const signIn = signInConfigured(env);
+  const email = Boolean(env.EMAIL);
+  const ok = sweepFresh && s.sweep_error === null && s.overdue_wakes === 0 && signIn && email;
   return Response.json(
-    { ok, mode: env.MODE === "live" ? "live" : "dry", checked_at: new Date(now).toISOString(), ...s },
+    { ok, mode: env.MODE === "live" ? "live" : "dry", checked_at: new Date(now).toISOString(), sign_in_ready: signIn, email_ready: email, ...s },
     { headers: { "cache-control": "no-store" } },
   );
 }

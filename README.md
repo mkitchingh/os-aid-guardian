@@ -127,7 +127,7 @@ Every action is logged as an event with a link to the run.
 - `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked straight after sign-in.
 - `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker.
 - `GET /health` returns `ok`.
-- `GET /status` returns service health and counts only: no repo names or owners.
+- `GET /status` returns service health and counts only: no repo names or owners. It also reports whether sign-in and email are configured, so the watchdog catches a missing secret.
 
 ### Modes
 
@@ -138,7 +138,7 @@ Every action is logged as an event with a link to the run.
 1. Create a GitHub App with the permissions above, generate a private key, and install it on your fork.
 2. Set the App ID in `wrangler.toml`.
 3. Add repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` and an Actions environment named `production`.
-4. Set Worker secrets: `GITHUB_APP_PRIVATE_KEY`, `ENROLL_ALLOWLIST` (comma-separated `owner/repo` names), and `GITHUB_CLIENT_SECRET` for sign-in, with `npx wrangler secret put NAME`. Set the App's callback URL to `https://<your host>/auth/callback` and put its client ID in `wrangler.toml`. For the admin page, also set `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ADMIN_EMAILS` and protect `/admin` with Cloudflare Access.
+4. Set Worker secrets: `GITHUB_APP_PRIVATE_KEY`, `ENROLL_ALLOWLIST` (comma-separated `owner/repo` names), and `GITHUB_CLIENT_SECRET` for sign-in, with `npx wrangler secret put NAME`. Add them as secrets, never as plain variables: plain variables that are not in `wrangler.toml` are removed on every deploy. Set the App's callback URL to `https://<your host>/auth/callback` and put its client ID in `wrangler.toml`. For the admin page, also set `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `ADMIN_EMAILS` and protect `/admin` with Cloudflare Access.
 5. Merge to `main`. The deploy workflow creates the database, applies migrations and deploys.
 6. Set the repository variable `GUARDIAN_STATUS_URL` to your Worker's `/status` URL to turn on the watchdog.
 
