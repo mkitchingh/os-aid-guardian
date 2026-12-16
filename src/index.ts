@@ -1,3 +1,4 @@
+import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminHome, adminRepo, adminSetup, checkNow, sendTestEmail, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
@@ -299,6 +300,8 @@ export default {
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
+    const icon = iconResponse(url.pathname);
+    if (icon) return icon;
     if (url.pathname === "/status") return status(env);
     if (url.pathname === "/") {
       const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;

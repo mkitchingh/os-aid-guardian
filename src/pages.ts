@@ -1,3 +1,4 @@
+import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
 import { defaultScheduleTime, type Progress } from "./engine";
 import { DAY } from "./time";
@@ -73,7 +74,7 @@ export function layout(title: string, body: string, signedIn: string | null): Re
     ? `<div style="display:flex;align-items:center;gap:16px;font-size:15px" class="muted"><span>${esc(signedIn)}</span><a href="/auth/logout" style="padding:10px 4px">Sign out</a></div>`
     : `<a href="/auth/login" style="font-size:15px;font-weight:500;text-decoration:none;padding:10px 4px">Sign in</a>`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><style>${CSS}</style></head><body>
+<title>${esc(title)}</title>${ICON_LINKS}<style>${CSS}</style></head><body>
 <div class="wrap"><header class="top"><a class="brand" href="/">${SHIELD}OS-AID Guardian</a>${right}</header></div>
 ${body}
 <footer class="bottom">A free community service. Not affiliated with Trio, Loop, LoopFollow, Apple or GitHub.</footer>
