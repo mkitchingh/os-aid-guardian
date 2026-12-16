@@ -102,6 +102,10 @@ It recognizes the failures described in the apps' own docs: [TrioDocs](https://t
 | Could not install WWDR certificate | Apple timed out, or the developer account isn't in good standing | LoopDocs |
 | A `FASTLANE_*` secret reported as wrong | Often an unsigned Apple agreement or expired card, otherwise the secret | LoopDocs |
 | A Validate secrets job failed | A secret is wrong; the run's annotation names it | LoopDocs |
+| The build ran past GitHub's time limit | A slow GitHub Mac; nothing to fix, try again | GitHub |
+| The run was cancelled before it finished | Cancelled by a person or a newer run | GitHub |
+
+When GitHub never gives the build a Mac to run on, that isn't treated as a failure: Guardian retries it on its own (see Decision rules) and only emails if every retry comes up empty.
 
 For anything it doesn't recognize, the email still names the failed step, quotes the last error line, and points to the LoopDocs errors page. GitHub hides secret values in logs as `***`, so they never appear in an email.
 
