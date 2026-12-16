@@ -7,7 +7,7 @@ routes = [{ pattern = "guardian.mkitchin.com", custom_domain = true }]
 
 [vars]
 # "dry" logs what Guardian would do without touching any repo. "live" acts.
-MODE = "dry"
+MODE = "live"
 GITHUB_APP_ID = "6174902"
 GITHUB_CLIENT_ID = "Iv23liLuIwdTt84gcDJ1"
 # "true" shows the Set up with GitHub button on the home page.
