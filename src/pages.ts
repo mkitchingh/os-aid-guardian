@@ -93,7 +93,7 @@ const t = (ms: number, f: "date" | "datetime") => {
 export function homePage(opts: { signupOpen: boolean; signedIn: string | null; notice: string | null }): Response {
   const cta = opts.signupOpen
     ? `<a class="cta" href="https://github.com/apps/os-aid-guardian/installations/new">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes.</span>`
-    : `<span class="cta off">${GITHUB}Signup opens in January</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
+    : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
