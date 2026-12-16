@@ -76,6 +76,32 @@ Guardian emails you only when something needs a person:
 
 Each problem gets **one** email, with what happened and what to do. There are no reminders for the same problem, and no email for builds that simply work. Emails come from `guardian@notify.mkitchin.com`.
 
+### When a build fails
+
+If the build itself fails, Guardian reads the end of the failed run's log and tells you why in the email: which step failed, the most likely reason in plain words, the exact error line from the log, the steps to fix it, and a link to the run. Your Guardian page shows the same reason.
+
+It recognizes the common Browser Build failures, using the causes and fixes from LoopDocs' [Errors with Browser Build](https://loopkit.github.io/loopdocs/browser/bb-errors/):
+
+| What the log shows | Most likely reason |
+|---|---|
+| Maximum number of Distribution certificates | Apple's limit of two certificates is reached; revoke them and run Create Certificates |
+| Couldn't decrypt the repo | `MATCH_PASSWORD` is wrong |
+| Error cloning certificates, or GitHub refused the password | `GH_PAT` expired or is missing the `workflow` scope |
+| `ENABLE_NUKE_CERTS` is not set | The certificate expired and automatic renewal is off |
+| No code signing identity, `readonly` | The stored certificate is expired or invalid |
+| No profile for team, or no app on App Store Connect | `TEAMID` is wrong, or the app wasn't created in App Store Connect |
+| Provisioning profile "match AppStore..." | An App Group is missing from an Identifier |
+| Bundle version must be higher | A one-off TestFlight build number clash; build again |
+| Asset validation failed | The fork is out of date; press Sync fork |
+| Could not install WWDR certificate | A temporary Apple problem |
+| Program License Agreement | Apple needs you to accept a new agreement |
+| API key credentials missing or invalid | Usually an unsigned agreement or lapsed membership, otherwise the `FASTLANE_*` secrets |
+| `xcode-select` or a missing Xcode version | GitHub's Mac image changed; press Sync fork |
+| Archive failed, Swift errors | The code didn't compile; press Sync fork, or check your own changes |
+| The Validate Secrets step failed | A secret is missing or misspelled |
+
+For anything it doesn't recognize, the email still names the failed step and quotes the last error line. GitHub hides secret values in logs as `***`, so they never appear in an email.
+
 ## Your fork's own settings still apply
 
 If you have turned off automatic updates or monthly builds in your fork, Guardian respects that:
@@ -144,6 +170,7 @@ Each repo's check is shifted by a stable 0 to 30 minutes so checks spread out. T
 
 - A run created in the last 6 hours on the default branch is followed, not duplicated.
 - A run counts as built only when its `Build` job succeeded.
+- When a build fails, Guardian downloads only the last 256 KB of the failed job's log to find the reason. Nothing from the log is stored except the one error line.
 - "Never got a runner" means every failed job is a macOS job with no runner and no steps. Only that is retried, with `rerun-failed-jobs`: 3 times for the weekly check, 8 times for a scheduled build.
 - A dispatch is sent once. If the new run cannot be found afterwards, Guardian raises an alert instead of sending a second one.
 - A run still going after 10 hours is flagged as stuck.
@@ -178,6 +205,7 @@ Every action is logged as an event with a link to the run.
 | `src/pages.ts`, `src/admin.ts` | The public, signed-in and admin pages. |
 | `src/auth.ts`, `src/session.ts`, `src/access.ts` | Sign in with GitHub, signed cookies, and the Cloudflare Access check. |
 | `src/notify.ts` | When to email and what the emails say. |
+| `src/failure.ts` | Works out why a build failed from its log. |
 | `migrations/` | D1 schema. |
 | `test/` | Unit tests for all of the above. |
 

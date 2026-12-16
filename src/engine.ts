@@ -12,6 +12,7 @@ import {
   type ForkSettings,
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
+import { explainFailure, failedStep, failureSummary, type Failure } from "./failure";
 import { HOUR, MINUTE, nextWeekly, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
@@ -44,6 +45,7 @@ export interface RepoState {
   lastOutcome: string;
   warned?: { uploadAt: number; level: number };
   scheduled?: { at: number; setAt: number }; // a one-off build the person asked for
+  failure?: Failure & { runUrl: string }; // why the last build failed, for the alert email
 }
 
 export interface GuardianEvent {
@@ -65,6 +67,7 @@ export interface Client {
   enableWorkflow(full: string, workflowId: number): Promise<void>;
   dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
   rerunFailedJobs(full: string, runId: number): Promise<void>;
+  jobLogTail(full: string, jobId: number): Promise<string>;
 }
 
 export interface Deps {
@@ -289,6 +292,7 @@ export class Engine {
         s.lastUploadAt = Date.parse(run.updated_at ?? run.created_at);
         s.phase = "idle";
         s.lastOutcome = "built";
+        s.failure = undefined;
         s.run = undefined;
         this.log("built", "Build and TestFlight upload succeeded.", run.html_url);
         return this.settle(s);
@@ -311,10 +315,16 @@ export class Engine {
         this.log("runner_start", `No runner was assigned. Retrying in ${delays[tracked.retries]} minutes.`, run.html_url);
         return;
       }
-      case "failed":
-        this.attention(s, "build_failed", "The build failed for a reason Guardian does not retry. It needs a look.", run.html_url);
+      case "failed": {
+        const where = failedStep(jobs, app.buildJob);
+        let log: string | null = null;
+        if (where) log = await gh.jobLogTail(s.fullName, where.job.id).catch(() => null);
+        const f = explainFailure(where?.job.name ?? "", where?.step ?? null, log);
+        s.failure = { ...f, runUrl: run.html_url };
+        this.attention(s, "build_failed", failureSummary(f), run.html_url);
         s.run = undefined;
         return this.settle(s);
+      }
     }
   }
 

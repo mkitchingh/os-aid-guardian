@@ -136,6 +136,7 @@ export interface RepoRow {
   last_check_at: number | null;
   last_upload_at: number | null;
   last_outcome: string | null;
+  failure_cause?: string | null;
   run_url?: string | null;
   scheduled_at?: number | null;
   notify_email?: string | null;
@@ -177,7 +178,8 @@ export function cardModel(r: RepoRow, now: number) {
   } else if (r.status === "attention") {
     tone = "warn";
     headline = `${app} needs a look`;
-    sentence = esc(PROBLEMS[r.last_outcome ?? ""] ?? "Something needs a look. See the latest run on GitHub.") +
+    const cause = r.last_outcome === "build_failed" && r.failure_cause ? `The last build failed. Most likely: ${r.failure_cause} The alert email has the steps to fix it.` : null;
+    sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs a look. See the latest run on GitHub.") +
       (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "");
   } else if (r.status === "paused") {
     tone = "paused";

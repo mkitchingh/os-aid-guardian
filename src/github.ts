@@ -269,6 +269,21 @@ export class RepoClient {
     return body.workflow_run_id ?? null;
   }
 
+  // The last part of a job's log. GitHub answers with a short-lived download
+  // link; only the tail is fetched, since that is where the error is.
+  async jobLogTail(full: string, jobId: number, bytes = 256 * 1024): Promise<string> {
+    const res = await this.fetcher(`${API}/repos/${full}/actions/jobs/${jobId}/logs`, {
+      headers: { Authorization: `Bearer ${this.token}`, "X-GitHub-Api-Version": API_VERSION, "User-Agent": "os-aid-guardian" },
+      redirect: "manual",
+    });
+    const url = res.headers.get("location");
+    if (!url) throw new GitHubError(res.status, `/repos/${full}/actions/jobs/${jobId}/logs`, "no log link");
+    const log = await this.fetcher(url, { headers: { Range: `bytes=-${bytes}` } });
+    if (!log.ok) throw new GitHubError(log.status, "job log", "download failed");
+    const buf = new Uint8Array(await log.arrayBuffer());
+    return new TextDecoder().decode(buf.length > bytes ? buf.subarray(buf.length - bytes) : buf);
+  }
+
   rerunFailedJobs(full: string, runId: number): Promise<void> {
     return json(this.fetcher, this.token, "POST", `/repos/${full}/actions/runs/${runId}/rerun-failed-jobs`);
   }
