@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { Engine, initialState, publicStatus, type Mode, type RepoState } from "./engine";
+import { Engine, initialState, nextWake, publicStatus, scheduleTime, type Mode, type RepoState } from "./engine";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail } from "./notify";
 import { addEvents, markRemoved, saveRepo } from "./store";
@@ -183,6 +183,34 @@ export class RepoGuardian extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       if (s) await markRemoved(this.env.DB, s.repoId, Date.now());
+    });
+  }
+
+  // A one-off build at a time the person picks. One per repo; a new one
+  // replaces the old.
+  async scheduleBuild(requestedAt: number): Promise<{ ok: true; at: number } | { ok: false; error: string }> {
+    return this.serial(async () => {
+      const s = await this.load();
+      if (!s) return { ok: false as const, error: "This repo is not enrolled." };
+      if (s.paused) return { ok: false as const, error: "Resume protection first." };
+      const now = Date.now();
+      const t = scheduleTime(requestedAt, now);
+      if ("error" in t) return { ok: false as const, error: t.error };
+      s.scheduled = { at: t.at, setAt: now };
+      if (s.phase === "idle" || s.phase === "attention") s.nextAt = nextWake(s, now);
+      else s.nextAt = Math.min(s.nextAt, t.at);
+      await this.persist(s, [{ kind: "scheduled", detail: `Build scheduled for ${new Date(t.at).toISOString()}.` }]);
+      return { ok: true as const, at: t.at };
+    });
+  }
+
+  async cancelScheduled(): Promise<void> {
+    await this.serial(async () => {
+      const s = await this.load();
+      if (!s?.scheduled) return;
+      s.scheduled = undefined;
+      if (s.phase === "idle" || s.phase === "attention") s.nextAt = nextWake(s, Date.now());
+      await this.persist(s, [{ kind: "scheduled_cancelled", detail: "Scheduled build cancelled." }]);
     });
   }
 

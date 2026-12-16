@@ -6,6 +6,7 @@ import {
   buildDue,
   classifyRun,
   daysLeft,
+  MANUAL_RETRY_DELAYS_MIN,
   RETRY_DELAYS_MIN,
   recentRun,
   type ForkSettings,
@@ -23,6 +24,7 @@ export interface TrackedRun {
   retries: number;
   firstSeenAt: number;
   retryAt?: number;
+  manual?: boolean; // a build the person scheduled: retried harder
 }
 
 export interface RepoState {
@@ -41,12 +43,14 @@ export interface RepoState {
   nextAt: number;
   lastOutcome: string;
   warned?: { uploadAt: number; level: number };
+  scheduled?: { at: number; setAt: number }; // a one-off build the person asked for
 }
 
 export interface GuardianEvent {
   kind: string;
   detail: string;
   runUrl?: string;
+  data?: Record<string, number>;
 }
 
 // The subset of the GitHub client the engine uses.
@@ -93,7 +97,7 @@ export class Engine {
       return s;
     }
     if (s.paused) {
-      s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
+      s.nextAt = nextWake(s, now);
       return s;
     }
     try {
@@ -103,6 +107,8 @@ export class Engine {
       } else if (s.phase === "retry_wait" && s.run) {
         if (now >= (s.run.retryAt ?? 0)) await this.retry(s, app, gh);
         else s.nextAt = s.run.retryAt ?? now + FOLLOW_EVERY;
+      } else if (s.scheduled && now >= s.scheduled.at - MINUTE && reason !== "check_now") {
+        await this.runScheduled(s, app, gh);
       } else if (reason === "check_now" || now >= s.nextAt - MINUTE) {
         await this.weeklyCheck(s, app, gh, reason === "check_now" ? now : s.nextAt);
       } else {
@@ -132,7 +138,21 @@ export class Engine {
   }
 
   private settle(s: RepoState) {
-    s.nextAt = nextWeekly(this.deps.now(), s.check, s.offsetMinutes);
+    s.nextAt = nextWake(s, this.deps.now());
+  }
+
+  // A build the person scheduled. Skipped only if a build already landed in
+  // the last 6 hours, so nobody gets two builds for one need.
+  private async runScheduled(s: RepoState, app: AppConfig, gh: Client) {
+    const now = this.deps.now();
+    s.scheduled = undefined;
+    if (s.lastUploadAt && now - s.lastUploadAt < 6 * HOUR) {
+      this.log("scheduled_skipped", "Your scheduled build was skipped: a build already reached TestFlight in the last 6 hours.");
+      return this.settle(s);
+    }
+    const repo = await gh.getRepo(s.fullName);
+    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    await this.start(s, gh, wf, repo.default_branch, "scheduled by you", true);
   }
 
   private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number) {
@@ -213,7 +233,7 @@ export class Engine {
     this.log("expiry_warning", `The TestFlight build expires in about ${left} days.`);
   }
 
-  private async start(s: RepoState, gh: Client, wf: Workflow, branch: string, reason: string) {
+  private async start(s: RepoState, gh: Client, wf: Workflow, branch: string, reason: string, manual = false) {
     const now = this.deps.now();
     if (s.mode === "dry") {
       if (wf.state !== "active") this.log("would_enable", `Dry run: would enable the workflow (${wf.state}).`);
@@ -233,7 +253,7 @@ export class Engine {
     }
     const run = await gh.getRun(s.fullName, runId);
     this.log("dispatched", `Started a build (${reason}).`, run.html_url);
-    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now };
+    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, ...(manual ? { manual: true } : {}) };
     s.phase = "following";
     s.lastOutcome = "building";
     s.nextAt = now + FOLLOW_EVERY;
@@ -265,6 +285,7 @@ export class Engine {
         s.nextAt = now + FOLLOW_EVERY;
         return;
       case "built":
+        this.recordRunnerWait(run, jobs);
         s.lastUploadAt = Date.parse(run.updated_at ?? run.created_at);
         s.phase = "idle";
         s.lastOutcome = "built";
@@ -277,17 +298,19 @@ export class Engine {
         s.run = undefined;
         this.log("not_due", "The fork's own run found nothing to build.", run.html_url);
         return this.settle(s);
-      case "runner_start":
-        if (tracked.retries >= RETRY_DELAYS_MIN.length) {
-          this.attention(s, "runner_retries_exhausted", "No macOS runner after 3 retries.", run.html_url);
+      case "runner_start": {
+        const delays = tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
+        if (tracked.retries >= delays.length) {
+          this.attention(s, "runner_retries_exhausted", `No macOS runner after ${delays.length} retries.`, run.html_url);
           s.run = undefined;
           return this.settle(s);
         }
-        tracked.retryAt = now + RETRY_DELAYS_MIN[tracked.retries]! * MINUTE;
+        tracked.retryAt = now + delays[tracked.retries]! * MINUTE;
         s.phase = "retry_wait";
         s.nextAt = tracked.retryAt;
-        this.log("runner_start", `No runner was assigned. Retrying in ${RETRY_DELAYS_MIN[tracked.retries]} minutes.`, run.html_url);
+        this.log("runner_start", `No runner was assigned. Retrying in ${delays[tracked.retries]} minutes.`, run.html_url);
         return;
+      }
       case "failed":
         this.attention(s, "build_failed", "The build failed for a reason Guardian does not retry. It needs a look.", run.html_url);
         s.run = undefined;
@@ -315,7 +338,22 @@ export class Engine {
     tracked.retryAt = undefined;
     s.phase = "following";
     s.nextAt = now + FOLLOW_EVERY;
-    this.log("rerun", `Rerun ${tracked.retries} of ${RETRY_DELAYS_MIN.length} requested.`, tracked.url);
+    const total = (tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN).length;
+    this.log("rerun", `Rerun ${tracked.retries} of ${total} requested.`, tracked.url);
+  }
+
+  // How long the build waited for a Mac. Collected across all repos to learn
+  // which hours are quietest.
+  private recordRunnerWait(run: Run, jobs: Job[]) {
+    const mac = jobs.filter((j) => j.started_at && j.labels.some((l) => /macos|xcode/i.test(l)));
+    if (!mac.length) return;
+    const started = Math.min(...mac.map((j) => Date.parse(j.started_at!)));
+    const queued = Date.parse(run.run_started_at ?? run.created_at);
+    const wait = Math.round((started - queued) / 1000);
+    if (!Number.isFinite(wait) || wait < 0 || wait > 12 * 3600) return;
+    const q = new Date(queued);
+    this.log("runner_wait", `Waited ${Math.round(wait / 60)} minutes for a Mac.`, undefined);
+    this.events[this.events.length - 1]!.data = { wait_s: wait, hour_utc: q.getUTCHours(), dow_utc: q.getUTCDay(), queued_at: queued };
   }
 }
 
@@ -351,4 +389,34 @@ export function publicStatus(s: RepoState): "protected" | "building" | "attentio
   if (s.phase === "attention") return "attention";
   if (s.phase === "following" || s.phase === "retry_wait") return "building";
   return "protected";
+}
+
+// The next time this repo needs to wake: its weekly check, or a scheduled
+// build if that comes first.
+export function nextWake(s: RepoState, now: number): number {
+  const weekly = nextWeekly(now, s.check, s.offsetMinutes);
+  return s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
+}
+
+export const SCHEDULE_MAX_AHEAD = 14 * 24 * HOUR;
+
+// GitHub's Mac runners are usually least busy early morning UTC. Default a
+// scheduled build to the start of that window, off the round minute.
+export function defaultScheduleTime(now: number): number {
+  const d = new Date(now);
+  d.setUTCHours(3, 7, 0, 0);
+  let t = d.getTime();
+  while (t < now + 10 * MINUTE) t += 24 * HOUR;
+  return t;
+}
+
+// Round minutes are when everyone's scheduled jobs pile up: nudge off them.
+export function scheduleTime(requested: number, now: number): { at: number } | { error: string } {
+  if (!Number.isFinite(requested)) return { error: "Pick a date and time." };
+  if (requested < now + 2 * MINUTE) return { error: "Pick a time at least a few minutes from now." };
+  if (requested > now + SCHEDULE_MAX_AHEAD) return { error: "Pick a time within the next two weeks." };
+  const d = new Date(requested);
+  d.setUTCSeconds(0, 0);
+  if (d.getUTCMinutes() % 30 === 0) d.setUTCMinutes(d.getUTCMinutes() + 7);
+  return { at: d.getTime() };
 }

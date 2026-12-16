@@ -146,7 +146,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     return appsPage(session.login, rows, url.searchParams.get("notice"));
   }
 
-  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume)$/);
+  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|schedule|unschedule)$/);
   if (req.method === "POST" && m) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
     const repoId = Number(m[1]);
@@ -155,6 +155,17 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     let notice: string;
     if (m[2] === "check") {
       notice = await checkNow(env, repoId);
+    } else if (m[2] === "schedule" || m[2] === "unschedule") {
+      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
+      if (!enrolled) return new Response("Not found", { status: 404 });
+      if (m[2] === "unschedule") {
+        await guardian(env, repoId).cancelScheduled();
+        notice = "Scheduled build cancelled.";
+      } else {
+        const at = Date.parse(String((await req.formData()).get("at") ?? ""));
+        const r = await guardian(env, repoId).scheduleBuild(at);
+        notice = r.ok ? "Build scheduled. Guardian will start it at that time and retry if no Mac is free." : r.error;
+      }
     } else {
       const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
       if (!enrolled) return new Response("Not found", { status: 404 });

@@ -39,6 +39,7 @@ export interface Run {
   head_branch: string | null;
   created_at: string;
   updated_at?: string;
+  run_started_at?: string;
   run_attempt?: number;
   html_url: string;
   workflow_id: number;
@@ -51,6 +52,7 @@ export interface Job {
   conclusion: string | null;
   runner_name: string | null;
   labels: string[];
+  started_at?: string | null;
   steps?: { name: string; conclusion: string | null }[];
 }
 

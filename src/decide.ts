@@ -74,6 +74,9 @@ export function recentRun(runs: Run[], branch: string, now: number): Run | undef
 }
 
 export const RETRY_DELAYS_MIN = [30, 60, 120];
+// A build someone scheduled themselves: they need it to happen, and only a
+// handful run at once, so retry harder. About 4.5 hours in all.
+export const MANUAL_RETRY_DELAYS_MIN = [10, 15, 20, 30, 30, 45, 60, 60];
 export const TESTFLIGHT_DAYS = 90;
 
 export function daysLeft(lastUploadAt: number, now: number): number {

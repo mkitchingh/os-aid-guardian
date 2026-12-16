@@ -1,4 +1,5 @@
 import { appByKey } from "./apps";
+import { defaultScheduleTime } from "./engine";
 import { DAY } from "./time";
 
 // Public and signed-in pages, in the look of the approved mockup. Server
@@ -36,6 +37,11 @@ button:disabled{color:#666;border-color:#bbb;cursor:wait}
 .cta{display:inline-flex;align-items:center;gap:10px;background:#14181F;color:#fff;text-decoration:none;font-weight:600;font-size:17px;padding:14px 24px;border-radius:10px;min-height:48px}
 .cta:hover{color:#fff;background:#2A313C}
 .cta.off{background:#5B6470;cursor:default}
+details.sched{margin-top:16px;border-top:1px solid #EDF0F4;padding-top:14px}.warn details.sched{border-color:#F3DDC2}
+details.sched summary{cursor:pointer;font-weight:600;font-size:15px;color:#1F5FBF;min-height:32px}
+.sched .f{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.sched input[type=datetime-local]{font:inherit;font-size:16px;padding:9px 12px;border:1px solid #C5CCD6;border-radius:10px;min-height:44px}
+.hint{font-size:14px;color:#4A5361;margin:10px 0 0}
 .notice{background:#F3F6FF;border:1px solid #C9D6FF;padding:12px 16px;border-radius:10px;margin:0 0 20px}
 .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
 @media (max-width:600px){.wrap{padding:0 18px}.card{padding:20px}h1{font-size:30px!important}}
@@ -47,6 +53,11 @@ document.querySelectorAll("time[datetime]").forEach(function(t){
   var d=new Date(t.getAttribute("datetime"));if(isNaN(d))return;
   var o=t.dataset.f==="date"?{weekday:"short",month:"short",day:"numeric"}:{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"};
   t.textContent=d.toLocaleString(undefined,o);
+});
+document.querySelectorAll("input[data-default]").forEach(function(i){
+  var d=new Date(i.dataset.default);var p=function(n){return String(n).padStart(2,"0")};
+  i.value=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"T"+p(d.getHours())+":"+p(d.getMinutes());
+  i.form.addEventListener("submit",function(){i.form.elements.at.value=new Date(i.value).toISOString();});
 });
 document.querySelectorAll("form[data-busy]").forEach(function(f){
   f.addEventListener("submit",function(){var b=f.querySelector("button");b.disabled=true;b.textContent=f.dataset.busy;});
@@ -126,6 +137,8 @@ export interface RepoRow {
   last_upload_at: number | null;
   last_outcome: string | null;
   run_url?: string | null;
+  scheduled_at?: number | null;
+  notify_email?: string | null;
 }
 
 export const PROBLEMS: Record<string, string> = {
@@ -171,6 +184,7 @@ export function cardModel(r: RepoRow, now: number) {
     headline = `${app} protection is paused`;
     sentence = "Guardian is not checking this app until you resume it.";
   }
+  if (r.scheduled_at && tone !== "paused") sentence += ` A build you scheduled starts ${t(r.scheduled_at, "datetime")}.`;
   return { app, headline, sentence, tone, expires, daysLeft };
 }
 
@@ -199,7 +213,29 @@ function card(r: RepoRow, now: number): string {
     <div><div class="k">Next monthly build</div><div class="v">${t(nextMonthlySunday(now), "date")}</div></div>
   </div>
   <div class="btns">${buttons}</div>
+  ${m.tone === "paused" ? "" : scheduleBlock(r, now)}
 </article>`;
+}
+
+function alertLine(rows: RepoRow[]): string {
+  const emails = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
+  if (!rows.length) return "Guardian emails you only when something needs a person.";
+  if (!emails.length) return "No alert email is set yet. Guardian emails only when something needs a person.";
+  return `Alerts go to ${emails.map(esc).join(", ")}. Only when something needs a person.`;
+}
+
+function scheduleBlock(r: RepoRow, now: number): string {
+  if (r.scheduled_at) {
+    return `<details class="sched" open><summary>Scheduled build</summary>
+<p class="hint" style="margin-top:8px">Starts ${t(r.scheduled_at, "datetime")}. If no Mac is free, Guardian keeps retrying for about 4 hours.</p>
+<form method="post" action="/apps/${r.repo_id}/unschedule" data-busy="Cancelling..." class="f"><button>Cancel scheduled build</button></form></details>`;
+  }
+  return `<details class="sched"><summary>Schedule a build</summary>
+<form method="post" action="/apps/${r.repo_id}/schedule" data-busy="Scheduling..." class="f">
+<label for="when${r.repo_id}" style="font-size:15px">Start at</label>
+<input id="when${r.repo_id}" type="datetime-local" required data-default="${new Date(defaultScheduleTime(now)).toISOString()}">
+<input type="hidden" name="at"><button class="primary">Schedule</button></form>
+<p class="hint">GitHub's Macs are usually least busy early morning UTC (about 10 PM to 6 AM US Eastern) and on weekends, so this starts at the next quiet window. Change it if you need. If no Mac is free, Guardian keeps retrying for about 4 hours.</p></details>`;
 }
 
 export function appsPage(login: string, rows: RepoRow[], notice: string | null, now = Date.now()): Response {
@@ -208,7 +244,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
     : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach. If you just installed it, Guardian picks new repos up within an hour. Then sign out and back in.</p></div>`;
   const body = `<main class="wrap" style="padding-top:24px">
 <h1 style="margin:0 0 8px;font-size:34px">Your apps</h1>
-<p class="muted" style="margin:0 0 28px">Alerts by email are coming soon.</p>
+<p class="muted" style="margin:0 0 28px">${alertLine(rows)}</p>
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <div style="display:flex;flex-direction:column;gap:20px">${list}</div>
 <p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access straight away.</p>

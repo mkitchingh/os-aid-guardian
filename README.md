@@ -42,6 +42,17 @@ Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to
 - **Three dates**: your last TestFlight build, roughly when that build stops working (TestFlight builds last 90 days), and your next monthly build.
 - **Buttons**: **Check now** runs Guardian's check straight away. **Pause** stops Guardian until you **Resume**. When a build failed and you have fixed the cause, **I fixed it, try again** runs a fresh check.
 
+### Schedule a build
+
+Manual builds often fail because GitHub can't find a free Mac. Under each app, **Schedule a build** lets you pick a time, and Guardian starts the build then and keeps at it:
+
+- It is pre-filled with the next quiet window. GitHub's Macs are usually least busy early morning UTC (about 10 PM to 6 AM US Eastern) and on weekends.
+- If no Mac picks the build up, Guardian retries 8 times over about 4 hours (after 10, 15, 20, 30, 30, 45, 60 and 60 minutes), more than for weekly checks, because you need this one.
+- Times on the hour or half hour move 7 minutes later, away from everyone else's scheduled jobs.
+- One scheduled build per app, up to two weeks ahead. You can cancel it. If a build already reached TestFlight in the 6 hours before, Guardian skips it.
+
+Guardian also records how long each build waited for a Mac (just the hour and the wait, no repo names). Over time that shows which hours really are quietest, and the suggestion will use it.
+
 Signing in tells Guardian only who you are and which repos you can reach through it. Guardian then throws GitHub's sign-in token away. It keeps nothing but a signed cookie that expires after 12 hours, and you only ever see repos you can reach yourself.
 
 ### What Guardian never does

@@ -3,15 +3,15 @@ import { publicStatus, type GuardianEvent, type RepoState } from "./engine";
 export async function saveRepo(db: D1Database, s: RepoState, now: number): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at, scheduled_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
        ON CONFLICT (repo_id) DO UPDATE SET
          full_name = excluded.full_name, installation_id = excluded.installation_id, app = excluded.app,
          status = excluded.status, mode = excluded.mode, next_check_at = excluded.next_check_at,
          last_check_at = excluded.last_check_at, last_upload_at = excluded.last_upload_at,
-         last_outcome = excluded.last_outcome, updated_at = excluded.updated_at`,
+         last_outcome = excluded.last_outcome, updated_at = excluded.updated_at, scheduled_at = excluded.scheduled_at`,
     )
-    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now)
+    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null)
     .run();
 }
 
@@ -22,7 +22,12 @@ export async function markRemoved(db: D1Database, repoId: number, now: number): 
 export async function addEvents(db: D1Database, repoId: number, events: GuardianEvent[], now: number): Promise<void> {
   if (events.length === 0) return;
   const stmt = db.prepare("INSERT INTO events (repo_id, at, kind, detail, run_url) VALUES (?1, ?2, ?3, ?4, ?5)");
-  await db.batch(events.map((e) => stmt.bind(repoId, now, e.kind, e.detail, e.runUrl ?? null)));
+  const wait = db.prepare("INSERT INTO runner_waits (queued_at, hour_utc, dow_utc, wait_s) VALUES (?1, ?2, ?3, ?4)");
+  const stmts = events.map((e) => stmt.bind(repoId, now, e.kind, e.detail, e.runUrl ?? null));
+  for (const e of events) {
+    if (e.kind === "runner_wait" && e.data) stmts.push(wait.bind(e.data.queued_at, e.data.hour_utc, e.data.dow_utc, e.data.wait_s));
+  }
+  await db.batch(stmts);
 }
 
 export async function setMeta(db: D1Database, entries: Record<string, string | null>): Promise<void> {
