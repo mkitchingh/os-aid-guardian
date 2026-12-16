@@ -337,3 +337,92 @@ describe("safety", () => {
     expect(gh.mutations()).toEqual(["dispatch"]);
   });
 });
+
+import { defaultScheduleTime, nextWake, scheduleTime } from "../src/engine";
+
+describe("scheduled builds", () => {
+  it("defaults to the start of the quiet window, 03:07 UTC", () => {
+    expect(new Date(defaultScheduleTime(utc("2026-12-15T22:00:00"))).toISOString()).toBe("2026-12-16T03:07:00.000Z");
+    // Too close to 03:07 already: the next day.
+    expect(new Date(defaultScheduleTime(utc("2026-12-16T03:00:00"))).toISOString()).toBe("2026-12-17T03:07:00.000Z");
+  });
+
+  it("nudges round times and rejects bad ones", () => {
+    const n = utc("2026-12-15T22:00:00");
+    expect(scheduleTime(utc("2026-12-16T04:00:00"), n)).toEqual({ at: utc("2026-12-16T04:07:00") });
+    expect(scheduleTime(utc("2026-12-16T04:30:00"), n)).toEqual({ at: utc("2026-12-16T04:37:00") });
+    expect(scheduleTime(utc("2026-12-16T04:12:00"), n)).toEqual({ at: utc("2026-12-16T04:12:00") });
+    expect(scheduleTime(n + MINUTE, n)).toHaveProperty("error");
+    expect(scheduleTime(n + 15 * DAY, n)).toHaveProperty("error");
+    expect(scheduleTime(NaN, n)).toHaveProperty("error");
+  });
+
+  it("wakes for a scheduled build before the weekly check", () => {
+    now = utc("2026-12-15T22:00:00");
+    const s = state("live", { scheduled: { at: utc("2026-12-16T03:07:00"), setAt: now } });
+    expect(nextWake(s, now)).toBe(utc("2026-12-16T03:07:00"));
+    expect(nextWake({ ...s, scheduled: undefined }, now)).toBe(utc("2026-12-20T08:43:00"));
+  });
+
+  it("starts the build at the chosen time, even outside the monthly window", async () => {
+    now = utc("2026-12-16T03:07:00");
+    gh.workflow.state = "disabled_manually";
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(s.scheduled).toBeUndefined();
+    expect(s.run?.manual).toBe(true);
+    expect(e.events.find((x) => x.kind === "dispatched")?.detail).toContain("scheduled by you");
+  });
+
+  it("only logs in dry-run mode", async () => {
+    now = utc("2026-12-16T03:07:00");
+    const e = engine();
+    const s = await e.wake(state("dry", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(kinds(e)).toContain("would_dispatch");
+    expect(s.scheduled).toBeUndefined();
+  });
+
+  it("skips when a build just reached TestFlight", async () => {
+    now = utc("2026-12-16T03:07:00");
+    const e = engine();
+    await e.wake(state("live", { lastUploadAt: now - 2 * 60 * MINUTE, scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(kinds(e)).toEqual(["scheduled_skipped"]);
+  });
+
+  it("retries a scheduled build harder: 8 reruns, starting at 10 minutes", async () => {
+    now = utc("2026-12-16T03:07:00");
+    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    const delays: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      now += 20 * MINUTE;
+      Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+      gh.jobs.set(500, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
+      const e = engine();
+      s = await e.wake(s, "alarm");
+      if (s.phase !== "retry_wait") {
+        expect(kinds(e)).toEqual(["runner_retries_exhausted"]);
+        break;
+      }
+      delays.push((s.nextAt - now) / MINUTE);
+      now = s.nextAt;
+      s = await engine().wake(s, "alarm");
+    }
+    expect(delays).toEqual([10, 15, 20, 30, 30, 45, 60, 60]);
+  });
+
+  it("records how long a build waited for a Mac", async () => {
+    now = utc("2026-12-16T03:07:00");
+    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    now += 70 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", run_started_at: "2026-12-16T03:07:05Z", updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [job({ started_at: "2026-12-16T03:19:05Z", labels: ["macos-26"] })]);
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    const w = e.events.find((x) => x.kind === "runner_wait");
+    expect(w?.data).toMatchObject({ wait_s: 720, hour_utc: 3, dow_utc: 3 });
+    expect(s.lastOutcome).toBe("built");
+  });
+});
