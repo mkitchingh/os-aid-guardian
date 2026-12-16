@@ -151,6 +151,12 @@ async function json<T>(fetcher: Fetcher, token: string, method: string, path: st
 
 // ---------- App-level calls ----------
 
+export interface Installation {
+  id: number;
+  account: { login: string; type?: string };
+  suspended_at?: string | null;
+}
+
 export class GitHubApp {
   private cache = new Map<number, { token: string; expires: number }>();
 
@@ -173,8 +179,8 @@ export class GitHubApp {
     return res.token;
   }
 
-  async listInstallations(): Promise<{ id: number; account: { login: string } }[]> {
-    return json(this.fetcher, await this.jwt(), "GET", "/app/installations?per_page=100");
+  async listInstallations(page = 1): Promise<Installation[]> {
+    return json(this.fetcher, await this.jwt(), "GET", `/app/installations?per_page=100&page=${page}`);
   }
 
   async forInstallation(installationId: number): Promise<RepoClient> {
@@ -191,9 +197,14 @@ export class RepoClient {
     return json<T>(this.fetcher, this.token, "GET", path);
   }
 
-  async listRepos(): Promise<Repo[]> {
-    const res = await this.get<{ repositories: Repo[] }>("/installation/repositories?per_page=100");
-    return res.repositories;
+  async listRepos(maxPages = 3): Promise<Repo[]> {
+    const all: Repo[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.get<{ repositories: Repo[] }>(`/installation/repositories?per_page=100&page=${page}`);
+      all.push(...res.repositories);
+      if (res.repositories.length < 100) break;
+    }
+    return all;
   }
 
   getRepo(full: string): Promise<Repo> {

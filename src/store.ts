@@ -46,7 +46,7 @@ export async function activeRepoIds(db: D1Database): Promise<number[]> {
 
 export async function overdueRepoIds(db: D1Database, before: number): Promise<number[]> {
   const res = await db
-    .prepare("SELECT repo_id FROM repos WHERE status NOT IN ('removed', 'paused') AND next_check_at IS NOT NULL AND next_check_at < ?1")
+    .prepare("SELECT repo_id FROM repos WHERE status NOT IN ('removed', 'paused') AND next_check_at IS NOT NULL AND next_check_at < ?1 ORDER BY next_check_at LIMIT 20")
     .bind(before)
     .all<{ repo_id: number }>();
   return res.results.map((r) => r.repo_id);

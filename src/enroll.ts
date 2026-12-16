@@ -1,0 +1,262 @@
+import { appByKey, recognize } from "./apps";
+import { GitHubError, type Installation, type Repo, type RepoClient } from "./github";
+
+// Who gets protected, and how repos arrive.
+//
+// GitHub tells Guardian the moment someone installs the App or adds or removes
+// repos (webhooks). Each repo becomes a "candidate". Candidates are looked at
+// a few at a time, so one person installing on hundreds of repos never blows
+// the free plan's per-request limits:
+//   - a fork of Trio, Loop or LoopFollow is protected straight away,
+//   - any other fork waits for the operator to approve or deny it,
+//   - a repo that is not a fork is ignored.
+// Until signup opens, recognized forks also wait for approval unless they are
+// on the allowlist. An hourly catch-up reads a few installations in turn, so a
+// missed webhook is caught within a day or so.
+
+export type CandidateState = "new" | "enrolled" | "pending" | "denied" | "ignored" | "removed";
+
+export interface GuardianStub {
+  enroll(e: { repoId: number; fullName: string; installationId: number; appKey: string }): Promise<string>;
+  remove(): Promise<void>;
+}
+
+export interface AppClient {
+  listInstallations(page?: number): Promise<Installation[]>;
+  forInstallation(id: number): Promise<Pick<RepoClient, "getRepo" | "listRepos">>;
+}
+
+export interface EnrollDeps {
+  db: D1Database;
+  gh: AppClient;
+  guardian(repoId: number): GuardianStub;
+  notifyAdmin(subject: string, text: string): Promise<void>;
+  signupOpen: boolean;
+  allowlist: Set<string>;
+  now(): number;
+}
+
+export const PROCESS_PER_REQUEST = 5;
+export const PROCESS_PER_SWEEP = 10;
+export const RECONCILE_PER_SWEEP = 2;
+const SITE = "https://guardian.mkitchin.com";
+
+// ---------- Installations ----------
+
+export async function upsertInstallation(db: D1Database, inst: { id: number; login: string; type?: string | null }, now: number) {
+  await db
+    .prepare(
+      `INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, removed_at)
+       VALUES (?1, ?2, ?3, ?4, ?4, NULL)
+       ON CONFLICT (installation_id) DO UPDATE SET account_login = excluded.account_login,
+         account_type = COALESCE(excluded.account_type, installations.account_type), updated_at = excluded.updated_at, removed_at = NULL`,
+    )
+    .bind(inst.id, inst.login, inst.type ?? null, now)
+    .run();
+}
+
+export async function removeInstallation(d: EnrollDeps, installationId: number) {
+  const now = d.now();
+  await d.db.prepare("UPDATE installations SET removed_at = ?2, updated_at = ?2 WHERE installation_id = ?1").bind(installationId, now).run();
+  const enrolled = await d.db
+    .prepare("SELECT repo_id FROM candidates WHERE installation_id = ?1 AND state = 'enrolled'")
+    .bind(installationId)
+    .all<{ repo_id: number }>();
+  for (const r of enrolled.results) await d.guardian(r.repo_id).remove();
+  await d.db.prepare("UPDATE candidates SET state = 'removed', updated_at = ?2 WHERE installation_id = ?1").bind(installationId, now).run();
+}
+
+// ---------- Candidates ----------
+
+export async function addCandidates(db: D1Database, installationId: number, repos: { id: number; full_name: string }[], now: number) {
+  if (!repos.length) return;
+  const stmt = db.prepare(
+    `INSERT INTO candidates (repo_id, full_name, installation_id, state, created_at, updated_at)
+     VALUES (?1, ?2, ?3, 'new', ?4, ?4)
+     ON CONFLICT (repo_id) DO UPDATE SET full_name = excluded.full_name, installation_id = excluded.installation_id,
+       updated_at = excluded.updated_at,
+       state = CASE WHEN candidates.state = 'removed' THEN 'new' ELSE candidates.state END`,
+  );
+  await db.batch(repos.map((r) => stmt.bind(r.id, r.full_name, installationId, now)));
+}
+
+export async function removeCandidates(d: EnrollDeps, repoIds: number[]) {
+  const now = d.now();
+  for (const id of repoIds) {
+    const row = await d.db.prepare("SELECT state FROM candidates WHERE repo_id = ?1").bind(id).first<{ state: string }>();
+    if (row?.state === "enrolled") await d.guardian(id).remove();
+    await d.db.prepare("UPDATE candidates SET state = 'removed', updated_at = ?2 WHERE repo_id = ?1").bind(id, now).run();
+  }
+}
+
+async function setCandidate(db: D1Database, repoId: number, state: CandidateState, now: number, extra: { app?: string | null; upstream?: string | null; reason?: string | null } = {}) {
+  await db
+    .prepare("UPDATE candidates SET state = ?2, app = COALESCE(?3, app), upstream = COALESCE(?4, upstream), reason = ?5, updated_at = ?6 WHERE repo_id = ?1")
+    .bind(repoId, state, extra.app ?? null, extra.upstream ?? null, extra.reason ?? null, now)
+    .run();
+}
+
+export type Verdict =
+  | { state: "enrolled"; app: string }
+  | { state: "pending"; app: string | null; upstream: string | null; reason: string }
+  | { state: "ignored"; reason: string };
+
+// The rule, on its own so it can be tested and read.
+export function judge(repo: Repo, opts: { signupOpen: boolean; allowlisted: boolean }): Verdict {
+  if (repo.archived || repo.disabled) return { state: "ignored", reason: "Archived or disabled." };
+  const app = recognize(repo);
+  const upstream = repo.source?.full_name ?? repo.parent?.full_name ?? null;
+  if (app) {
+    if (opts.signupOpen || opts.allowlisted) return { state: "enrolled", app: app.key };
+    return { state: "pending", app: app.key, upstream, reason: `A ${app.name} fork. Signup is not open yet.` };
+  }
+  if (repo.fork) return { state: "pending", app: null, upstream, reason: "A fork, but not of Trio, Loop or LoopFollow." };
+  return { state: "ignored", reason: "Not a fork." };
+}
+
+// Look at up to `limit` new candidates.
+export async function processNew(d: EnrollDeps, limit: number): Promise<number> {
+  const rows = (
+    await d.db
+      .prepare("SELECT repo_id, full_name, installation_id FROM candidates WHERE state = 'new' ORDER BY created_at LIMIT ?1")
+      .bind(limit)
+      .all<{ repo_id: number; full_name: string; installation_id: number }>()
+  ).results;
+  const clients = new Map<number, Pick<RepoClient, "getRepo" | "listRepos">>();
+  for (const row of rows) {
+    const now = d.now();
+    let repo: Repo;
+    try {
+      let client = clients.get(row.installation_id);
+      if (!client) {
+        client = await d.gh.forInstallation(row.installation_id);
+        clients.set(row.installation_id, client);
+      }
+      repo = await client.getRepo(row.full_name);
+    } catch (e) {
+      if (e instanceof GitHubError && [401, 403, 404].includes(e.status)) {
+        await setCandidate(d.db, row.repo_id, "removed", now, { reason: `GitHub refused access (${e.status}).` });
+        continue;
+      }
+      throw e;
+    }
+    const v = judge(repo, { signupOpen: d.signupOpen, allowlisted: d.allowlist.has(repo.full_name.toLowerCase()) });
+    if (v.state === "enrolled") {
+      await d.guardian(repo.id).enroll({ repoId: repo.id, fullName: repo.full_name, installationId: row.installation_id, appKey: v.app });
+      await setCandidate(d.db, row.repo_id, "enrolled", now, { app: v.app });
+      await d.db.prepare("UPDATE repos SET enrolled_at = COALESCE(enrolled_at, ?2) WHERE repo_id = ?1").bind(repo.id, now).run();
+      const name = appByKey(v.app)!.name;
+      await d.notifyAdmin(
+        `New Guardian signup: ${repo.full_name} (${name})`,
+        `${repo.full_name} is now protected by Guardian as ${name}.\n\nSee everyone: ${SITE}/admin`,
+      );
+    } else if (v.state === "pending") {
+      await setCandidate(d.db, row.repo_id, "pending", now, { app: v.app, upstream: v.upstream, reason: v.reason });
+      await d.notifyAdmin(
+        `Guardian needs your approval: ${repo.full_name}`,
+        `${repo.full_name} was added to Guardian and is waiting for you.\n\n${v.reason}${v.upstream ? `\nForked from: ${v.upstream}` : ""}\n\nApprove or deny: ${SITE}/admin`,
+      );
+    } else {
+      await setCandidate(d.db, row.repo_id, "ignored", now, { reason: v.reason });
+    }
+  }
+  return rows.length;
+}
+
+// ---------- Operator decisions ----------
+
+export async function approve(d: EnrollDeps, repoId: number, appKey: string): Promise<string> {
+  const app = appByKey(appKey);
+  if (!app) return "Pick Trio, Loop or LoopFollow.";
+  const row = await d.db
+    .prepare("SELECT full_name, installation_id, state FROM candidates WHERE repo_id = ?1")
+    .bind(repoId)
+    .first<{ full_name: string; installation_id: number; state: string }>();
+  if (!row || !["pending", "denied"].includes(row.state)) return "That repo is not waiting for approval.";
+  const now = d.now();
+  await d.guardian(repoId).enroll({ repoId, fullName: row.full_name, installationId: row.installation_id, appKey: app.key });
+  await setCandidate(d.db, repoId, "enrolled", now, { app: app.key, reason: "Approved." });
+  await d.db.prepare("UPDATE repos SET enrolled_at = COALESCE(enrolled_at, ?2) WHERE repo_id = ?1").bind(repoId, now).run();
+  return `${row.full_name} is now protected as ${app.name}.`;
+}
+
+export async function deny(d: EnrollDeps, repoId: number): Promise<string> {
+  const row = await d.db.prepare("SELECT full_name, state FROM candidates WHERE repo_id = ?1").bind(repoId).first<{ full_name: string; state: string }>();
+  if (!row || row.state !== "pending") return "That repo is not waiting for approval.";
+  await setCandidate(d.db, repoId, "denied", d.now(), { reason: "Denied." });
+  return `${row.full_name} was denied. Guardian will leave it alone.`;
+}
+
+// ---------- Webhooks ----------
+
+interface WebhookPayload {
+  action?: string;
+  installation?: { id: number; account?: { login: string; type?: string } };
+  repositories?: { id: number; full_name: string }[];
+  repositories_added?: { id: number; full_name: string }[];
+  repositories_removed?: { id: number; full_name: string }[];
+}
+
+export async function handleWebhook(d: EnrollDeps, event: string, body: WebhookPayload): Promise<string> {
+  const inst = body.installation;
+  if (!inst) return "ignored";
+  const now = d.now();
+  if (event === "installation") {
+    if (body.action === "deleted" || body.action === "suspend") {
+      await removeInstallation(d, inst.id);
+      return `installation ${body.action}`;
+    }
+    if (inst.account) await upsertInstallation(d.db, { id: inst.id, login: inst.account.login, type: inst.account.type }, now);
+    if (body.action === "created" || body.action === "unsuspend") await addCandidates(d.db, inst.id, body.repositories ?? [], now);
+  } else if (event === "installation_repositories") {
+    if (inst.account) await upsertInstallation(d.db, { id: inst.id, login: inst.account.login, type: inst.account.type }, now);
+    await addCandidates(d.db, inst.id, body.repositories_added ?? [], now);
+    await removeCandidates(d, (body.repositories_removed ?? []).map((r) => r.id));
+  } else {
+    return "ignored";
+  }
+  await processNew(d, PROCESS_PER_REQUEST);
+  return "ok";
+}
+
+// ---------- Hourly catch-up ----------
+
+// Reads one page of installations and a couple of them in full, in turn.
+// `cursor` is where the last run stopped; returns where to start next time.
+export async function reconcile(d: EnrollDeps, cursor: { page: number; index: number }): Promise<{ page: number; index: number }> {
+  const now = d.now();
+  let { page, index } = cursor;
+  let insts = await d.gh.listInstallations(page);
+  if (!insts.length && page > 1) {
+    page = 1;
+    index = 0;
+    insts = await d.gh.listInstallations(1);
+  }
+  for (const i of insts) {
+    if (i.suspended_at) continue;
+    await upsertInstallation(d.db, { id: i.id, login: i.account.login, type: i.account.type }, now);
+  }
+  for (let n = 0; n < RECONCILE_PER_SWEEP && index < insts.length; n++, index++) {
+    const inst = insts[index]!;
+    if (inst.suspended_at) continue;
+    const repos = await (await d.gh.forInstallation(inst.id)).listRepos();
+    await addCandidates(d.db, inst.id, repos.map((r) => ({ id: r.id, full_name: r.full_name })), now);
+    // Repos this installation no longer grants. Only judged when its listing
+    // came back whole (fewer than the page cap), so a partial read removes nothing.
+    if (repos.length < 300) {
+      const have = new Set(repos.map((r) => r.id));
+      const known = (
+        await d.db
+          .prepare("SELECT repo_id FROM candidates WHERE installation_id = ?1 AND state != 'removed'")
+          .bind(inst.id)
+          .all<{ repo_id: number }>()
+      ).results.map((r) => r.repo_id);
+      await removeCandidates(d, known.filter((id) => !have.has(id)));
+    }
+  }
+  if (index >= insts.length) {
+    index = 0;
+    page = insts.length === 100 ? page + 1 : 1;
+  }
+  return { page, index };
+}

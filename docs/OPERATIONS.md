@@ -18,9 +18,14 @@ How to operate Guardian at [guardian.mkitchin.com](https://guardian.mkitchin.com
 
 - **Status:** [guardian.mkitchin.com/status](https://guardian.mkitchin.com/status) should say `"ok": true`. It shows counts only.
 - **Watchdog:** the hourly Watchdog workflow fails, and GitHub emails you, if the sweep stops, a repo needs attention, or sign-in or email stops working. The run's log names the problem.
-- **Admin page:** [guardian.mkitchin.com/admin](https://guardian.mkitchin.com/admin) shows every repo, one sentence each, with its recent events. Sign-in is a one-time code emailed by Cloudflare Access.
+- **Admin page:** [guardian.mkitchin.com/admin](https://guardian.mkitchin.com/admin) shows totals, anything waiting for your approval, and a searchable table of everyone. Click a repo for its own page and events. Sign-in is a one-time code emailed by Cloudflare Access.
+- **Signup emails:** you get one email for each newly protected repo and one for each repo waiting for your approval.
 
 ## Common tasks
+
+### Approve or deny a fork of another app
+
+Forks of anything other than Trio, Loop or LoopFollow wait at the top of the admin page. Pick which app it should be treated as and press **Approve**, or press **Deny**. Only approve a fork whose build workflow works like one of those three.
 
 ### Switch from dry run to live
 
@@ -65,11 +70,13 @@ SELECT hour_utc, COUNT(*) AS builds, ROUND(AVG(wait_s)/60.0, 1) AS avg_wait_min 
 
 ## Opening signup
 
-Before turning on `SIGNUP_OPEN`:
+Enrollment already follows GitHub install events. Until `SIGNUP_OPEN` is on, a recognized fork that is not on `ENROLL_ALLOWLIST` waits for your approval like any other.
 
-1. Enrollment must come from GitHub install events rather than `ENROLL_ALLOWLIST`.
+Before turning it on:
+
+1. The webhook must be set up: in the GitHub App's settings, paste the URL and secret from [/admin/setup](https://guardian.mkitchin.com/admin/setup) and tick **Active**.
 2. People need a way to set and verify their own alert address.
-3. Turn on the **Set up with GitHub** button by setting `SIGNUP_OPEN = "true"` in `wrangler.toml`.
+3. Set `SIGNUP_OPEN = "true"` in `wrangler.toml`. That shows the **Set up with GitHub** button and lets Trio, Loop and LoopFollow forks in without approval.
 
 ## Free plan limits
 
