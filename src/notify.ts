@@ -47,18 +47,36 @@ interface Copy {
   headline: string;
   what: string;
   todo: string[];
+  log?: string; // the error line from the build log
+  runUrl?: string;
 }
 
-function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null): Copy {
+function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
   const expiryLine = expires ? ` Your current TestFlight build works until about ${expires}, so there is time, but it won't fix itself.` : "";
   switch (kind) {
-    case "build_failed":
+    case "build_failed": {
+      const f = s?.failure;
+      if (f) {
+        const where = f.step ? ` at the step "${f.step}"` : "";
+        const tryAgain = "On your Guardian page, press I fixed it, try again.";
+        return {
+          subject: `${app} needs you: the build failed`,
+          headline: `Your ${app} build failed and needs a person`,
+          what: f.cause
+            ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${expiryLine}`
+            : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
+          todo: f.cause ? [...f.fix.filter((t) => !/^Build again/.test(t)), tryAgain] : ["Open the failed run on GitHub and look at the first red step.", "Fix the cause, then come back.", tryAgain],
+          log: f.excerpt ?? undefined,
+          runUrl: f.runUrl,
+        };
+      }
       return {
         subject: `${app} needs you: the build failed`,
         headline: `Your ${app} build failed and needs a person`,
         what: `Guardian checked ${repo} and the latest build failed. This usually means your Apple certificates or one of your secrets needs attention.${expiryLine}`,
         todo: ["Open the failed run on GitHub and look at the first red step.", "Fix the cause, often by renewing certificates.", "On your Guardian page, press I fixed it, try again."],
       };
+    }
     case "runner_retries_exhausted":
       return {
         subject: `${app}: GitHub couldn't find a Mac to build on`,
@@ -117,18 +135,33 @@ export function renderEmail(kind: string, s: RepoState, now: number) {
   const app = appByKey(s.appKey)?.name ?? s.appKey;
   const days = daysLeft(s, now);
   const expires = s.lastUploadAt ? fmtDate(s.lastUploadAt + 90 * DAY) : null;
-  const c = copyFor(kind, app, s.fullName, days, expires);
+  const c = copyFor(kind, app, s.fullName, days, expires, s);
   const footer = "You get this only when a build needs you or your app is close to expiring. One email per problem.";
 
-  const text = [c.headline, "", c.what, "", "What to do:", ...c.todo.map((t, i) => `${i + 1}. ${t}`), "", `Your Guardian page: ${SITE}/apps`, "", footer].join("\n");
+  const text = [
+    c.headline,
+    "",
+    c.what,
+    ...(c.log ? ["", "From the build log:", c.log] : []),
+    "",
+    "What to do:",
+    ...c.todo.map((t, i) => `${i + 1}. ${t}`),
+    ...(c.runUrl ? ["", `The failed run: ${c.runUrl}`] : []),
+    "",
+    `Your Guardian page: ${SITE}/apps`,
+    "",
+    footer,
+  ].join("\n");
 
   const html = `<!doctype html><html><body style="margin:0;background:#EEF0F3;font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:#14181F">
 <div style="max-width:560px;margin:0 auto;padding:24px">
 <div style="background:#ffffff;border:1px solid #DDE1E7;border-radius:12px;padding:32px">
 <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3">${esc(c.headline)}</h1>
 <p style="margin:0 0 20px;font-size:16px;line-height:1.6;color:#3C4450">${esc(c.what)}</p>
+${c.log ? `<p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#3C4450">From the build log</p><pre style="margin:0 0 20px;padding:10px 12px;background:#F4F5F7;border-radius:8px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:#14181F">${esc(c.log)}</pre>` : ""}
 <p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
 <ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
+${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)}" style="color:#1F5FBF">Open the failed run on GitHub</a></p>` : ""}
 <a href="${SITE}/apps" style="display:inline-block;background:#14181F;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:10px">Open my Guardian page</a>
 <p style="margin:28px 0 0;font-size:13px;line-height:1.6;color:#4A5361">${esc(footer)}</p>
 </div></div></body></html>`;

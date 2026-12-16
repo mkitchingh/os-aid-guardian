@@ -72,6 +72,12 @@ class FakeGitHub implements Client {
     r.status = "queued";
     r.conclusion = null;
   }
+  logs = new Map<number, string>();
+  async jobLogTail(_f: string, jobId: number) {
+    const l = this.logs.get(jobId);
+    if (l === undefined) throw new GitHubError(404, "log", "gone");
+    return l;
+  }
   mutations() {
     return this.calls.filter((c) => c === "enable" || c === "dispatch" || c.startsWith("rerun"));
   }
@@ -268,6 +274,22 @@ describe("runner recovery", () => {
     expect(kinds(e)).toEqual(["build_failed"]);
     expect(publicStatus(s)).toBe("attention");
     expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    // No log available: the step is still named.
+    expect(s.failure).toMatchObject({ step: "Fastlane Build & Archive", cause: null });
+  });
+
+  it("explains a failure from the build log", async () => {
+    let s = await startedBuild();
+    now += 40 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    const j = job({ conclusion: "failure", steps: [{ name: "Fastlane Build & Archive", conclusion: "failure" }] });
+    gh.jobs.set(500, [j]);
+    gh.logs.set(j.id, "2026-12-13T07:02:11.0000000Z [!] Could not create another Distribution certificate, reached the maximum number of available Distribution certificates.\n##[error]Process completed with exit code 1.");
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.failure?.cause).toContain("most Distribution certificates");
+    expect(s.failure?.runUrl).toBe("https://gh/runs/500");
+    expect(e.events.at(-1)?.detail).toContain('at "Fastlane Build & Archive"');
   });
 
   it("flags a build stuck for more than 10 hours", async () => {

@@ -70,4 +70,23 @@ describe("email content", () => {
     expect(emailEvent(plan, "a@b.c", false).kind).toBe("emailed");
     expect(emailEvent(plan, "a@b.c", false, "E_RECIPIENT_PLAN_RESTRICTED").kind).toBe("email_failed");
   });
+  it("says why a build failed when Guardian worked it out", () => {
+    const failure = {
+      job: "Build",
+      step: "Fastlane Build & Archive",
+      cause: "Apple needs you to accept a new agreement.",
+      fix: ["Sign in at developer.apple.com and accept any pending agreements.", "Build again."],
+      excerpt: "[!] Please agree to the <latest> Program License Agreement",
+      runUrl: "https://github.com/x/Trio/actions/runs/9",
+    };
+    const m = renderEmail("build_failed", attention("build_failed", { failure }), now);
+    expect(m.text).toContain('failed at the step "Fastlane Build & Archive". Most likely: Apple needs you to accept a new agreement.');
+    expect(m.text).toContain("From the build log:\n[!] Please agree to the <latest> Program License Agreement");
+    expect(m.text).toContain("1. Sign in at developer.apple.com");
+    expect(m.text).not.toContain("Build again.");
+    expect(m.text).toContain("The failed run: https://github.com/x/Trio/actions/runs/9");
+    expect(m.html).toContain("&lt;latest&gt;");
+    expect(m.html).toContain("Open the failed run on GitHub");
+  });
 });
+
