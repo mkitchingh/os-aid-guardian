@@ -246,7 +246,7 @@ export class Engine {
     }
     if (wf.state !== "active") {
       await gh.enableWorkflow(s.fullName, wf.id);
-      this.log("enabled", `Workflow was ${wf.state}; enabled it.`);
+      this.log("enabled", `The build workflow was turned off on GitHub${wf.state === "disabled_inactivity" ? " for inactivity" : ""}. Turned it back on.`);
     }
     let runId = await gh.dispatch(s.fullName, wf.id, branch);
     if (runId === null) runId = await this.findDispatchedRun(s, gh, wf.id, branch, now);
@@ -340,7 +340,7 @@ export class Engine {
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
     if (wf.state !== "active") {
       await gh.enableWorkflow(s.fullName, wf.id);
-      this.log("enabled", `Workflow was ${wf.state}; enabled it before the retry.`);
+      this.log("enabled", "The build workflow was turned off on GitHub. Turned it back on before retrying.");
     }
     await gh.rerunFailedJobs(s.fullName, tracked.id);
     tracked.retries += 1;
