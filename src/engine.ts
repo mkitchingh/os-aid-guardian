@@ -305,14 +305,14 @@ export class Engine {
       case "runner_start": {
         const delays = tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
         if (tracked.retries >= delays.length) {
-          this.attention(s, "runner_retries_exhausted", `No macOS runner after ${delays.length} retries.`, run.html_url);
+          this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts.`, run.html_url);
           s.run = undefined;
           return this.settle(s);
         }
         tracked.retryAt = now + delays[tracked.retries]! * MINUTE;
         s.phase = "retry_wait";
         s.nextAt = tracked.retryAt;
-        this.log("runner_start", `No runner was assigned. Retrying in ${delays[tracked.retries]} minutes.`, run.html_url);
+        this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in ${delays[tracked.retries]} minutes.`, run.html_url);
         return;
       }
       case "failed": {
@@ -349,7 +349,7 @@ export class Engine {
     s.phase = "following";
     s.nextAt = now + FOLLOW_EVERY;
     const total = (tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN).length;
-    this.log("rerun", `Rerun ${tracked.retries} of ${total} requested.`, tracked.url);
+    this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
 
   // How long the build waited for a Mac. Collected across all repos to learn
@@ -392,6 +392,27 @@ export function initialState(opts: {
     nextAt: nextWeekly(opts.now, opts.check, opts.offsetMinutes),
     lastOutcome: "enrolled",
   };
+}
+
+export interface Progress {
+  state: "running" | "waiting_retry";
+  attempt: number; // 1 for the first try
+  attempts: number; // most attempts Guardian will make
+  retryAt?: number; // when the next attempt starts
+  giveUpBy?: number; // roughly when Guardian stops retrying
+}
+
+// Where the current build stands, for the person's page.
+export function progressOf(s: RepoState): Progress | null {
+  const r = s.run;
+  if (!r || (s.phase !== "following" && s.phase !== "retry_wait")) return null;
+  const delays = r.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
+  const attempts = delays.length + 1;
+  if (s.phase === "retry_wait" && r.retryAt) {
+    const later = delays.slice(r.retries + 1).reduce((a, b) => a + b, 0);
+    return { state: "waiting_retry", attempt: r.retries + 1, attempts, retryAt: r.retryAt, giveUpBy: r.retryAt + later * MINUTE };
+  }
+  return { state: "running", attempt: r.retries + 1, attempts };
 }
 
 export function publicStatus(s: RepoState): "protected" | "building" | "attention" | "paused" {

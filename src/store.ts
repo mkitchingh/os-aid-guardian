@@ -1,18 +1,19 @@
-import { publicStatus, type GuardianEvent, type RepoState } from "./engine";
+import { progressOf, publicStatus, type GuardianEvent, type RepoState } from "./engine";
 
 export async function saveRepo(db: D1Database, s: RepoState, now: number): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at, scheduled_at, failure_cause)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at, scheduled_at, failure_cause, progress)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
        ON CONFLICT (repo_id) DO UPDATE SET
          full_name = excluded.full_name, installation_id = excluded.installation_id, app = excluded.app,
          status = excluded.status, mode = excluded.mode, next_check_at = excluded.next_check_at,
          last_check_at = excluded.last_check_at, last_upload_at = excluded.last_upload_at,
          last_outcome = excluded.last_outcome, updated_at = excluded.updated_at, scheduled_at = excluded.scheduled_at,
-         failure_cause = excluded.failure_cause`,
+         failure_cause = excluded.failure_cause,
+         progress = excluded.progress`,
     )
-    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null)
+    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null, progressOf(s) ? JSON.stringify(progressOf(s)) : null)
     .run();
 }
 

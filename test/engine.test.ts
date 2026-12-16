@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, initialState, publicStatus, type Client, type RepoState } from "../src/engine";
+import { Engine, initialState, publicStatus, type Client, type RepoState, progressOf } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, MINUTE } from "../src/time";
 import { job, run } from "./decide.test";
@@ -433,6 +433,25 @@ describe("scheduled builds", () => {
       s = await engine().wake(s, "alarm");
     }
     expect(delays).toEqual([10, 15, 20, 30, 30, 45, 60, 60]);
+  });
+
+  it("reports where a scheduled build stands while it retries", async () => {
+    now = utc("2026-12-16T15:50:00");
+    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    expect(progressOf(s)).toEqual({ state: "running", attempt: 1, attempts: 9 });
+    now += 16 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(e.events.at(-1)?.detail).toBe("GitHub didn't give the build a Mac. Trying again in 10 minutes.");
+    // Retries after this one: 15+20+30+30+45+60+60 = 260 minutes.
+    expect(progressOf(s)).toEqual({ state: "waiting_retry", attempt: 1, attempts: 9, retryAt: now + 10 * MINUTE, giveUpBy: now + 270 * MINUTE });
+    now = s.nextAt;
+    const e2 = engine();
+    s = await e2.wake(s, "alarm");
+    expect(e2.events.at(-1)?.detail).toBe("Started attempt 2 of 9.");
+    expect(progressOf(s)).toEqual({ state: "running", attempt: 2, attempts: 9 });
   });
 
   it("records how long a build waited for a Mac", async () => {

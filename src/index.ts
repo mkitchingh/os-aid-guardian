@@ -209,6 +209,17 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
           .all<RepoRow>()
       ).results;
     }
+    // For apps with a build under way or needing a look: what Guardian did lately.
+    const busy = rows.filter((r) => r.status === "building" || r.status === "attention");
+    for (const r of busy.slice(0, 10)) {
+      r.activity = (
+        await env.DB.prepare(
+          "SELECT at, detail, run_url FROM events WHERE repo_id = ?1 AND at >= ?2 AND kind NOT IN ('runner_wait', 'check') ORDER BY id DESC LIMIT 8",
+        )
+          .bind(r.repo_id, Date.now() - 12 * 3600_000)
+          .all<{ at: number; detail: string; run_url: string | null }>()
+      ).results;
+    }
     const waitIds = (session.waiting ?? []).slice(0, 50);
     const waiting = waitIds.length
       ? (

@@ -76,6 +76,16 @@ describe("app cards", () => {
     expect(ok.headline).toBe("Trio is protected");
     expect(ok.daysLeft).toBe(88);
     expect(cardModel({ ...base, status: "building", run_url: "https://gh/run/1" }, now).sentence).toContain("Watch it on GitHub");
+    const waiting = cardModel(
+      { ...base, status: "building", run_url: "https://gh/run/1", progress: JSON.stringify({ state: "waiting_retry", attempt: 1, attempts: 9, retryAt: now + 600_000, giveUpBy: now + 270 * 60_000 }) },
+      now,
+    );
+    expect(waiting.headline).toBe("Trio is waiting for a Mac");
+    expect(waiting.sentence).toContain("Attempt 1 didn't get a Mac from GitHub");
+    expect(waiting.sentence).toContain("(attempt 2 of 9)");
+    expect(waiting.sentence).toContain("See the last attempt");
+    const second = cardModel({ ...base, status: "building", progress: JSON.stringify({ state: "running", attempt: 2, attempts: 9 }) }, now);
+    expect(second.sentence).toContain("Attempt 2 of 9 is running");
     const warn = cardModel({ ...base, status: "attention", last_outcome: "runner_retries_exhausted" }, now);
     expect(warn.headline).toBe("Trio needs a look");
     expect(warn.sentence).toContain("could not find a Mac");
