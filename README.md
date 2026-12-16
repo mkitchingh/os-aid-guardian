@@ -250,4 +250,4 @@ npx wrangler deploy --dry-run --outdir dist
 
 ## License
 
-MIT
+[MIT](LICENSE)
