@@ -67,14 +67,18 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json", "user-agent": "os-aid-guardian" },
     body: JSON.stringify({
-      client_id: env.GITHUB_CLIENT_ID,
-      client_secret: env.GITHUB_CLIENT_SECRET,
+      client_id: env.GITHUB_CLIENT_ID!.trim(),
+      client_secret: env.GITHUB_CLIENT_SECRET!.trim(),
       code,
       redirect_uri: `${url.origin}/auth/callback`,
     }),
   });
-  const tok = (await tokenRes.json()) as { access_token?: string };
-  if (!tok.access_token) return fail("github");
+  const tok = (await tokenRes.json()) as { access_token?: string; error?: string };
+  if (!tok.access_token) {
+    // GitHub's reason, e.g. incorrect_client_credentials. Never the secret itself.
+    console.log(JSON.stringify({ msg: "sign-in token exchange refused", error: tok.error ?? `http_${tokenRes.status}` }));
+    return fail("github");
+  }
 
   const userRes = await fetcher(`${GH_API}/user`, { headers: ghHeaders(tok.access_token) });
   if (!userRes.ok) return fail("github");
@@ -90,7 +94,7 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
   await fetcher(`${GH_API}/applications/${env.GITHUB_CLIENT_ID}/token`, {
     method: "DELETE",
     headers: {
-      authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
+      authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID!.trim()}:${env.GITHUB_CLIENT_SECRET!.trim()}`)}`,
       accept: "application/vnd.github+json",
       "content-type": "application/json",
       "user-agent": "os-aid-guardian",
