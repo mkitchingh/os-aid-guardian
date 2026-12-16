@@ -23,6 +23,8 @@ jobs:
           if [ -z "$STATUS_URL" ]; then echo "GUARDIAN_STATUS_URL is not set yet"; exit 0; fi
           body=$(curl -fsS --retry 3 --retry-delay 20 --max-time 30 "$STATUS_URL")
           echo "$body" | jq .
+          echo "$body" | jq -e '.sign_in_ready == true' > /dev/null || { echo "::error::Sign in with GitHub is not configured (GITHUB_CLIENT_SECRET missing?)"; exit 1; }
+          echo "$body" | jq -e '.email_ready == true' > /dev/null || { echo "::error::Email sending is not configured"; exit 1; }
           echo "$body" | jq -e '.ok == true' > /dev/null || { echo "::error::Service is not healthy"; exit 1; }
           attention=$(echo "$body" | jq '.repos.attention')
           if [ "$attention" -gt 0 ]; then echo "::error::$attention repo(s) need attention"; exit 1; fi
