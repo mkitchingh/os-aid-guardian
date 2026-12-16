@@ -1,8 +1,11 @@
 // Works out why a build failed, from the failed job's step names and the end
 // of its log, so the alert email can say what probably went wrong and how to
-// fix it. The causes and fixes follow LoopDocs' "Errors with Browser Build",
-// which covers Trio, Loop and LoopFollow alike. When nothing matches, the
-// email still names the failed step and quotes the error line.
+// fix it. Every rule comes from the apps' own docs, and only from them:
+//   Trio:       https://triodocs.org/install/build/browser/browser-build-errors/
+//   Loop:       https://loopkit.github.io/loopdocs/browser/bb-errors/
+//   LoopFollow: https://loopfollowdocs.org/build/lf-browser-build
+// When nothing matches, the email still names the failed step and quotes the
+// error line.
 
 import type { Job } from "./github";
 
@@ -20,95 +23,99 @@ interface Rule {
   fix: string[];
 }
 
-const REVOKE = "In your Apple Developer account, under Certificates, revoke the Distribution certificates.";
-const CREATE = "In your fork on GitHub, run the Create Certificates action.";
+export const ERRORS_PAGE = "https://loopkit.github.io/loopdocs/browser/bb-errors/";
+const REVOKE = "In your Apple Developer account, under Certificates, revoke the Distribution certificates. Leave Development certificates alone.";
+const RUN_AGAIN = "Run the build action again.";
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
+  // Trio docs
+  {
+    match: /usernotifications\.time-sensitive/i,
+    cause: "Your Trio identifier doesn't have Time Sensitive Notifications turned on. Trio 0.8.4.3 and later need it.",
+    fix: ["In your Apple Developer account, under Identifiers, turn on Time Sensitive Notifications for your Trio identifier (see Enable Time Sensitive Notifications in TrioDocs).", RUN_AGAIN],
+  },
+  // LoopFollow docs
+  {
+    match: /apple watch app identifiers are not set up yet/i,
+    cause: "The Apple Watch identifiers that LoopFollow 8 needs aren't set up.",
+    fix: ["In your Apple Developer account, add the LoopFollow App Group to the identifiers ending in .watchkitapp and .watchkitapp.widgets, then Save and Confirm.", RUN_AGAIN],
+  },
+  {
+    match: /notification service identifier is not set up yet/i,
+    cause: "The Notification Service identifier that LoopFollow 9 needs isn't set up.",
+    fix: ["In your Apple Developer account, add the LoopFollow App Group to the identifier ending in .LoopFollowNotificationService, then Save and Confirm.", RUN_AGAIN],
+  },
+  // LoopDocs: Create Certificates and build errors
   {
     match: /reached the maximum number of available distribution certificates/i,
-    cause: "Your Apple account already has the most Distribution certificates Apple allows (two).",
-    fix: [REVOKE, CREATE],
+    cause: "Your Apple account already has the most Distribution certificates Apple allows.",
+    fix: [REVOKE, RUN_AGAIN],
   },
   {
-    match: /couldn'?t decrypt the repo/i,
-    cause: "The MATCH_PASSWORD secret does not match the one used to create your certificates.",
-    fix: ["Re-enter the MATCH_PASSWORD secret in your fork's settings, carefully.", "If you're sure it's right, follow LoopDocs to reset your Match-Secrets repo, then run Create Certificates."],
+    match: /decrypt the repo/i,
+    cause: "The MATCH_PASSWORD secret is wrong.",
+    fix: ["Re-enter the MATCH_PASSWORD secret in your fork's settings.", "If you're sure it's right, delete your Match-Secrets repo (not your app repo), then run Create Certificates."],
   },
   {
-    match: /error cloning certificates|could not read (username|password) for 'https:\/\/github\.com'|remote: (invalid username or password|permission to \S+ denied)/i,
-    cause: "Your GH_PAT token can't reach your Match-Secrets repo. It has probably expired or is missing the workflow scope.",
-    fix: ["On GitHub, open Settings, Developer settings, Personal access tokens (classic).", "Regenerate or update the token with the workflow scope ticked, and set no expiration.", "Paste the new token into the GH_PAT secret, then build again."],
+    match: /error cloning certificates/i,
+    cause: "Your GH_PAT token doesn't have the access it needs.",
+    fix: ["On GitHub, open the token's settings, tick only the workflow scope (it includes repo), and press Update token.", RUN_AGAIN],
   },
   {
     match: /ENABLE_NUKE_CERTS/,
-    cause: "Your Distribution certificate expired, and automatic renewal is turned off for this fork.",
-    fix: ["In your fork's settings, add the Actions variable ENABLE_NUKE_CERTS with the value true.", "Build again."],
+    cause: "Your Distribution certificate expired, and automatic renewal is off because the ENABLE_NUKE_CERTS variable isn't set to true.",
+    fix: ["In your fork's settings, add the Actions variable ENABLE_NUKE_CERTS with the value true.", RUN_AGAIN],
   },
   {
     match: /could not use the distribution certificate in your match-secrets/i,
-    cause: "The certificate stored in your Match-Secrets repo can't be used, and it can't be renewed automatically.",
-    fix: ["Follow LoopDocs to reset your Match-Secrets repo.", CREATE],
+    cause: "The certificate in your Match-Secrets repo can't be used, and it won't be renewed automatically.",
+    fix: ["Delete your Match-Secrets repo (not your app repo).", RUN_AGAIN],
   },
   {
-    match: /no code signing identity found.*readonly|can ?not create a new one because you enabled .?readonly.?.*(identity|certificate)/i,
-    cause: "The Distribution certificate on file is expired or invalid.",
-    fix: [REVOKE, "Build again. A new certificate is created automatically."],
+    match: /no code signing identity found.*readonly/i,
+    cause: "Your Distribution certificate expired or is invalid.",
+    fix: [REVOKE, "Make sure the ENABLE_NUKE_CERTS variable is set to true.", RUN_AGAIN],
   },
   {
     match: /no profile for team .* matching 'match appstore/i,
-    cause: "The TEAMID secret looks wrong.",
-    fix: ["Check the TEAMID secret against the Team ID in your Apple Developer account.", "Then run Add Identifiers, Create Certificates, and build again."],
+    cause: "The TEAMID secret is wrong, and the app was created with a bundle ID that doesn't contain your real Team ID.",
+    fix: ["Copy and paste your Team ID into the TEAMID secret.", `Follow "No profile for team" on ${ERRORS_PAGE} to fix the identifiers and the app.`],
   },
   {
-    match: /could not find (an )?app on app store connect|couldn'?t find app .* on app store connect/i,
-    cause: "The app doesn't exist in App Store Connect, or the TEAMID secret is wrong.",
-    fix: ["Check that the app exists in App Store Connect with the right bundle ID.", "Then run Add Identifiers, Create Certificates, and build again."],
+    match: /could not find an app on app store connect/i,
+    cause: "The app hasn't been created in App Store Connect, or the TEAMID secret is wrong.",
+    fix: ["Create the app in App Store Connect, or fix the TEAMID secret and delete any identifiers made with the wrong one.", "Then run Add Identifiers and Create Certificates."],
   },
   {
     match: /provisioning profile "match appstore/i,
-    cause: "An App Group is missing or misspelled on one or more of your Identifiers.",
-    fix: ["In your Apple Developer account, under Identifiers, add the correct App Group to each identifier the app uses.", CREATE],
+    cause: "The App Group is misspelled, or missing from one or more of your identifiers.",
+    fix: ["In your Apple Developer account, check the App Group's spelling and add it to every identifier the app needs.", RUN_AGAIN],
   },
   {
     match: /a new one cannot be created because you enabled .?readonly/i,
-    cause: "The signing profiles don't match your account, usually a bundle ID or TEAMID problem.",
-    fix: ["Check the TEAMID secret.", "Run Add Identifiers, then Create Certificates, then build again."],
+    cause: "The app's bundle ID was made with the wrong Team ID.",
+    fix: ["Fix the TEAMID secret.", `Follow "A new one cannot be created" on ${ERRORS_PAGE}.`],
+  },
+  {
+    match: /asset validation failed|could not download\/upload from app store connect/i,
+    cause: "Your fork is out of date.",
+    fix: ["On GitHub, open your fork and update it (Sync fork).", RUN_AGAIN],
   },
   {
     match: /bundle version must be higher than the previously uploaded/i,
-    cause: "TestFlight already has a build with this build number. This is usually a one-off.",
-    fix: ["Build again.", "If it happens twice in a row, see Errors with Browser Build in LoopDocs."],
-  },
-  {
-    match: /asset validation failed|could not (download|upload)(\/upload)? (from|to) app store connect/i,
-    cause: "Your fork is out of date with the app's main repo.",
-    fix: ["On GitHub, open your fork and press Sync fork.", "Build again."],
+    cause: "TestFlight already has a build with this build number. LoopDocs calls this an intermittent TestFlight error.",
+    fix: [`Follow "The bundle version must be higher" on ${ERRORS_PAGE}. It walks you through building once from a patch branch.`],
   },
   {
     match: /could not install wwdr certificate/i,
-    cause: "Apple's signing service had a problem. This is often temporary.",
-    fix: ["Build again later today.", "If it keeps failing, check that your Apple Developer membership is active and all agreements are signed."],
+    cause: "Apple didn't respond in time, or your Apple Developer account isn't in good standing.",
+    fix: ["Check that all agreements are signed and your certificates haven't expired.", RUN_AGAIN],
   },
   {
-    match: /program license agreement|required agreement|pla update|you must agree/i,
-    cause: "Apple needs you to accept a new agreement.",
-    fix: ["Sign in at developer.apple.com and accept any pending agreements. Check App Store Connect too.", "Wait 15 minutes, then build again."],
-  },
-  {
-    match: /authentication credentials are missing or invalid|FASTLANE_(ISSUER_ID|KEY_ID|KEY)\b|invalid (api )?key|NOT_AUTHORIZED/i,
-    cause: "Apple refused the App Store Connect API key. This often means an agreement is unsigned or the membership has lapsed, even when the key is correct.",
-    fix: ["Sign in at developer.apple.com and accept any pending agreements, and check the membership and payment card are current.", "If all of that is fine, re-enter the FASTLANE_ISSUER_ID, FASTLANE_KEY_ID and FASTLANE_KEY secrets.", "Build again."],
-  },
-  {
-    match: /xcode-select: error|unable to find (a )?(destination|xcode)|requires xcode|xcode [\d.]+ (is|was) not (found|installed)|sdk .* (cannot|could not) be located/i,
-    cause: "The version of Xcode on GitHub's build machines changed, and your fork expects a different one.",
-    fix: ["On GitHub, open your fork and press Sync fork. App developers usually fix this quickly.", "Build again. If it still fails, check the app's community for news."],
-  },
-  {
-    match: /\*\* (archive|build) failed \*\*|error: .*\.swift:\d+/i,
-    cause: "The app's code failed to compile.",
-    fix: ["If you changed any code, check your changes.", "Otherwise press Sync fork on GitHub to get the latest code, then build again."],
+    match: /FASTLANE_(ISSUER_ID|KEY_ID|KEY)\b/,
+    cause: "The build says a FASTLANE secret is wrong. LoopDocs notes this message can also mean an Apple agreement is unsigned or the card on your Apple Developer account has expired.",
+    fix: ["Sign in at developer.apple.com and accept any pending agreements, and check your payment card.", "If those are fine, re-enter the FASTLANE_ISSUER_ID, FASTLANE_KEY_ID and FASTLANE_KEY secrets.", "Changes can take 15 minutes to an hour to take effect."],
   },
 ];
 
@@ -150,12 +157,12 @@ export function explainFailure(job: string, step: string | null, log: string | n
       break;
     }
   }
-  if (step && /validate|secret/i.test(step)) {
+  if (/validate|secret/i.test(`${job} ${step ?? ""}`)) {
     return {
       job,
       step,
-      cause: "One of your fork's secrets is missing, misspelled or wrong.",
-      fix: ["Open the failed run and read the Validate step, which names the secret.", "Fix that secret in your fork's settings, then build again."],
+      cause: "One of your fork's secrets is wrong.",
+      fix: ["Open the failed run and read its annotation (press Show More if needed). It names the secret.", "Fix that secret in your fork's settings."],
       excerpt,
     };
   }

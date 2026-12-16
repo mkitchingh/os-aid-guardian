@@ -80,27 +80,30 @@ Each problem gets **one** email, with what happened and what to do. There are no
 
 If the build itself fails, Guardian reads the end of the failed run's log and tells you why in the email: which step failed, the most likely reason in plain words, the exact error line from the log, the steps to fix it, and a link to the run. Your Guardian page shows the same reason.
 
-It recognizes the common Browser Build failures, using the causes and fixes from LoopDocs' [Errors with Browser Build](https://loopkit.github.io/loopdocs/browser/bb-errors/):
+It recognizes the failures described in the apps' own docs: [TrioDocs](https://triodocs.org/install/build/browser/browser-build-errors/), [LoopDocs](https://loopkit.github.io/loopdocs/browser/bb-errors/) and the [LoopFollow docs](https://loopfollowdocs.org/build/lf-browser-build). The causes and fixes in the email follow those pages.
 
-| What the log shows | Most likely reason |
-|---|---|
-| Maximum number of Distribution certificates | Apple's limit of two certificates is reached; revoke them and run Create Certificates |
-| Couldn't decrypt the repo | `MATCH_PASSWORD` is wrong |
-| Error cloning certificates, or GitHub refused the password | `GH_PAT` expired or is missing the `workflow` scope |
-| `ENABLE_NUKE_CERTS` is not set | The certificate expired and automatic renewal is off |
-| No code signing identity, `readonly` | The stored certificate is expired or invalid |
-| No profile for team, or no app on App Store Connect | `TEAMID` is wrong, or the app wasn't created in App Store Connect |
-| Provisioning profile "match AppStore..." | An App Group is missing from an Identifier |
-| Bundle version must be higher | A one-off TestFlight build number clash; build again |
-| Asset validation failed | The fork is out of date; press Sync fork |
-| Could not install WWDR certificate | A temporary Apple problem |
-| Program License Agreement | Apple needs you to accept a new agreement |
-| API key credentials missing or invalid | Usually an unsigned agreement or lapsed membership, otherwise the `FASTLANE_*` secrets |
-| `xcode-select` or a missing Xcode version | GitHub's Mac image changed; press Sync fork |
-| Archive failed, Swift errors | The code didn't compile; press Sync fork, or check your own changes |
-| The Validate Secrets step failed | A secret is missing or misspelled |
+| What the log shows | Most likely reason | From |
+|---|---|---|
+| `usernotifications.time-sensitive` entitlement | Time Sensitive Notifications is off for the Trio identifier (needed from Trio 0.8.4.3) | TrioDocs |
+| The Apple Watch app identifiers are not set up yet | The LoopFollow App Group is missing from the Watch identifiers | LoopFollow docs |
+| The Notification Service identifier is not set up yet | The LoopFollow App Group is missing from the Notification Service identifier | LoopFollow docs |
+| Reached the maximum number of available Distribution certificates | Apple's certificate limit is reached; revoke the Distribution certificates | LoopDocs |
+| Couldn't decrypt the repo | `MATCH_PASSWORD` is wrong | LoopDocs |
+| Error cloning certificates | `GH_PAT` needs the `workflow` scope | LoopDocs |
+| `ENABLE_NUKE_CERTS` is not set to 'true' | The certificate expired and automatic renewal is off | LoopDocs |
+| Fastlane Match could not use the Distribution certificate | The stored certificate is unusable; delete Match-Secrets | LoopDocs |
+| No code signing identity found, `readonly` | The Distribution certificate expired or is invalid | LoopDocs |
+| No profile for team ... matching 'match AppStore | `TEAMID` is wrong | LoopDocs |
+| Could not find an app on App Store Connect | The app wasn't created, or `TEAMID` is wrong | LoopDocs |
+| Provisioning profile "match AppStore ..." | The App Group is misspelled or missing from an identifier | LoopDocs |
+| A new one cannot be created because you enabled `readonly` | The bundle ID was made with the wrong Team ID | LoopDocs |
+| Asset validation failed, or could not download/upload from App Store Connect | The fork is out of date | LoopDocs |
+| The bundle version must be higher | An intermittent TestFlight build number clash | LoopDocs |
+| Could not install WWDR certificate | Apple timed out, or the developer account isn't in good standing | LoopDocs |
+| A `FASTLANE_*` secret reported as wrong | Often an unsigned Apple agreement or expired card, otherwise the secret | LoopDocs |
+| A Validate secrets job failed | A secret is wrong; the run's annotation names it | LoopDocs |
 
-For anything it doesn't recognize, the email still names the failed step and quotes the last error line. GitHub hides secret values in logs as `***`, so they never appear in an email.
+For anything it doesn't recognize, the email still names the failed step, quotes the last error line, and points to the LoopDocs errors page. GitHub hides secret values in logs as `***`, so they never appear in an email.
 
 ## Your fork's own settings still apply
 

@@ -75,7 +75,7 @@ describe("email content", () => {
       job: "Build",
       step: "Fastlane Build & Archive",
       cause: "Apple needs you to accept a new agreement.",
-      fix: ["Sign in at developer.apple.com and accept any pending agreements.", "Build again."],
+      fix: ["Sign in at developer.apple.com and accept any pending agreements.", "Run the build action again."],
       excerpt: "[!] Please agree to the <latest> Program License Agreement",
       runUrl: "https://github.com/x/Trio/actions/runs/9",
     };
@@ -83,7 +83,7 @@ describe("email content", () => {
     expect(m.text).toContain('failed at the step "Fastlane Build & Archive". Most likely: Apple needs you to accept a new agreement.');
     expect(m.text).toContain("From the build log:\n[!] Please agree to the <latest> Program License Agreement");
     expect(m.text).toContain("1. Sign in at developer.apple.com");
-    expect(m.text).not.toContain("Build again.");
+    expect(m.text).not.toContain("Run the build action again.");
     expect(m.text).toContain("The failed run: https://github.com/x/Trio/actions/runs/9");
     expect(m.html).toContain("&lt;latest&gt;");
     expect(m.html).toContain("Open the failed run on GitHub");

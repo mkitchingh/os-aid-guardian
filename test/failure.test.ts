@@ -7,22 +7,27 @@ const log = (...lines: string[]) => lines.map(ts).join("\n");
 
 describe("why a build failed", () => {
   it.each([
+    // TrioDocs
+    ['error: Provisioning profile "match AppStore org.nightscout.***.trio" doesn\'t include the com.apple.developer.usernotifications.time-sensitive entitlement.', "Time Sensitive Notifications"],
+    // LoopFollow docs
+    ["The Apple Watch app identifiers are not set up yet", "Apple Watch identifiers"],
+    ["The LoopFollow Notification Service identifier is not set up yet", "Notification Service identifier"],
+    // LoopDocs
     ["[!] Could not create another Distribution certificate, reached the maximum number of available Distribution certificates.", "most Distribution certificates"],
     ["[!] Couldn't decrypt the repo, please make sure you enter the right password!", "MATCH_PASSWORD"],
-    ["Error cloning certificates git repo, please make sure you have access to the repository", "GH_PAT"],
-    ["fatal: could not read Username for 'https://github.com': terminal prompts disabled", "GH_PAT"],
-    ["No valid distribution certificate found, and it cannot be renewed because the repository variable ENABLE_NUKE_CERTS is not set to 'true'", "automatic renewal is turned off"],
-    ["[!] No code signing identity found and can not create a new one because you enabled `readonly`", "expired or invalid"],
+    ["[!] Error cloning certificates repo, please make sure you have read access to the repository you want to use", "GH_PAT"],
+    ["No valid distribution certificate found. Automated renewal of the certificate was skipped because the repository variable ENABLE_NUKE_CERTS is not set to 'true'.", "ENABLE_NUKE_CERTS"],
+    ["Fastlane Match could not use the Distribution certificate in your Match-Secrets repository", "won't be renewed"],
+    ["[!] No code signing identity found and can not create a new one because you enabled `readonly`", "expired or is invalid"],
     ["error: No profile for team '***' matching 'match AppStore com.***.loopkit.Loop' found", "TEAMID"],
-    ["[!] Could not find an app on App Store Connect with app_identifier: com.***.Trio", "doesn't exist in App Store Connect"],
-    ["error: Provisioning profile \"match AppStore com.***.loopkit.Loop.statuswidget\" doesn't support the group.com.***.loopkit.LoopGroup App Group.", "App Group"],
-    ["ERROR: The provided entity includes an attribute with a value that has already been used. The bundle version must be higher than the previously uploaded version.", "build number"],
+    ["[!] Could not find an app on App Store Connect with app_identifier: com.***.loopkit.Loop", "App Store Connect"],
+    ['error: Provisioning profile "match AppStore com.***.loopkit.Loop.statuswidget" doesn\'t include the App Group', "App Group"],
+    ["[!] A new one cannot be created because you enabled `readonly`", "wrong Team ID"],
     ["ERROR: Asset validation failed", "out of date"],
-    ["[!] Could not install WWDR certificate", "temporary"],
-    ["You currently don't have access to this membership resource. To resolve this issue, agree to the latest Program License Agreement", "new agreement"],
-    ["[!] Authentication credentials are missing or invalid.", "API key"],
-    ["xcode-select: error: invalid developer directory '/Applications/Xcode_26.2.app/Contents/Developer'", "Xcode"],
-    ["** ARCHIVE FAILED **", "failed to compile"],
+    ["Could not download/upload from App Store Connect!", "out of date"],
+    ["Error: The provided entity includes an attribute with a value that has already been used. The bundle version must be higher than the previously uploaded version: 57", "build number"],
+    ["[!] Could not install WWDR certificate", "good standing"],
+    ["[!] FASTLANE_ISSUER_ID is not valid", "agreement"],
   ])("%s", (line, cause) => {
     const f = explainFailure("build", "Fastlane Build & Archive", log("Starting build", line, "##[error]Process completed with exit code 1."));
     expect(f.cause).toContain(cause);
@@ -45,6 +50,7 @@ describe("why a build failed", () => {
 
   it("points at secrets when the Validate step failed", () => {
     expect(explainFailure("validate", "Validate Secrets", null).cause).toContain("secrets");
+    expect(explainFailure("Validate secrets after a failed build", "Run", null).cause).toContain("secrets");
   });
 
   it("finds the failed job and step, preferring the build job", () => {
