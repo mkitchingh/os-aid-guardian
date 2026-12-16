@@ -1,3 +1,4 @@
+import { ICON_LINKS } from "./icons";
 import { cfConfig, DESTINATION_LIMIT, listDestinations } from "./alerts";
 import { appByKey, APPS } from "./apps";
 import type { Env } from "./guardian";
@@ -99,7 +100,7 @@ code{background:#F1F2F4;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 
 function shell(title: string, email: string, notice: string | null, body: string): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>
+<title>${esc(title)}</title>${ICON_LINKS}<style>${STYLE}</style></head><body><main>
 <header><h1><a href="/admin" style="color:inherit;text-decoration:none">OS-AID Guardian admin</a></h1>
 <nav><a href="/admin">Everyone</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
 <p class="who">Signed in as ${esc(email)}</p>
