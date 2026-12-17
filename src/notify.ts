@@ -53,7 +53,7 @@ interface Copy {
 }
 
 function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
-  const expiryLine = expires ? ` Your current TestFlight build works until about ${expires}, so there is time, but it won't fix itself.` : "";
+  const expiryLine = expires ? ` Your current TestFlight build works until about ${expires}, That gives you some time, but it won't fix itself.` : "";
   switch (kind) {
     case "build_failed": {
       const f = s?.failure;
@@ -62,7 +62,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         const tryAgain = "On your Guardian page, press I fixed it, try again.";
         return {
           subject: `${app} needs you: the build failed`,
-          headline: `Your ${app} build failed and needs a person`,
+          headline: `Your ${app} build failed`,
           what: f.cause
             ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${expiryLine}`
             : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
@@ -75,8 +75,8 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       }
       return {
         subject: `${app} needs you: the build failed`,
-        headline: `Your ${app} build failed and needs a person`,
-        what: `Guardian checked ${repo} and the latest build failed. This usually means your Apple certificates or one of your secrets needs attention.${expiryLine}`,
+        headline: `Your ${app} build failed`,
+        what: `Guardian checked ${repo} and the latest build failed. This usually means your Apple certificates or one of your secrets needs fixing.${expiryLine}`,
         todo: ["Open the failed run on GitHub and look at the first red step.", "Fix the cause, often by renewing certificates.", "On your Guardian page, press I fixed it, try again."],
       };
     }
@@ -84,8 +84,8 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       return {
         subject: `${app}: GitHub couldn't find a Mac to build on`,
         headline: `GitHub couldn't find a Mac for your ${app} build`,
-        what: `Guardian tried your ${app} build four times and GitHub never started it. This is a GitHub problem, not yours. Guardian will try again at the next weekly check.${expiryLine}`,
-        todo: ["Nothing, unless your build is close to expiring.", "If it is, press Check now on your Guardian page later today."],
+        what: `Guardian tried your ${app} build several times and GitHub never gave it a Mac. This is a GitHub problem, not a problem with your setup. Guardian will try again at the next weekly check.${expiryLine}`,
+        todo: ["Nothing, unless your build is close to expiring.", "If it is, use Schedule a build on your Guardian page to pick a quiet time, such as late at night US time."],
       };
     case "stuck":
       return {
