@@ -31,9 +31,9 @@ You don't need a terminal or anything installed. It all happens on GitHub and th
 
 ## What Guardian does every week
 
-About two hours after your fork's normal build time, Guardian checks your fork:
+A few minutes after your fork's normal build time, Guardian checks your fork:
 
-1. **If your fork's build already ran**, Guardian follows it until it finishes and does nothing else.
+1. **If your fork's build already ran**, Guardian follows it until it finishes and does nothing else. If the workflow is on but the run hasn't started yet, Guardian waits two hours for it before doing anything, because GitHub sometimes starts scheduled runs late.
 2. **If it didn't run and a build is due**, Guardian turns the workflow back on if it needs to and starts the build. A build is due when:
    - it's the monthly build week (the 8th to the 14th), or
    - the main project has updates your fork doesn't have yet, or
@@ -64,7 +64,7 @@ Guardian also records how long each build waited for a Mac. It keeps only the ho
 
 ## Email alerts
 
-Guardian only emails you when you need to do something:
+Guardian emails you when you need to do something:
 
 - a build failed,
 - GitHub could not find a Mac after all retries,
@@ -73,7 +73,11 @@ Guardian only emails you when you need to do something:
 - Guardian lost access to your repo, or the repo was renamed, archived or disabled,
 - your TestFlight build is 20 days from expiring with no new build, and again at 10 days.
 
-You get **one** email per problem, saying what happened and what to do. There are no repeat reminders, and no email when builds work. Emails come from `guardian@notify.mkitchin.com`.
+You get **one** email per problem, saying what happened and what to do. There are no repeat reminders.
+
+When Guardian had to start a build itself and it reached TestFlight, you also get one email saying what Guardian did. Builds your fork runs on its own don't send email.
+
+Emails come from `guardian@notify.mkitchin.com`.
 
 ### Your alert address
 
@@ -177,11 +181,11 @@ Apps are recognized by the upstream repo ID of the fork, not its name:
 
 | App | Upstream | Workflow | Fork's scheduled time (UTC) | Guardian checks |
 |---|---|---|---|---|
-| Trio | `nightscout/Trio` | `build_trio.yml` | Sunday 06:43 | Sunday 08:43 |
-| Loop | `LoopKit/LoopWorkspace` | `build_loop.yml` | Sunday 07:33 | Sunday 09:33 |
-| LoopFollow | `loopandlearn/LoopFollow` | `build_LoopFollow.yml` | Sunday 10:17 | Sunday 12:17 |
+| Trio | `nightscout/Trio` | `build_trio.yml` | Sunday 06:43 | Sunday 06:48 |
+| Loop | `LoopKit/LoopWorkspace` | `build_loop.yml` | Sunday 07:33 | Sunday 07:38 |
+| LoopFollow | `loopandlearn/LoopFollow` | `build_LoopFollow.yml` | Sunday 10:17 | Sunday 10:22 |
 
-Each repo's check is offset by 0 to 30 minutes (always the same for that repo) so checks are spread out. The check time is tied to the fork's own schedule on purpose. It has to come after the fork's run and within the 6-hour lookback, or Guardian could start a duplicate build.
+Each repo's check is offset by 0 to 10 minutes (always the same for that repo) so checks are spread out. The check time is tied to the fork's own schedule on purpose. If the workflow is off, the fork's own run can't start, so Guardian goes ahead. If the workflow is on, Guardian waits until two hours after the fork's time before starting anything, so it never starts a duplicate of a late scheduled run.
 
 ### Decision rules
 

@@ -5,8 +5,8 @@ import { DAY } from "./time";
 
 // Alert emails. One email per problem, never a reminder for the same one,
 // except that an expiring app gets a second note when it gets closer.
-// Nothing is sent for routine work: a build Guardian started and finished
-// needs no email.
+// When Guardian started a build itself and it reached TestFlight, the owner
+// gets one note saying what Guardian did.
 
 export const SITE = "https://guardian.mkitchin.com";
 export const FROM = { email: "guardian@notify.mkitchin.com", name: "OS-AID Guardian" };
@@ -26,6 +26,7 @@ function daysLeft(s: RepoState, now: number): number | null {
 // email sent for this repo, or null.
 export function planEmail(next: RepoState, emailed: string | null, now: number): { send: EmailPlan | null; emailed: string | null } {
   if (next.paused) return { send: null, emailed };
+  if (next.justBuilt) return { send: { key: `built:${next.justBuilt.at}`, kind: "built_by_guardian" }, emailed: null };
   if (next.phase === "attention" && next.lastOutcome) {
     let key = `problem:${next.lastOutcome}`;
     if (next.lastOutcome === "expiry_warning") {
@@ -50,6 +51,8 @@ interface Copy {
   todo: string[];
   log?: string; // the error line from the build log
   runUrl?: string;
+  runLabel?: string; // link text for runUrl
+  footer?: string;
 }
 
 function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
@@ -78,6 +81,29 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         headline: `Your ${app} build failed`,
         what: `Guardian checked ${repo} and the latest build failed. This usually means your Apple certificates or one of your secrets needs fixing.${expiryLine}`,
         todo: ["Open the failed run on GitHub and look at the first red step.", "Fix the cause, often by renewing certificates.", "On your Guardian page, press I fixed it, try again."],
+      };
+    }
+    case "built_by_guardian": {
+      const b = s?.justBuilt;
+      const steps: string[] = [];
+      if (b && b.reenabled > 0) steps.push("GitHub had turned off your fork's build workflow, so Guardian turned it back on");
+      const why: Record<string, string> = {
+        monthly: "it's the monthly build week",
+        monthly_overdue: "your last build was more than 35 days old",
+        upstream_updates: `${app} has updates your fork didn't have yet`,
+      };
+      const reason = b?.reason ? why[b.reason] : undefined;
+      steps.push(b?.manual ? "Guardian started the build you scheduled" : `Guardian started the build${reason ? ` because ${reason}` : ""}`);
+      const tries = b && b.attempts > 1 ? ` It took ${b.attempts} tries because GitHub had no Mac free at first.` : "";
+      const until = expires ? ` The new build works until about ${expires}.` : "";
+      return {
+        subject: `${app}: Guardian started your build and it reached TestFlight`,
+        headline: `Your ${app} build reached TestFlight`,
+        what: `${steps.join(". ")}. It finished and the new build is on TestFlight.${tries}${until}`,
+        todo: [],
+        runUrl: b?.runUrl,
+        runLabel: "See the build on GitHub",
+        footer: "You get this when Guardian had to start a build for you. Problems get their own email.",
       };
     }
     case "runner_retries_exhausted":
@@ -139,17 +165,16 @@ export function renderEmail(kind: string, s: RepoState, now: number) {
   const days = daysLeft(s, now);
   const expires = s.lastUploadAt ? fmtDate(s.lastUploadAt + 90 * DAY) : null;
   const c = copyFor(kind, app, s.fullName, days, expires, s);
-  const footer = "You get this only when a build needs you or your app is close to expiring. One email per problem.";
+  const footer = c.footer ?? "You get this only when a build needs you or your app is close to expiring. One email per problem.";
+  const runLabel = c.runLabel ?? "Open the failed run on GitHub";
 
   const text = [
     c.headline,
     "",
     c.what,
     ...(c.log ? ["", "From the build log:", c.log] : []),
-    "",
-    "What to do:",
-    ...c.todo.map((t, i) => `${i + 1}. ${t}`),
-    ...(c.runUrl ? ["", `The failed run: ${c.runUrl}`] : []),
+    ...(c.todo.length ? ["", "What to do:", ...c.todo.map((t, i) => `${i + 1}. ${t}`)] : []),
+    ...(c.runUrl ? ["", `${runLabel}: ${c.runUrl}`] : []),
     "",
     `Your Guardian page: ${SITE}/apps`,
     "",
@@ -162,9 +187,9 @@ export function renderEmail(kind: string, s: RepoState, now: number) {
 <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3">${esc(c.headline)}</h1>
 <p style="margin:0 0 20px;font-size:16px;line-height:1.6;color:#3C4450">${esc(c.what)}</p>
 ${c.log ? `<p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#3C4450">From the build log</p><pre style="margin:0 0 20px;padding:10px 12px;background:#F4F5F7;border-radius:8px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:#14181F">${esc(c.log)}</pre>` : ""}
-<p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
-<ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
-${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)}" style="color:#1F5FBF">Open the failed run on GitHub</a></p>` : ""}
+${c.todo.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
+<ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
+${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)}" style="color:#1F5FBF">${esc(runLabel)}</a></p>` : ""}
 <a href="${SITE}/apps" style="display:inline-block;background:#14181F;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:10px">Open my Guardian page</a>
 <p style="margin:28px 0 0;font-size:13px;line-height:1.6;color:#4A5361">${esc(footer)}</p>
 </div></div></body></html>`;

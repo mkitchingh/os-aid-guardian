@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { Engine, initialState, nextWake, publicStatus, scheduleTime, type Mode, type RepoState } from "./engine";
+import { Engine, initialState, nextWake, publicStatus, refreshSchedule, scheduleTime, type Mode, type RepoState } from "./engine";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail } from "./notify";
 import { addEvents, markRemoved, saveRepo } from "./store";
@@ -162,6 +162,17 @@ export class RepoGuardian extends DurableObject<Env> {
       const alarm = await this.ctx.storage.getAlarm();
       if (alarm !== null && alarm > Date.now()) return;
       await this.run("alarm");
+    });
+  }
+
+  // Brings the stored weekly check time up to date after a rules change,
+  // without running a check.
+  async refresh(): Promise<void> {
+    await this.serial(async () => {
+      const s = await this.load();
+      if (!s) return;
+      const app = appByKey(s.appKey);
+      if (app && refreshSchedule(s, app, Date.now())) await this.persist(s, []);
     });
   }
 
