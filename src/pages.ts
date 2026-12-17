@@ -118,7 +118,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <div class="grid3">
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">Choose the fork you want Guardian to watch. It only sees the repos you pick.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">A few minutes after your normal build time. If the build didn't run and one is due, it starts it.</p></div>
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email only when you need to act</h3><p class="muted" style="margin:0">You get an email only if a build needs fixing or your app is about to expire.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
@@ -254,7 +254,7 @@ function alertLine(rows: RepoRow[]): string {
   const emails = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
   if (!rows.length) return "Guardian only emails you when you need to do something.";
   if (!emails.length) return "No alert email is set yet. Guardian only emails you when you need to do something.";
-  return `Alerts go to ${emails.map(esc).join(", ")}, only when you need to do something.`;
+  return `Alerts go to ${emails.map(esc).join(", ")} when something needs you or Guardian starts a build for you.`;
 }
 
 // Where alerts go, and a way to change it. Applies to all of this person's apps.
@@ -264,7 +264,7 @@ function alertsBlock(rows: RepoRow[], selfService: boolean): string {
   const emails = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
   const pending = [...new Set(rows.map((r) => r.notify_pending).filter((e): e is string => Boolean(e)))];
   const current = emails.length
-    ? `Alerts go to <strong>${emails.map(esc).join(", ")}</strong>, only when something needs you.`
+    ? `Alerts go to <strong>${emails.map(esc).join(", ")}</strong> when something needs you or Guardian starts a build for you.`
     : pending.length
       ? "One step left to turn on alert emails."
       : "No alert email is set. Add one so Guardian can tell you when a build needs you.";
@@ -320,7 +320,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
     : "";
   const welcome =
     o.welcome !== undefined && o.welcome !== null && rows.length
-      ? `<section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week after your fork's own scheduled run, and emails you only if something needs you.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
+      ? `<section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week after your fork's own scheduled run, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
       : "";
   const refresh = settingUp ? `<meta http-equiv="refresh" content="10;url=/auth/login?welcome=${(o.welcome ?? 0) + 1}">` : "";
   const body = `${refresh}<main class="wrap" style="padding-top:24px">
