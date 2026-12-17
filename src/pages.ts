@@ -77,7 +77,7 @@ export function layout(title: string, body: string, signedIn: string | null): Re
 <title>${esc(title)}</title>${ICON_LINKS}<style>${CSS}</style></head><body>
 <div class="wrap"><header class="top"><a class="brand" href="/">${SHIELD}OS-AID Guardian</a>${right}</header></div>
 ${body}
-<footer class="bottom">A free community service. Not affiliated with Trio, Loop, LoopFollow, Apple or GitHub. <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a></footer>
+<footer class="bottom">A free community service. <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a></footer>
 ${LOCAL_TIMES}</body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
