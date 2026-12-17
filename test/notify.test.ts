@@ -84,9 +84,27 @@ describe("email content", () => {
     expect(m.text).toContain("From the build log:\n[!] Please agree to the <latest> Program License Agreement");
     expect(m.text).toContain("1. Sign in at developer.apple.com");
     expect(m.text).not.toContain("Run the build action again.");
-    expect(m.text).toContain("The failed run: https://github.com/x/Trio/actions/runs/9");
+    expect(m.text).toContain("Open the failed run on GitHub: https://github.com/x/Trio/actions/runs/9");
     expect(m.html).toContain("&lt;latest&gt;");
     expect(m.html).toContain("Open the failed run on GitHub");
   });
+  it("tells the owner when Guardian had to start a build and it worked", () => {
+    const at = Date.parse("2026-12-17T08:10:00Z");
+    const s = attention("built", {
+      phase: "idle",
+      lastUploadAt: at,
+      justBuilt: { at, runUrl: "https://github.com/x/Trio/actions/runs/29", reason: "monthly", attempts: 3, reenabled: 2, manual: false },
+    });
+    expect(planEmail(s, null, at)).toEqual({ send: { key: `built:${at}`, kind: "built_by_guardian" }, emailed: null });
+    const m = renderEmail("built_by_guardian", s, at);
+    expect(m.subject).toBe("Trio: Guardian started your build and it reached TestFlight");
+    expect(m.text).toContain("GitHub had turned off your fork's build workflow, so Guardian turned it back on. Guardian started the build because it's the monthly build week.");
+    expect(m.text).toContain("It took 3 tries because GitHub had no Mac free at first.");
+    expect(m.text).toContain("See the build on GitHub: https://github.com/x/Trio/actions/runs/29");
+    expect(m.text).not.toContain("What to do");
+    // A build the fork started on its own gets no email.
+    expect(planEmail({ ...s, justBuilt: undefined }, null, at).send).toBeNull();
+  });
 });
+
 

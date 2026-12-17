@@ -13,7 +13,7 @@ import {
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
 import { explainFailure, failedStep, failureSummary, type Failure } from "./failure";
-import { HOUR, MINUTE, nextWeekly, type WeeklyTime } from "./time";
+import { defaultCheckTime, FORK_RUN_GRACE, HOUR, lastWeekly, MINUTE, nextWeekly, repoOffsetMinutes, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
 export type Phase = "idle" | "following" | "retry_wait" | "attention";
@@ -26,6 +26,19 @@ export interface TrackedRun {
   firstSeenAt: number;
   retryAt?: number;
   manual?: boolean; // a build the person scheduled: retried harder
+  reason?: string; // why Guardian started it
+  reenabled?: number; // how many times Guardian turned the workflow back on for it
+}
+
+// A build Guardian started that just reached TestFlight. Set for one wake so
+// the owner can be told what Guardian did.
+export interface JustBuilt {
+  at: number;
+  runUrl: string;
+  reason: string | null;
+  attempts: number;
+  reenabled: number;
+  manual: boolean;
 }
 
 export interface RepoState {
@@ -45,6 +58,7 @@ export interface RepoState {
   lastOutcome: string;
   warned?: { uploadAt: number; level: number };
   scheduled?: { at: number; setAt: number }; // a one-off build the person asked for
+  justBuilt?: JustBuilt;
   failure?: Failure & { runUrl: string }; // why the last build failed, for the alert email
 }
 
@@ -93,7 +107,9 @@ export class Engine {
   async wake(input: RepoState, reason: "alarm" | "check_now"): Promise<RepoState> {
     const s: RepoState = structuredClone(input);
     const now = this.deps.now();
+    s.justBuilt = undefined;
     const app = appByKey(s.appKey);
+    if (app) refreshSchedule(s, app, now);
     if (!app) {
       this.attention(s, "config", `Unknown app ${s.appKey}.`);
       s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
@@ -113,7 +129,7 @@ export class Engine {
       } else if (s.scheduled && now >= s.scheduled.at - MINUTE && reason !== "check_now") {
         await this.runScheduled(s, app, gh);
       } else if (reason === "check_now" || now >= s.nextAt - MINUTE) {
-        await this.weeklyCheck(s, app, gh, reason === "check_now" ? now : s.nextAt);
+        await this.weeklyCheck(s, app, gh, reason === "check_now" ? now : s.nextAt, reason);
       } else {
         // Woken early (for example by the sweep): keep the existing schedule.
       }
@@ -158,7 +174,7 @@ export class Engine {
     await this.start(s, gh, wf, repo.default_branch, "scheduled by you", true);
   }
 
-  private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number) {
+  private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number, reason: "alarm" | "check_now" = "alarm") {
     const now = this.deps.now();
     s.lastCheckAt = now;
     // Each weekly check starts fresh. Anything still wrong is raised again.
@@ -180,6 +196,16 @@ export class Engine {
       s.run = { id: recent.id, url: recent.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
       s.phase = "following";
       return this.follow(s, app, gh);
+    }
+
+    // While the workflow is on, the fork's own run can still start late, so
+    // give it time. When GitHub has turned the workflow off, it cannot start,
+    // so there is nothing to wait for.
+    const forkSlot = lastWeekly(now, app.slot);
+    if (reason !== "check_now" && wf.state === "active" && now < forkSlot + FORK_RUN_GRACE) {
+      s.nextAt = forkSlot + FORK_RUN_GRACE + s.offsetMinutes * MINUTE;
+      this.log("waiting_for_fork", "Your fork's build workflow is on, so its own run may still start. Guardian will look again in a couple of hours.");
+      return;
     }
 
     const settings = await this.readSettings(s, gh);
@@ -244,7 +270,8 @@ export class Engine {
       s.lastOutcome = "would_dispatch";
       return this.settle(s);
     }
-    if (wf.state !== "active") {
+    const reenabled = wf.state !== "active" ? 1 : 0;
+    if (reenabled) {
       await gh.enableWorkflow(s.fullName, wf.id);
       this.log("enabled", `The build workflow was turned off on GitHub${wf.state === "disabled_inactivity" ? " for inactivity" : ""}. Turned it back on.`);
     }
@@ -256,7 +283,7 @@ export class Engine {
     }
     const run = await gh.getRun(s.fullName, runId);
     this.log("dispatched", `Started a build (${reason}).`, run.html_url);
-    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, ...(manual ? { manual: true } : {}) };
+    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, reason, reenabled, ...(manual ? { manual: true } : {}) };
     s.phase = "following";
     s.lastOutcome = "building";
     s.nextAt = now + FOLLOW_EVERY;
@@ -293,6 +320,16 @@ export class Engine {
         s.phase = "idle";
         s.lastOutcome = "built";
         s.failure = undefined;
+        if (tracked.startedBy === "guardian") {
+          s.justBuilt = {
+            at: now,
+            runUrl: run.html_url,
+            reason: tracked.reason ?? null,
+            attempts: tracked.retries + 1,
+            reenabled: tracked.reenabled ?? 0,
+            manual: Boolean(tracked.manual),
+          };
+        }
         s.run = undefined;
         this.log("built", "Build and TestFlight upload succeeded.", run.html_url);
         return this.settle(s);
@@ -341,6 +378,7 @@ export class Engine {
     if (wf.state !== "active") {
       await gh.enableWorkflow(s.fullName, wf.id);
       this.log("enabled", "The build workflow was turned off on GitHub. Turned it back on before retrying.");
+      tracked.reenabled = (tracked.reenabled ?? 0) + 1;
     }
     await gh.rerunFailedJobs(s.fullName, tracked.id);
     tracked.retries += 1;
@@ -427,6 +465,20 @@ export function publicStatus(s: RepoState): "protected" | "building" | "attentio
 export function nextWake(s: RepoState, now: number): number {
   const weekly = nextWeekly(now, s.check, s.offsetMinutes);
   return s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
+}
+
+// Keeps a repo's weekly check time in step with the current rules, so a
+// change to when Guardian checks applies to repos already enrolled. A check
+// that is already due is left alone, so it still runs this wake.
+export function refreshSchedule(s: RepoState, app: AppConfig, now: number): boolean {
+  const check = defaultCheckTime(app.slot);
+  const offset = repoOffsetMinutes(s.repoId);
+  const same = s.check.weekday === check.weekday && s.check.hour === check.hour && s.check.minute === check.minute && s.offsetMinutes === offset;
+  if (same) return false;
+  s.check = check;
+  s.offsetMinutes = offset;
+  if ((s.phase === "idle" || s.phase === "attention") && now < s.nextAt - MINUTE) s.nextAt = nextWake(s, now);
+  return true;
 }
 
 export const SCHEDULE_MAX_AHEAD = 14 * 24 * HOUR;

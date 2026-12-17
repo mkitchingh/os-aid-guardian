@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, initialState, publicStatus, type Client, type RepoState, progressOf } from "../src/engine";
+import { Engine, initialState, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, MINUTE } from "../src/time";
 import { job, run } from "./decide.test";
@@ -10,7 +10,7 @@ const trio = APPS.find((a) => a.key === "trio")!;
 const FULL = "family-org/Trio";
 
 class FakeGitHub implements Client {
-  repo: Repo = { id: 77, full_name: FULL, default_branch: "main", archived: false, disabled: false, fork: true, owner: { login: "family-org" }, source: { id: 766196692, full_name: "nightscout/Trio" } };
+  repo: Repo = { id: 16, full_name: FULL, default_branch: "main", archived: false, disabled: false, fork: true, owner: { login: "family-org" }, source: { id: 766196692, full_name: "nightscout/Trio" } };
   workflow: Workflow = { id: 9, path: ".github/workflows/build_trio.yml", state: "disabled_manually" };
   runs: Run[] = [];
   jobs = new Map<number, Job[]>();
@@ -90,7 +90,7 @@ const engine = () => {
   return e;
 };
 function state(mode: "dry" | "live" = "live", over: Partial<RepoState> = {}): RepoState {
-  return { ...initialState({ repoId: 77, fullName: FULL, installationId: 1, app: trio, check: { weekday: 0, hour: 8, minute: 43 }, offsetMinutes: 0, mode, now: now - DAY }), ...over };
+  return { ...initialState({ repoId: 16, fullName: FULL, installationId: 1, app: trio, check: { weekday: 0, hour: 6, minute: 48 }, offsetMinutes: 0, mode, now: now - DAY }), ...over };
 }
 const kinds = (e: Engine) => e.events.map((x) => x.kind);
 
@@ -106,7 +106,7 @@ describe("weekly check", () => {
     const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
     expect(kinds(e)).toEqual(["not_due"]);
     expect(gh.mutations()).toEqual([]);
-    expect(s.nextAt).toBe(utc("2026-12-27T08:43:00"));
+    expect(s.nextAt).toBe(utc("2026-12-27T06:48:00"));
     expect(publicStatus(s)).toBe("protected");
   });
 
@@ -135,8 +135,47 @@ describe("weekly check", () => {
     expect(kinds(e)).toEqual(["built"]);
     expect(s.lastUploadAt).toBe(now);
     expect(s.phase).toBe("idle");
-    expect(s.nextAt).toBe(utc("2027-01-17T08:43:00"));
+    expect(s.nextAt).toBe(utc("2027-01-17T06:48:00"));
     expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    // Guardian turned the workflow on and started the build, so the owner is told.
+    expect(s.justBuilt).toMatchObject({ attempts: 1, reenabled: 1, manual: false });
+  });
+
+  it("checks 5 minutes after the fork's slot and starts at once when GitHub turned the workflow off", async () => {
+    now = utc("2027-01-10T06:48:00");
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(s.phase).toBe("following");
+  });
+
+  it("waits for the fork's own run while its workflow is on, then acts", async () => {
+    now = utc("2027-01-10T06:48:00");
+    gh.workflow.state = "active";
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["waiting_for_fork"]);
+    expect(gh.mutations()).toEqual([]);
+    expect(s.nextAt).toBe(utc("2027-01-10T08:43:00"));
+    // Two hours after the slot the fork's run still hasn't appeared.
+    now = s.nextAt;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["dispatch"]);
+    expect(s.phase).toBe("following");
+  });
+
+  it("moves an old check time to the new rules without skipping a due check", () => {
+    now = utc("2026-12-17T12:00:00");
+    const old = state("live", { check: { weekday: 0, hour: 8, minute: 43 }, offsetMinutes: 28, nextAt: utc("2026-12-20T09:11:00") });
+    expect(refreshSchedule(old, trio, now)).toBe(true);
+    expect(old.check).toEqual({ weekday: 0, hour: 6, minute: 48 });
+    expect(old.nextAt).toBe(utc("2026-12-20T06:48:00"));
+    expect(refreshSchedule(old, trio, now)).toBe(false);
+    // Already due: left alone so this wake still runs the check.
+    const due = state("live", { check: { weekday: 0, hour: 8, minute: 43 }, nextAt: utc("2026-12-20T08:43:00") });
+    refreshSchedule(due, trio, utc("2026-12-20T08:43:00"));
+    expect(due.nextAt).toBe(utc("2026-12-20T08:43:00"));
   });
 
   it("builds when upstream has new commits", async () => {
@@ -383,7 +422,7 @@ describe("scheduled builds", () => {
     now = utc("2026-12-15T22:00:00");
     const s = state("live", { scheduled: { at: utc("2026-12-16T03:07:00"), setAt: now } });
     expect(nextWake(s, now)).toBe(utc("2026-12-16T03:07:00"));
-    expect(nextWake({ ...s, scheduled: undefined }, now)).toBe(utc("2026-12-20T08:43:00"));
+    expect(nextWake({ ...s, scheduled: undefined }, now)).toBe(utc("2026-12-20T06:48:00"));
   });
 
   it("starts the build at the chosen time, even outside the monthly window", async () => {

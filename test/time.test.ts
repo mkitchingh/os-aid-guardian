@@ -1,19 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { APPS, recognize } from "../src/apps";
-import { defaultCheckTime, inMonthlyWindow, nextWeekly, repoOffsetMinutes } from "../src/time";
+import { defaultCheckTime, inMonthlyWindow, nextWeekly, repoOffsetMinutes, lastWeekly } from "../src/time";
 
 const utc = (s: string) => Date.parse(s + "Z");
 
 describe("schedule", () => {
-  it("checks two hours after each app's own slot", () => {
+  it("checks 5 minutes after each app's own slot", () => {
     const trio = APPS.find((a) => a.key === "trio")!;
-    expect(defaultCheckTime(trio.slot)).toEqual({ weekday: 0, hour: 8, minute: 43 });
+    expect(defaultCheckTime(trio.slot)).toEqual({ weekday: 0, hour: 6, minute: 48 });
     const lf = APPS.find((a) => a.key === "loopfollow")!;
-    expect(defaultCheckTime(lf.slot)).toEqual({ weekday: 0, hour: 12, minute: 17 });
+    expect(defaultCheckTime(lf.slot)).toEqual({ weekday: 0, hour: 10, minute: 22 });
   });
 
   it("wraps past midnight into the next day", () => {
-    expect(defaultCheckTime({ weekday: 6, hour: 23, minute: 30 })).toEqual({ weekday: 0, hour: 1, minute: 30 });
+    expect(defaultCheckTime({ weekday: 6, hour: 23, minute: 58 })).toEqual({ weekday: 0, hour: 0, minute: 3 });
+  });
+
+  it("finds the most recent slot", () => {
+    const t = { weekday: 0, hour: 6, minute: 43 };
+    expect(lastWeekly(utc("2026-12-20T06:48:00"), t)).toBe(utc("2026-12-20T06:43:00"));
+    expect(lastWeekly(utc("2026-12-20T06:40:00"), t)).toBe(utc("2026-12-13T06:43:00"));
+    expect(lastWeekly(utc("2026-12-17T12:00:00"), t)).toBe(utc("2026-12-13T06:43:00"));
   });
 
   it("finds the next Sunday slot strictly after now", () => {
@@ -28,16 +35,16 @@ describe("schedule", () => {
     expect(nextWeekly(utc("2026-12-15T21:00:00"), t, 17)).toBe(utc("2026-12-20T09:00:00"));
   });
 
-  it("gives each repo a stable offset of 0 to 30 minutes", () => {
+  it("gives each repo a stable offset of 0 to 10 minutes", () => {
     const seen = new Set<number>();
     for (let id = 1000; id < 1200; id++) {
       const o = repoOffsetMinutes(id);
       expect(o).toBeGreaterThanOrEqual(0);
-      expect(o).toBeLessThanOrEqual(30);
+      expect(o).toBeLessThanOrEqual(10);
       expect(repoOffsetMinutes(id)).toBe(o);
       seen.add(o);
     }
-    expect(seen.size).toBeGreaterThan(20);
+    expect(seen.size).toBe(11);
   });
 
   it("matches the forks' monthly window of days 8 to 14", () => {

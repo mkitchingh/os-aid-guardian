@@ -73,6 +73,7 @@ async function sweep(env: Env): Promise<void> {
     await processNew(d, PROCESS_PER_SWEEP);
     const cf = cfConfig(env);
     if (cf) await promoteVerified(env.DB, cf).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
+    await refreshSchedules(env);
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
       await guardian(env, id).poke();
     }
@@ -81,6 +82,23 @@ async function sweep(env: Env): Promise<void> {
     await setMeta(env.DB, { sweep_error: String(err).slice(0, 300) });
     throw err;
   }
+}
+
+// When the rules for check times change, bump this. The sweep then walks every
+// repo once, 100 per run, so each one's timer moves to the new time.
+const SCHEDULE_VERSION = "2";
+
+async function refreshSchedules(env: Env): Promise<void> {
+  const v = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_version'").first<{ value: string }>();
+  if (v?.value === SCHEDULE_VERSION) return;
+  const c = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_cursor'").first<{ value: string }>();
+  const after = Number(c?.value ?? 0);
+  const ids = (
+    await env.DB.prepare("SELECT repo_id FROM repos WHERE status != 'removed' AND repo_id > ?1 ORDER BY repo_id LIMIT 100").bind(after).all<{ repo_id: number }>()
+  ).results.map((r) => r.repo_id);
+  for (const id of ids) await guardian(env, id).refresh();
+  if (ids.length < 100) await setMeta(env.DB, { schedule_version: SCHEDULE_VERSION, schedule_cursor: "0" });
+  else await setMeta(env.DB, { schedule_cursor: String(ids.at(-1)) });
 }
 
 // GitHub tells Guardian about installs and repo changes here. Signed with a
