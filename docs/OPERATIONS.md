@@ -17,7 +17,7 @@ How to operate Guardian at [guardian.mkitchin.com](https://guardian.mkitchin.com
 ## Daily health
 
 - **Status:** [guardian.mkitchin.com/status](https://guardian.mkitchin.com/status) should say `"ok": true`. It shows counts only.
-- **Watchdog:** the hourly Watchdog workflow fails, and GitHub emails you, if the sweep stops, a repo needs attention, or sign-in or email stops working. The run's log names the problem.
+- **Watchdog:** the hourly Watchdog workflow fails, and GitHub emails you, if the sweep stops or falls behind, or sign-in or email stops working. The run's log names the problem. Repos that need attention don't fail it; they show as a note in the run and on the admin page.
 - **Admin page:** [guardian.mkitchin.com/admin](https://guardian.mkitchin.com/admin) shows totals, anything waiting for your approval, and a searchable table of everyone. Click a repo for its own page and events. Sign-in is a one-time code emailed by Cloudflare Access.
 - **Signup emails:** you get one email for each newly protected repo and one for each repo waiting for your approval.
 
