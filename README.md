@@ -45,7 +45,7 @@ About two hours after your fork's normal build time, Guardian checks your fork:
 
 Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to see every app Guardian protects for you. Each app gets one card:
 
-- **A headline and one plain sentence**: protected, building now, needs a look, or paused. When something needs you, it says what in plain words.
+- **Its status** at the top: protected, building now, needs a look, or paused. If something needs you, the card tells you what.
 - **Three dates**: your last TestFlight build, roughly when that build stops working (TestFlight builds last 90 days), and your next monthly build.
 - **Check now** runs Guardian's check straight away. When a build failed and you have fixed the cause, the same button reads **I fixed it, try again**.
 - **Pause** stops Guardian for that app until you press **Resume**.
