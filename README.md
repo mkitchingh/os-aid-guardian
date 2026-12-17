@@ -1,70 +1,70 @@
 # OS-AID Guardian
 
-OS-AID Guardian keeps the automatic build of your DIY diabetes app running, so a new TestFlight build arrives before the old one expires.
+OS-AID Guardian makes sure the automatic build of your DIY diabetes app keeps running, so you get a new TestFlight build before the old one expires.
 
-It works with your own fork of **Trio**, **Loop** or **LoopFollow**, built with GitHub Actions ("Browser Build"). It is free.
+It works with your own fork of **Trio**, **Loop** or **LoopFollow** that you build with GitHub Actions (Browser Build). It's free.
 
 **Website:** [guardian.mkitchin.com](https://guardian.mkitchin.com)
 
-<p align="center"><img src="docs/images/apps.png" alt="The Your apps page: one card per app, each with a headline, one plain sentence, the last TestFlight build date, how long the app keeps working, and buttons to check now, pause, or schedule a build." width="800"></p>
+<p align="center"><img src="docs/images/apps.png" alt="The Your apps page, with a card for each app showing its status, the last TestFlight build, when the app expires, and buttons to check now, pause, or schedule a build." width="800"></p>
 
 ## Why it exists
 
-Your fork has a build workflow that is supposed to run every week, pull in any updates, and build once a month so your app never expires. In practice, GitHub sometimes:
+Your fork has a build workflow that's supposed to run every week, pull in updates, and build once a month so the app doesn't expire. But GitHub sometimes:
 
-- turns the workflow off on its own,
+- turns the workflow off,
 - skips the scheduled run, or
-- fails to find a Mac to build on.
+- can't find a Mac to build on.
 
-When that happens nothing tells you, and you find out when the app stops opening. Guardian watches for these problems and fixes them.
+Nothing tells you when this happens. You find out when the app stops opening. Guardian watches for these problems and fixes them.
 
 ## Getting started
 
 1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Set up with GitHub**.
-2. On GitHub, choose your Trio, Loop or LoopFollow fork. You pick the repos, not Guardian.
-3. GitHub sends you back to your Guardian page. Trio, Loop and LoopFollow forks are protected straight away, and Guardian checks them once a week from then on.
-4. Add an alert email on that page. Cloudflare, which runs Guardian, emails you a one-time link to confirm it. Click it, and you're done.
+2. On GitHub, choose your Trio, Loop or LoopFollow fork. Guardian only sees the repos you pick.
+3. GitHub sends you back to your Guardian page. Your fork is protected right away, and Guardian checks it once a week from then on.
+4. Add an alert email on that page. Cloudflare, which runs Guardian, will email you a link to confirm the address.
 
-Forks of any other app are held for a person to review before Guardian touches them.
+Forks of other apps have to be reviewed before Guardian does anything with them.
 
-You never need Python, a terminal or any other tool. Everything happens on GitHub and on the Guardian website.
+You don't need a terminal or anything installed. It all happens on GitHub and the Guardian website.
 
 ## What Guardian does every week
 
 About two hours after your fork's normal build time, Guardian checks your fork:
 
-1. **If your fork's own build already ran**, Guardian watches it to the end and does nothing else.
-2. **If it did not run and a build is due**, Guardian turns the workflow back on if needed and starts it. A build is due when:
-   - it is the monthly build week (the 8th to the 14th of the month), or
-   - the app's main project has updates your fork does not have yet, or
+1. **If your fork's build already ran**, Guardian follows it until it finishes and does nothing else.
+2. **If it didn't run and a build is due**, Guardian turns the workflow back on if it needs to and starts the build. A build is due when:
+   - it's the monthly build week (the 8th to the 14th), or
+   - the main project has updates your fork doesn't have yet, or
    - your last successful build is more than 35 days old.
-3. **If GitHub could not find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. After three tries it stops and emails you.
-4. **If the build itself fails** (for example an expired certificate), Guardian does not retry. That needs a person, so it emails you.
+3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you.
+4. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
 
 ## Your apps page
 
-Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to see every app Guardian protects for you. Each app gets one card:
+Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to see the apps Guardian is looking after for you. Each app has a card with:
 
-- **Its status** at the top: protected, building now, needs a look, or paused. If something needs you, the card tells you what.
-- **Three dates**: your last TestFlight build, roughly when that build stops working (TestFlight builds last 90 days), and your next monthly build.
-- **Check now** runs Guardian's check straight away. When a build failed and you have fixed the cause, the same button reads **I fixed it, try again**.
-- **Pause** stops Guardian for that app until you press **Resume**.
-- **Schedule a build** starts a build at a time you pick (below).
+- **Its status**: protected, building now, needs a look, or paused. If something needs you, the card tells you what.
+- **Three dates**: your last TestFlight build, about when that build expires (TestFlight builds last 90 days), and your next monthly build.
+- **Check now**, which runs Guardian's check immediately. After a failed build, this button says **I fixed it, try again**.
+- **Pause**, which stops Guardian for that app until you press **Resume**.
+- **Schedule a build**, which starts a build at a time you choose (see below).
 
 ### Schedule a build
 
-Manual builds often fail because GitHub can't find a free Mac. **Schedule a build** lets you pick a time, and Guardian starts the build then and keeps at it:
+Manual builds often fail because GitHub can't find a free Mac. With **Schedule a build** you pick a time, Guardian starts the build then, and it keeps retrying if no Mac is free:
 
-- It is pre-filled with the next quiet window. GitHub's Macs are usually least busy early morning UTC (about 10 PM to 6 AM US Eastern) and on weekends.
-- If no Mac picks the build up, Guardian retries 8 times over about 4 hours (after 10, 15, 20, 30, 30, 45, 60 and 60 minutes). That is more than for the weekly check, because you asked for this one.
-- Times on the hour or half hour move 7 minutes later, away from everyone else's scheduled jobs.
-- One scheduled build per app, up to two weeks ahead. You can cancel it. If a build already reached TestFlight in the 6 hours before, Guardian skips it.
+- The time is filled in with the next quiet period. GitHub's Macs are usually least busy early in the morning UTC (about 10 PM to 6 AM US Eastern) and on weekends.
+- If no Mac picks up the build, Guardian retries 8 times over about 4 hours (after 10, 15, 20, 30, 30, 45, 60 and 60 minutes). That's more retries than the weekly check gets.
+- Times on the hour or half hour are moved 7 minutes later, when fewer other scheduled jobs start.
+- You can schedule one build per app, up to two weeks ahead, and cancel it. If a build reached TestFlight in the 6 hours before, Guardian skips it.
 
-Guardian records how long each build waited for a Mac: only the hour, the weekday and the wait, never which repo. Over time that shows which hours really are quietest, and the suggested time will use it.
+Guardian also records how long each build waited for a Mac. It keeps only the hour, the weekday and the wait time, not which repo it was.
 
 ## Email alerts
 
-Guardian emails you only when something needs a person:
+Guardian only emails you when you need to do something:
 
 - a build failed,
 - GitHub could not find a Mac after all retries,
@@ -73,17 +73,17 @@ Guardian emails you only when something needs a person:
 - Guardian lost access to your repo, or the repo was renamed, archived or disabled,
 - your TestFlight build is 20 days from expiring with no new build, and again at 10 days.
 
-Each problem gets **one** email, with what happened and what to do. There are no reminders for the same problem, and no email for builds that simply work. Emails come from `guardian@notify.mkitchin.com`.
+You get **one** email per problem, saying what happened and what to do. There are no repeat reminders, and no email when builds work. Emails come from `guardian@notify.mkitchin.com`.
 
 ### Your alert address
 
-Set it on your Guardian page. It applies to all your apps there. Because Guardian runs on Cloudflare's free plan, it can only email addresses that have been confirmed with Cloudflare, so a new address gets a one-time link from Cloudflare. Once you click it, press **I've verified it** (Guardian also notices on its own within the hour). You can change the address or turn alert emails off at any time on the same page. Turning them off removes the address from Cloudflare once no app uses it.
+Set it on your Guardian page. It's used for all your apps. Guardian runs on Cloudflare's free plan, which can only send to addresses that have been confirmed with Cloudflare, so Cloudflare will email a confirmation link to any new address. After you click it, press **I've verified it**, or wait and Guardian will pick it up within the hour. You can change the address or turn alerts off on the same page. When no app uses an address any more, Guardian removes it from Cloudflare.
 
 ### When a build fails
 
-If the build itself fails, Guardian reads the end of the failed run's log and tells you why in the email: which step failed, the most likely reason in plain words, the exact error line from the log, the steps to fix it, and a link to the run. Your Guardian page shows the same reason.
+If the build itself fails, Guardian reads the end of the run's log. The email tells you which step failed, the most likely reason, the error line from the log, how to fix it, and links to the run. Your Guardian page shows the reason too.
 
-It recognizes the failures described in the apps' own docs: [TrioDocs](https://triodocs.org/install/build/browser/browser-build-errors/), [LoopDocs](https://loopkit.github.io/loopdocs/browser/bb-errors/) and the [LoopFollow docs](https://loopfollowdocs.org/build/lf-browser-build). The causes and fixes in the email follow those pages.
+It recognizes the errors listed in [TrioDocs](https://triodocs.org/install/build/browser/browser-build-errors/), [LoopDocs](https://loopkit.github.io/loopdocs/browser/bb-errors/) and the [LoopFollow docs](https://loopfollowdocs.org/build/lf-browser-build), and the causes and fixes come from those pages.
 
 | What the log shows | Most likely reason | From |
 |---|---|---|
@@ -108,20 +108,20 @@ It recognizes the failures described in the apps' own docs: [TrioDocs](https://t
 | The build ran past GitHub's time limit | A slow GitHub Mac; nothing to fix, try again | GitHub |
 | The run was cancelled before it finished | Cancelled by a person or a newer run | GitHub |
 
-When GitHub never gives the build a Mac to run on, that isn't treated as a failure: Guardian retries it on its own (see Decision rules) and only emails if every retry comes up empty.
+If GitHub never gives the build a Mac, Guardian doesn't count that as a failed build. It retries (see Decision rules) and only emails you if all the retries fail.
 
-For anything it doesn't recognize, the email still names the failed step, quotes the last error line, and points to the LoopDocs errors page. GitHub hides secret values in logs as `***`, so they never appear in an email.
+If Guardian doesn't recognize the error, the email still names the failed step, quotes the last error line, and links to the LoopDocs errors page. GitHub replaces secret values in logs with `***`, so they can't end up in an email.
 
 ## Your fork's own settings still apply
 
-If you have turned off automatic updates or monthly builds in your fork, Guardian respects that:
+If you've turned off automatic updates or monthly builds in your fork, Guardian follows that:
 
 | Variable in your fork | Value | What Guardian does |
 |---|---|---|
 | `SCHEDULED_BUILD` | `false` | Does not start the monthly build. |
 | `SCHEDULED_SYNC` | `false` | Does not build just because the main project has updates. |
 
-Leave these unset (the normal setup) and Guardian behaves as described above. A build you start yourself, from GitHub or with **Schedule a build**, always runs, whatever these say.
+If they aren't set (the normal setup), Guardian works as described above. A build you start yourself, on GitHub or with **Schedule a build**, always runs regardless of these.
 
 ## Privacy and access
 
@@ -129,11 +129,11 @@ Leave these unset (the normal setup) and Guardian behaves as described above. A 
 
 - It never changes your code, files, branches or secrets.
 - It never sees your Apple keys or your GitHub token. They stay in your fork's secrets.
-- It never runs on a loop or hammers GitHub. Each repo gets one check a week, plus a few follow-up checks while a build is running.
+- It doesn't poll GitHub constantly. Each repo gets one check a week, plus a few more while a build is running.
 
 ### What Guardian can access
 
-Guardian is a GitHub App. You choose which repos it can see, and you can remove it at any time from GitHub under **Settings › Applications › Installed GitHub Apps**. It asks for:
+Guardian is a GitHub App. You choose which repos it can see, and you can remove it at any time on GitHub under **Settings › Applications › Installed GitHub Apps**. It needs these permissions:
 
 | Permission | Why |
 |---|---|
@@ -141,11 +141,11 @@ Guardian is a GitHub App. You choose which repos it can see, and you can remove 
 | Variables: read | Read `SCHEDULED_BUILD` and `SCHEDULED_SYNC` so Guardian follows your choices. |
 | Metadata: read | Required by GitHub for every App. Lets Guardian see the repo's name and that it is a fork. |
 
-Guardian acts on forks of Trio, Loop and LoopFollow. A fork of any other app waits for a person to review it first, and a repo that isn't a fork is ignored.
+Guardian works with forks of Trio, Loop and LoopFollow. Forks of other apps have to be reviewed first, and repos that aren't forks are ignored.
 
 ### Signing in
 
-Signing in tells Guardian only who you are and which repos you can reach through it. Guardian then throws GitHub's sign-in token away. It keeps nothing but a signed cookie that expires after 12 hours, and you only ever see repos you can reach yourself.
+Signing in only tells Guardian who you are and which repos you have access to through it. Guardian then discards GitHub's sign-in token and keeps only a signed cookie that expires after 12 hours. You only ever see repos you have access to yourself.
 
 <p align="center"><img src="docs/images/home.png" alt="The Guardian home page with a Set up with GitHub button." width="800"></p>
 
@@ -153,25 +153,25 @@ Signing in tells Guardian only who you are and which repos you can reach through
 
 Guardian is a free community project.
 
-- **Something looks wrong with Guardian:** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues).
-- **To stop using Guardian:** uninstall the app on GitHub. It loses access straight away.
+- **If something looks wrong with Guardian,** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues).
+- **To stop using Guardian,** uninstall the app on GitHub. It loses access immediately.
 
 ---
 
 ## Technical details
 
-The rest of this page is for people who want to know how it works or run their own copy. Day-to-day running of the hosted service is in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+The rest of this page covers how Guardian works and how to run your own copy. Notes on running the hosted service are in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 ### How it is built
 
 Guardian runs entirely on the Cloudflare Workers free plan.
 
-- **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm, for its weekly check, a scheduled build, or a follow-up while a build runs. There is no central loop to fall behind.
+- **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm for its weekly check, a scheduled build, or a follow-up while a build runs. There's no central loop that can fall behind.
 - **D1** keeps a directory of repos, an event log, and the runner wait times.
-- **Enrollment follows GitHub's install events.** The App's webhook tells Guardian the moment someone installs it or adds or removes a repo. Each new repo is looked at once: a Trio, Loop or LoopFollow fork is protected straight away, any other fork waits for the operator to approve it, and anything else is ignored. A large install is worked through a few repos at a time so no single request runs long. The operator gets one email per new protected repo and one per repo waiting for approval.
-- **An hourly cron sweep** is the safety net. It finishes any repos still waiting to be looked at, walks a couple of installations each hour to catch a missed webhook or a removed repo, and wakes any repo whose alarm is overdue. Each repo normally runs on its own timer.
+- **Enrollment follows GitHub's install events.** The App's webhook tells Guardian when someone installs it or adds or removes a repo. Each new repo is checked once: a Trio, Loop or LoopFollow fork is protected right away, any other fork waits for the operator to approve it, and anything else is ignored. Large installs are processed a few repos at a time so no single request runs long. The operator gets an email for each new protected repo and each repo waiting for approval.
+- **An hourly cron sweep** is a backup. It finishes any repos still waiting to be checked, goes through a couple of installations each hour to catch missed webhooks or removed repos, and wakes any repo whose alarm is overdue. Normally each repo runs on its own timer.
 - **Email** goes out through the Workers `send_email` binding from a Cloudflare sending domain.
-- **A GitHub Actions watchdog** checks `/status` every hour from outside Cloudflare. It fails, which emails the repo owner, if the sweep stops or falls behind, or sign-in or email is not configured. Repos that need attention are only noted, since their owners get their own email.
+- **A GitHub Actions watchdog** checks `/status` every hour from outside Cloudflare. It fails, and GitHub emails the repo owner, if the sweep stops or falls behind, or if sign-in or email isn't configured. Repos that need attention are only noted, because their owners get their own email.
 
 Apps are recognized by the upstream repo ID of the fork, not its name:
 
@@ -181,7 +181,7 @@ Apps are recognized by the upstream repo ID of the fork, not its name:
 | Loop | `LoopKit/LoopWorkspace` | `build_loop.yml` | Sunday 07:33 | Sunday 09:33 |
 | LoopFollow | `loopandlearn/LoopFollow` | `build_LoopFollow.yml` | Sunday 10:17 | Sunday 12:17 |
 
-Each repo's check is shifted by a stable 0 to 30 minutes so checks spread out. The check time is fixed relative to the fork's own schedule on purpose: it has to come after the fork's run, within the 6-hour lookback, or Guardian could start a duplicate build.
+Each repo's check is offset by 0 to 30 minutes (always the same for that repo) so checks are spread out. The check time is tied to the fork's own schedule on purpose. It has to come after the fork's run and within the 6-hour lookback, or Guardian could start a duplicate build.
 
 ### Decision rules
 
@@ -208,7 +208,7 @@ Every action is logged as an event with a link to the run.
 
 ### Modes
 
-`MODE` in `wrangler.toml` is `live` (the hosted service) or `dry` (log what would happen, change nothing, send no email). Dry is useful when testing a copy of your own.
+`MODE` in `wrangler.toml` is `live` (the hosted service) or `dry`, which logs what would happen without changing anything or sending email. Dry mode is useful for testing your own copy.
 
 ### Code layout
 
