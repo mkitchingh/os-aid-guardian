@@ -36,7 +36,7 @@ Guardian is live: it starts builds, retries and sends emails. To stop every acti
 People normally do this themselves on their Guardian page. To set one yourself:
 
 1. In Cloudflare › Email Service › Email Routing › Destination addresses, add the address. Cloudflare emails it a confirmation link that must be clicked. On the free plan Guardian can only email verified addresses, up to 200 per account.
-2. On the admin page, enter the address on that repo's card and press **Save**.
+2. On the admin page, open the repo and enter the address, then press **Save**.
 3. Press **Send test email** to confirm it arrives.
 
 ### Rotate the GitHub App private key
@@ -55,7 +55,7 @@ People normally do this themselves on their Guardian page. To set one yourself:
 
 - One repo: **Pause** on its card on the owner's Your apps page.
 - Everything: set `MODE = "dry"` (above).
-- Emergency: suspend the GitHub App installation. Guardian loses access straight away.
+- Emergency: suspend the GitHub App installation. Guardian loses access immediately.
 
 ### Look at raw data
 
@@ -86,4 +86,4 @@ What signup depends on, all in place now (for reference if any is ever reset):
 | Verified email destinations | 200 per account | One per person who wants alerts. |
 | Observability logs | 0.5 GB a day | Small. |
 
-If Guardian ever outgrows these, the Workers paid plan lifts them, and with it email can go to any address without verification.
+If Guardian ever outgrows these, the Workers paid plan raises the limits.

@@ -29,17 +29,20 @@ Forks of other apps have to be reviewed before Guardian does anything with them.
 
 You don't need a terminal or anything installed. It all happens on GitHub and the Guardian website.
 
+<p align="center"><img src="docs/images/home.png" alt="The Guardian home page with a Set up with GitHub button." width="800"></p>
+
 ## What Guardian does every week
 
 A few minutes after your fork's normal build time, Guardian checks your fork:
 
-1. **If your fork's build already ran**, Guardian follows it until it finishes and does nothing else. If the workflow is on but the run hasn't started yet, Guardian waits two hours for it before doing anything, because GitHub sometimes starts scheduled runs late.
-2. **If it didn't run and a build is due**, Guardian turns the workflow back on if it needs to and starts the build. A build is due when:
+1. **If your fork's build already ran**, Guardian follows it until it finishes and does nothing else.
+2. **If the workflow is on but the run hasn't started yet**, Guardian waits up to two hours for it, because GitHub sometimes starts scheduled runs late.
+3. **If it didn't run and a build is due**, Guardian turns the workflow back on if it needs to and starts the build. A build is due when:
    - it's the monthly build week (the 8th to the 14th), or
    - the main project has updates your fork doesn't have yet, or
    - your last successful build is more than 35 days old.
-3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you.
-4. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
+4. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you.
+5. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
 
 ## Your apps page
 
@@ -151,8 +154,6 @@ Guardian works with forks of Trio, Loop and LoopFollow. Forks of other apps have
 
 Signing in only tells Guardian who you are and which repos you have access to through it. Guardian then discards GitHub's sign-in token and keeps only a signed cookie that expires after 12 hours. You only ever see repos you have access to yourself.
 
-<p align="center"><img src="docs/images/home.png" alt="The Guardian home page with a Set up with GitHub button." width="800"></p>
-
 ## Questions and problems
 
 Guardian is a free community project.
@@ -203,7 +204,7 @@ Every action is logged as an event with a link to the run.
 ### Pages and endpoints
 
 - `/` is the home page. The **Set up with GitHub** button appears only when `SIGNUP_OPEN` is `true`.
-- `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked straight after sign-in. Every form post checks the request's origin.
+- `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked right after sign-in. Every form post checks the request's origin.
 - `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows totals, the approval queue, and a searchable, paged table of every repo. Each repo has its own page with its events, where the operator can set its alert address, send a test email and run a check. `/admin/setup` shows the webhook URL and secret, the Setup URL, and how many of Cloudflare's 200 alert addresses are used.
 - `/setup` is the GitHub App's Setup URL. After installing, people are signed in and land on a welcome screen that waits for their repos to appear.
 - `POST /github/webhook` receives the GitHub App's events. Each delivery's signature is checked against a secret derived from the App private key.
