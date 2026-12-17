@@ -1,8 +1,9 @@
 name: Watchdog
 
 # A second pair of eyes from outside Cloudflare. If the service stops sweeping,
-# falls behind, or a repo needs attention, this run fails and GitHub emails the
-# repo owner.
+# falls behind, or sign-in or email stops working, this run fails and GitHub
+# emails the repo owner. A repo needing attention is not a service problem: its
+# owner gets their own alert email, so it is only reported here.
 on:
   schedule:
     - cron: "41 * * * *"
@@ -27,4 +28,4 @@ jobs:
           echo "$body" | jq -e '.email_ready == true' > /dev/null || { echo "::error::Email sending is not configured"; exit 1; }
           echo "$body" | jq -e '.ok == true' > /dev/null || { echo "::error::Service is not healthy"; exit 1; }
           attention=$(echo "$body" | jq '.repos.attention')
-          if [ "$attention" -gt 0 ]; then echo "::error::$attention repo(s) need attention"; exit 1; fi
+          if [ "$attention" -gt 0 ]; then echo "::notice::$attention repo(s) need attention. Their owners have been emailed."; fi

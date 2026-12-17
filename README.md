@@ -171,7 +171,7 @@ Guardian runs entirely on the Cloudflare Workers free plan.
 - **Enrollment follows GitHub's install events.** The App's webhook tells Guardian the moment someone installs it or adds or removes a repo. Each new repo is looked at once: a Trio, Loop or LoopFollow fork is protected straight away, any other fork waits for the operator to approve it, and anything else is ignored. A large install is worked through a few repos at a time so no single request runs long. The operator gets one email per new protected repo and one per repo waiting for approval.
 - **An hourly cron sweep** is the safety net. It finishes any repos still waiting to be looked at, walks a couple of installations each hour to catch a missed webhook or a removed repo, and wakes any repo whose alarm is overdue. Each repo normally runs on its own timer.
 - **Email** goes out through the Workers `send_email` binding from a Cloudflare sending domain.
-- **A GitHub Actions watchdog** checks `/status` every hour from outside Cloudflare. It fails, which emails the repo owner, if the sweep stops or falls behind, a repo needs attention, or sign-in or email is not configured.
+- **A GitHub Actions watchdog** checks `/status` every hour from outside Cloudflare. It fails, which emails the repo owner, if the sweep stops or falls behind, or sign-in or email is not configured. Repos that need attention are only noted, since their owners get their own email.
 
 Apps are recognized by the upstream repo ID of the fork, not its name:
 
