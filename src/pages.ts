@@ -102,7 +102,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
   <div style="flex:1 1 460px;min-width:0">
     <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
-    <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian watches the automatic build of your Trio, Loop or LoopFollow fork. When GitHub turns it off, skips it, or can't find a Mac, Guardian fixes it, so a fresh TestFlight build arrives before the old one runs out.</p>
+    <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian watches the automatic build of your Trio, Loop or LoopFollow fork. When GitHub turns it off, skips it, or can't find a Mac, Guardian fixes it, so you get a new TestFlight build before the old one expires.</p>
     <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">${cta}</div>
   </div>
   <div class="card" style="flex:1 1 380px;min-width:0">
@@ -111,14 +111,14 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
       <span class="dot" style="background:#1E7A46;width:10px;height:10px;margin-top:7px"></span>
       <div><div style="font-weight:600;font-size:17px">Trio is protected</div><div style="font-size:15px;color:#3C4450;margin-top:4px">Last TestFlight build Dec 13. Good until about Mar 13. Next check Sunday morning.</div></div>
     </div>
-    <p class="muted" style="margin:16px 0 0;font-size:15px">One sentence per app. If something needs you, it says what in plain words.</p>
+    <p class="muted" style="margin:16px 0 0;font-size:15px">Each app shows a short status. If something needs you, it says what.</p>
   </div>
 </section>
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">Pick the fork Guardian should watch. You choose the repos, not Guardian.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">Choose the fork you want Guardian to watch. It only sees the repos you pick.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Two hours after your normal build time. If the build didn't run and one is due, it starts it.</p></div>
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">You hear only when it matters</h3><p class="muted" style="margin:0">An email only if a build needs a person, or your app is close to expiring.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email only when you need to act</h3><p class="muted" style="margin:0">You get an email only if a build needs fixing or your app is about to expire.</p></div>
 </div></section>
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
@@ -149,7 +149,7 @@ export interface RepoRow {
 }
 
 export const PROBLEMS: Record<string, string> = {
-  build_failed: "The last build failed. This usually means your Apple certificates or secrets need attention, which only you can fix.",
+  build_failed: "The last build failed. This usually means your Apple certificates or secrets need fixing.",
   runner_retries_exhausted: "GitHub could not find a Mac to build on, even after several tries. Guardian will try again at the next check, or you can schedule a build for a quiet time.",
   stuck: "A build has been running for more than 10 hours. It may need to be cancelled on GitHub.",
   dispatch_unconfirmed: "Guardian asked GitHub to start a build but could not confirm it began. Check the Actions tab on GitHub.",
@@ -201,7 +201,7 @@ export function cardModel(r: RepoRow, now: number) {
     tone = "warn";
     headline = `${app} needs a look`;
     const cause = r.last_outcome === "build_failed" && r.failure_cause ? `The last build failed. Most likely: ${r.failure_cause} The alert email has the steps to fix it.` : null;
-    sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs a look. See the latest run on GitHub.") +
+    sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.") +
       (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "");
   } else if (r.status === "paused") {
     tone = "paused";
@@ -252,9 +252,9 @@ function card(r: RepoRow, now: number): string {
 
 function alertLine(rows: RepoRow[]): string {
   const emails = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
-  if (!rows.length) return "Guardian emails you only when something needs a person.";
-  if (!emails.length) return "No alert email is set yet. Guardian emails only when something needs a person.";
-  return `Alerts go to ${emails.map(esc).join(", ")}. Only when something needs a person.`;
+  if (!rows.length) return "Guardian only emails you when you need to do something.";
+  if (!emails.length) return "No alert email is set yet. Guardian only emails you when you need to do something.";
+  return `Alerts go to ${emails.map(esc).join(", ")}, only when you need to do something.`;
 }
 
 // Where alerts go, and a way to change it. Applies to all of this person's apps.
@@ -293,7 +293,7 @@ function scheduleBlock(r: RepoRow, now: number): string {
 <label for="when${r.repo_id}" style="font-size:15px">Start at</label>
 <input id="when${r.repo_id}" type="datetime-local" required data-default="${new Date(defaultScheduleTime(now)).toISOString()}">
 <input type="hidden" name="at"><button class="primary">Schedule</button></form>
-<p class="hint">GitHub's Macs are usually least busy early morning UTC (about 10 PM to 6 AM US Eastern) and on weekends, so this starts at the next quiet window. Change it if you need. If no Mac is free, Guardian keeps retrying for about 4 hours.</p></details>`;
+<p class="hint">GitHub's Macs are usually least busy early morning UTC (about 10 PM to 6 AM US Eastern) and on weekends, so the time is set to the next quiet period. You can change it. If no Mac is free, Guardian keeps retrying for about 4 hours.</p></details>`;
 }
 
 export interface WaitingRow {
@@ -316,7 +316,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
       ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Setting up your apps</h2><p class="muted" style="margin:0">Guardian is looking at the repos you picked. This usually takes under a minute, and this page refreshes on its own.</p></div>`
       : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p></div>`;
   const waitingHtml = waiting.length
-    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Waiting for review</h2><p class="muted" style="margin:0 0 8px">Guardian protects Trio, Loop and LoopFollow forks straight away. These repos need a person to look at them first. You'll see them here once approved.</p><ul style="margin:0;padding-left:20px">${waiting.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
+    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Waiting for review</h2><p class="muted" style="margin:0 0 8px">Guardian protects Trio, Loop and LoopFollow forks right away. These repos have to be reviewed first. They'll show up here once they're approved.</p><ul style="margin:0;padding-left:20px">${waiting.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
     : "";
   const welcome =
     o.welcome !== undefined && o.welcome !== null && rows.length
@@ -329,7 +329,7 @@ ${welcome}
 ${alertsBlock(rows, Boolean(o.selfService))}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}</div>
-<p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access straight away.</p>
+<p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access immediately.</p>
 </main>`;
   return layout("Your apps · OS-AID Guardian", body, login);
 }
