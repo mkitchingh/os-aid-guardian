@@ -70,6 +70,11 @@ document.querySelectorAll("form[data-busy]").forEach(function(f){
 });
 </script>`;
 
+// Visit counts in GoatCounter, on the same site as Matthew's other pages.
+// Paths get a /guardian prefix and never include the query string. No cookies.
+const STATS = `<script>window.goatcounter={path:function(){return "/guardian"+location.pathname}};</script>
+<script data-goatcounter="https://mkitchin.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>`;
+
 export function layout(title: string, body: string, signedIn: string | null): Response {
   const right = signedIn
     ? `<div style="display:flex;align-items:center;gap:16px;font-size:15px" class="muted"><span>${esc(signedIn)}</span><a href="/auth/logout" style="padding:10px 4px">Sign out</a></div>`
@@ -79,7 +84,7 @@ export function layout(title: string, body: string, signedIn: string | null): Re
 <div class="wrap"><header class="top"><a class="brand" href="/">${SHIELD}OS-AID Guardian</a>${right}</header></div>
 ${body}
 <footer class="bottom">A free community service. <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a></footer>
-${LOCAL_TIMES}</body></html>`;
+${LOCAL_TIMES}${STATS}</body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
@@ -96,7 +101,7 @@ const t = (ms: number, f: "date" | "datetime" | "time") => {
 
 export function homePage(opts: { signupOpen: boolean; signedIn: string | null; notice: string | null }): Response {
   const cta = opts.signupOpen
-    ? `<a class="cta" href="https://github.com/apps/os-aid-guardian/installations/new">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes. Already set up? <a href="/auth/login">Sign in</a>.</span>`
+    ? `<a class="cta" href="https://github.com/apps/os-aid-guardian/installations/new" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Set up with GitHub">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes. Already set up? <a href="/auth/login">Sign in</a>.</span>`
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
@@ -336,7 +341,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
     : "";
   const welcome =
     o.welcome !== undefined && o.welcome !== null && rows.length
-      ? `<section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week after your fork's own scheduled run, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
+      ? `<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script><section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week after your fork's own scheduled run, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
       : "";
   const refresh = settingUp ? `<meta http-equiv="refresh" content="10;url=/auth/login?welcome=${(o.welcome ?? 0) + 1}">` : "";
   const body = `${refresh}<main class="wrap" style="padding-top:24px">
