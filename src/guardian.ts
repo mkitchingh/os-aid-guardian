@@ -190,6 +190,17 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
+  // Turns the builds Guardian starts on its own on or off. Only matters for a
+  // fork whose build workflow has no schedule.
+  async setAutoBuilds(on: boolean): Promise<void> {
+    await this.serial(async () => {
+      const s = await this.load();
+      if (!s) return;
+      s.autoBuilds = on ? undefined : false;
+      await this.persist(s, [{ kind: on ? "auto_builds_on" : "auto_builds_off_set", detail: on ? "Automatic builds turned on." : "Automatic builds turned off." }]);
+    });
+  }
+
   async remove(): Promise<void> {
     await this.serial(async () => {
       const s = await this.load();

@@ -35,6 +35,7 @@ h1{letter-spacing:-0.02em}
 button,.btn{font:inherit;font-size:15px;padding:10px 18px;min-height:44px;border-radius:10px;border:1px solid #C5CCD6;background:#fff;color:#3C4450;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
 button.primary{border-color:#14181F;color:#14181F;font-weight:600}
 button:disabled{color:#666;border-color:#bbb;cursor:wait}
+button.link{display:inline;border:0;padding:0;min-height:0;background:none;color:#1F5FBF;text-decoration:underline;font-size:inherit}
 .cta{display:inline-flex;align-items:center;gap:10px;background:#14181F;color:#fff;text-decoration:none;font-weight:600;font-size:17px;padding:14px 24px;border-radius:10px;min-height:48px}
 .cta:hover{color:#fff;background:#2A313C}
 .cta.off{background:#5B6470;cursor:default}
@@ -145,6 +146,8 @@ export interface RepoRow {
   notify_email?: string | null;
   notify_pending?: string | null;
   progress?: string | null; // JSON Progress while a build is under way
+  no_schedule?: number | null; // 1: the fork's build workflow has no schedule
+  auto_builds?: number | null; // 0: the person turned off builds Guardian starts
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
@@ -221,6 +224,19 @@ function activityList(r: RepoRow): string {
   return `<details class="sched" style="margin:-8px 0 16px"><summary>What Guardian has done</summary><ul style="margin:10px 0 0;padding-left:20px;font-size:15px;line-height:1.7">${items}</ul></details>`;
 }
 
+// For a fork whose build workflow has no schedule: say that Guardian starts
+// the builds, with a way to turn that off (or back on).
+function noScheduleNote(r: RepoRow, app: string, tone: string): string {
+  if (!r.no_schedule || tone === "paused") return "";
+  const off = r.auto_builds === 0;
+  const text = off
+    ? "Automatic builds are off. Guardian will still email you before your app expires."
+    : `Your ${esc(app)} version doesn't start builds on its own, so Guardian checks every Sunday morning and starts a build when one is due.`;
+  const path = off ? "autobuild-on" : "autobuild-off";
+  const label = off ? "Turn on" : "Turn off";
+  return `<form method="post" action="/apps/${r.repo_id}/${path}" class="note" style="margin:-8px 0 20px;font-size:15px;color:#3C4450">${text} <button class="link">${label}</button></form>`;
+}
+
 function card(r: RepoRow, now: number): string {
   const m = cardModel(r, now);
   const color = { ok: "#1E7A46", busy: "#1F5FBF", warn: "#9A4708", paused: "#6B7380" }[m.tone];
@@ -239,7 +255,7 @@ function card(r: RepoRow, now: number): string {
   return `<article class="card${m.tone === "warn" ? " warn" : ""}">
   <div class="row"><div style="display:flex;gap:12px;align-items:center">${marker}<h2 style="margin:0;font-size:22px">${esc(m.headline)}</h2></div>
   <span class="muted" style="font-size:14px">${esc(r.full_name)}${r.mode === "live" ? "" : " · dry run"}</span></div>
-  <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>${activityList(r)}
+  <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>${noScheduleNote(r, m.app, m.tone)}${activityList(r)}
   <div class="facts">
     <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not known yet"}</div></div>
     <div><div class="k">App works until about</div><div class="v">${m.expires ? `${t(m.expires, "date")} (${m.daysLeft} days)` : "Not known yet"}</div></div>

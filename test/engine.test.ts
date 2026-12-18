@@ -54,6 +54,10 @@ class FakeGitHub implements Client {
     this.calls.push("compare");
     return this.ahead;
   }
+  source: string | null = "on:\n  workflow_dispatch:\n  schedule:\n    - cron: \"43 6 * * 0\"\n";
+  async workflowSource() {
+    return this.source;
+  }
   async enableWorkflow() {
     this.calls.push("enable");
     this.workflow = { ...this.workflow, state: "active" };
@@ -504,5 +508,86 @@ describe("scheduled builds", () => {
     const w = e.events.find((x) => x.kind === "runner_wait");
     expect(w?.data).toMatchObject({ wait_s: 720, hour_utc: 3, dow_utc: 3 });
     expect(s.lastOutcome).toBe("built");
+  });
+});
+
+describe("forks with no build schedule", () => {
+  const NO_SCHEDULE = "on:\n  workflow_dispatch:\n  # schedule:\n  #   - cron: \"43 6 * * 0\"\njobs: {}\n";
+
+  it("starts a due build right away instead of waiting for a run that won't come", async () => {
+    now = utc("2027-01-10T06:48:00");
+    gh.workflow.state = "active";
+    gh.source = NO_SCHEDULE;
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["no_schedule", "dispatched"]);
+    expect(gh.mutations()).toEqual(["dispatch"]);
+    expect(s.noSchedule).toBe(true);
+    expect(s.phase).toBe("following");
+  });
+
+  it("does nothing when no build is due, and only notes the missing schedule once", async () => {
+    now = utc("2026-12-20T06:48:00");
+    gh.workflow.state = "active";
+    gh.source = NO_SCHEDULE;
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["no_schedule", "not_due"]);
+    now = s.nextAt;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["not_due"]);
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("doesn't start a build when the person turned automatic builds off", async () => {
+    now = utc("2027-01-10T06:48:00");
+    gh.source = NO_SCHEDULE;
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, autoBuilds: false }), "alarm");
+    expect(kinds(e)).toEqual(["no_schedule", "auto_builds_off"]);
+    expect(gh.mutations()).toEqual([]);
+    expect(publicStatus(s)).toBe("protected");
+  });
+
+  it("still warns before the app expires when automatic builds are off", async () => {
+    now = utc("2027-01-10T06:48:00");
+    gh.source = NO_SCHEDULE;
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: now - 75 * DAY, nextAt: now, autoBuilds: false, noSchedule: true }), "alarm");
+    expect(kinds(e)).toEqual(["expiry_warning", "auto_builds_off"]);
+    expect(s.lastOutcome).toBe("expiry_warning");
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("skips the monthly build when one was done by hand a few days earlier", async () => {
+    now = utc("2027-01-10T06:48:00");
+    gh.source = NO_SCHEDULE;
+    gh.runs = [run({ id: 77, event: "workflow_dispatch", created_at: "2027-01-08T01:00:00Z", updated_at: "2027-01-08T01:35:00Z" })];
+    gh.jobs.set(77, [job({ name: "Build", conclusion: "success" })]);
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, noSchedule: true }), "alarm");
+    expect(kinds(e)).toEqual(["built_recently", "not_due"]);
+    expect(s.lastUploadAt).toBe(utc("2027-01-08T01:35:00"));
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("keeps the last known answer when the workflow file can't be read", async () => {
+    now = utc("2027-01-10T06:48:00");
+    gh.workflow.state = "active";
+    gh.source = null;
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, noSchedule: true }), "alarm");
+    expect(kinds(e)).toEqual(["dispatched"]);
+    expect(s.noSchedule).toBe(true);
+  });
+
+  it("goes back to waiting for the fork's run when a schedule returns", async () => {
+    now = utc("2027-01-10T06:48:00");
+    gh.workflow.state = "active";
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, noSchedule: true }), "alarm");
+    expect(kinds(e)).toEqual(["schedule_found", "waiting_for_fork"]);
+    expect(s.noSchedule).toBe(false);
   });
 });

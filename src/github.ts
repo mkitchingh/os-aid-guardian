@@ -1,6 +1,7 @@
 // Minimal GitHub client for a GitHub App. It only calls the endpoints Guardian
 // needs: read repo, workflow and run state; enable a workflow; dispatch it;
-// rerun failed jobs; read Actions variables; compare a fork with upstream.
+// rerun failed jobs; read Actions variables; compare a fork with upstream;
+// read the build workflow file to see whether it has a schedule.
 
 const API = "https://api.github.com";
 const API_VERSION = "2022-11-28";
@@ -250,6 +251,19 @@ export class RepoClient {
     const spec = `${encodeURIComponent(branch)}...${encodeURIComponent(upstreamOwner)}:${encodeURIComponent(branch)}`;
     const res = await this.get<{ ahead_by: number }>(`/repos/${full}/compare/${spec}`);
     return res.ahead_by;
+  }
+
+  // The workflow file as it is on the branch. Forks of public repos are public,
+  // so this reads the public copy and needs no extra permission. Null if it
+  // could not be read.
+  async workflowSource(full: string, branch: string, path: string): Promise<string | null> {
+    const url = `https://raw.githubusercontent.com/${full}/${encodeURIComponent(branch)}/${path.split("/").map(encodeURIComponent).join("/")}`;
+    try {
+      const res = await this.fetcher(url, { headers: { "User-Agent": "os-aid-guardian" } });
+      return res.ok ? await res.text() : null;
+    } catch {
+      return null;
+    }
   }
 
   enableWorkflow(full: string, workflowId: number): Promise<void> {

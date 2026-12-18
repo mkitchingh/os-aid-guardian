@@ -5,6 +5,7 @@ import { appByKey, type AppConfig } from "./apps";
 import {
   buildDue,
   classifyRun,
+  hasSchedule,
   daysLeft,
   MANUAL_RETRY_DELAYS_MIN,
   RETRY_DELAYS_MIN,
@@ -13,7 +14,7 @@ import {
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
 import { explainFailure, failedStep, failureSummary, type Failure } from "./failure";
-import { defaultCheckTime, FORK_RUN_GRACE, HOUR, lastWeekly, MINUTE, nextWeekly, repoOffsetMinutes, type WeeklyTime } from "./time";
+import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, lastWeekly, MINUTE, nextWeekly, repoOffsetMinutes, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
 export type Phase = "idle" | "following" | "retry_wait" | "attention";
@@ -60,6 +61,8 @@ export interface RepoState {
   scheduled?: { at: number; setAt: number }; // a one-off build the person asked for
   justBuilt?: JustBuilt;
   failure?: Failure & { runUrl: string }; // why the last build failed, for the alert email
+  noSchedule?: boolean; // the fork's build workflow has no schedule of its own
+  autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
 }
 
 export interface GuardianEvent {
@@ -79,6 +82,7 @@ export interface Client {
   getVariable(full: string, name: string): Promise<string | null>;
   upstreamAhead(full: string, branch: string, upstreamOwner: string): Promise<number>;
   enableWorkflow(full: string, workflowId: number): Promise<void>;
+  workflowSource(full: string, branch: string, path: string): Promise<string | null>;
   dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
   rerunFailedJobs(full: string, runId: number): Promise<void>;
   jobLogTail(full: string, jobId: number): Promise<string>;
@@ -186,9 +190,15 @@ export class Engine {
     }
     const branch = repo.default_branch;
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    await this.detectSchedule(s, app, gh, branch, wf);
     const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
 
     if (s.lastUploadAt === null) s.lastUploadAt = await this.findLastUpload(s, app, gh, runs);
+    else if (s.noSchedule) {
+      // Builds on these forks are started by hand, so look for one Guardian didn't see.
+      const latest = await this.findLastUpload(s, app, gh, runs);
+      if (latest !== null && latest > s.lastUploadAt) s.lastUploadAt = latest;
+    }
 
     const recent = recentRun(runs, branch, now);
     if (recent) {
@@ -199,10 +209,10 @@ export class Engine {
     }
 
     // While the workflow is on, the fork's own run can still start late, so
-    // give it time. When GitHub has turned the workflow off, it cannot start,
-    // so there is nothing to wait for.
+    // give it time. When GitHub has turned the workflow off, or the workflow
+    // has no schedule, no run of its own is coming, so there is nothing to wait for.
     const forkSlot = lastWeekly(now, app.slot);
-    if (reason !== "check_now" && wf.state === "active" && now < forkSlot + FORK_RUN_GRACE) {
+    if (reason !== "check_now" && !s.noSchedule && wf.state === "active" && now < forkSlot + FORK_RUN_GRACE) {
       s.nextAt = forkSlot + FORK_RUN_GRACE + s.offsetMinutes * MINUTE;
       this.log("waiting_for_fork", "Your fork's build workflow is on, so its own run may still start. Guardian will look again in a couple of hours.");
       return;
@@ -218,14 +228,35 @@ export class Engine {
       }
     }
 
-    const due = buildDue({ slotAt, now, lastUploadAt: s.lastUploadAt, upstreamAhead: ahead, settings });
+    let due = buildDue({ slotAt, now, lastUploadAt: s.lastUploadAt, upstreamAhead: ahead, settings });
+    // Without a schedule, the monthly build may already have been done by hand.
+    if (due === "monthly" && s.noSchedule && s.lastUploadAt !== null && now - s.lastUploadAt < 6 * DAY) {
+      this.log("built_recently", "The monthly build is due, but a build reached TestFlight in the last few days.");
+      due = null;
+    }
     this.checkExpiry(s);
+    if (due && s.noSchedule && s.autoBuilds === false) {
+      this.log("auto_builds_off", "A build is due, but you turned off the builds Guardian starts for you. Start one on GitHub or schedule one here.");
+      if ((s.phase as Phase) !== "attention") s.lastOutcome = "not_due";
+      return this.settle(s);
+    }
     if (!due) {
       this.log("not_due", ahead === null ? "No build due." : `No build due. Upstream is ${ahead} commits ahead.`);
       if ((s.phase as Phase) !== "attention") s.lastOutcome = "not_due";
       return this.settle(s);
     }
     await this.start(s, gh, wf, branch, due);
+  }
+
+  // Notes whether the fork's build workflow still has a schedule of its own.
+  // If the file can't be read, the last known answer stands.
+  private async detectSchedule(s: RepoState, app: AppConfig, gh: Client, branch: string, wf: Workflow) {
+    const src = await gh.workflowSource(s.fullName, branch, wf.path || `.github/workflows/${app.workflowFile}`);
+    if (src === null) return;
+    const none = !hasSchedule(src);
+    if (none && !s.noSchedule) this.log("no_schedule", `Your ${app.name} version has no build schedule of its own. ${s.autoBuilds === false ? "You turned off the builds Guardian starts for you, so Guardian will only warn you before the app expires." : "Guardian will start builds when one is due."}`);
+    if (!none && s.noSchedule) this.log("schedule_found", `Your ${app.name} version has a build schedule again. Guardian goes back to stepping in only when it doesn't run.`);
+    s.noSchedule = none;
   }
 
   private async readSettings(s: RepoState, gh: Client): Promise<ForkSettings> {
