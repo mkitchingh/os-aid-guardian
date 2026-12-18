@@ -279,7 +279,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
 
-  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|schedule|unschedule)$/);
+  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|schedule|unschedule|autobuild-on|autobuild-off)$/);
   if (req.method === "POST" && m) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
     const repoId = Number(m[1]);
@@ -299,6 +299,14 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
         const r = await guardian(env, repoId).scheduleBuild(at);
         notice = r.ok ? "Build scheduled. Guardian will start it at that time and retry if no Mac is free." : r.error;
       }
+    } else if (m[2] === "autobuild-on" || m[2] === "autobuild-off") {
+      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
+      if (!enrolled) return new Response("Not found", { status: 404 });
+      const on = m[2] === "autobuild-on";
+      await guardian(env, repoId).setAutoBuilds(on);
+      notice = on
+        ? "Automatic builds are on. Guardian will start a build when one is due."
+        : "Automatic builds are off. Guardian will still email you before your app expires.";
     } else {
       const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
       if (!enrolled) return new Response("Not found", { status: 404 });

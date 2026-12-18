@@ -44,6 +44,12 @@ A few minutes after your fork's normal build time, Guardian checks your fork:
 4. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you.
 5. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
 
+### If your build workflow has no schedule
+
+Some versions of these apps don't start builds on their own. Guardian reads your build workflow each week, and if it has no schedule, Guardian starts the build itself when one is due, at the same Sunday morning time. It doesn't wait for a run that isn't coming. If you already built that week by hand, it skips the monthly build.
+
+Your apps page says when this applies, with a **Turn off** link. With it off, Guardian doesn't start builds for that app but still emails you before the app expires.
+
 ## Your apps page
 
 Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to see the apps Guardian is looking after for you. Each app has a card with:
@@ -186,11 +192,12 @@ Apps are recognized by the upstream repo ID of the fork, not its name:
 | Loop | `LoopKit/LoopWorkspace` | `build_loop.yml` | Sunday 07:33 | Sunday 07:38 |
 | LoopFollow | `loopandlearn/LoopFollow` | `build_LoopFollow.yml` | Sunday 10:17 | Sunday 10:22 |
 
-Each repo's check is offset by 0 to 10 minutes (always the same for that repo) so checks are spread out. The check time is tied to the fork's own schedule on purpose. If the workflow is off, the fork's own run can't start, so Guardian goes ahead. If the workflow is on, Guardian waits until two hours after the fork's time before starting anything, so it never starts a duplicate of a late scheduled run.
+Each repo's check is offset by 0 to 10 minutes (always the same for that repo) so checks are spread out. The check time is tied to the fork's own schedule on purpose. If the workflow is off, the fork's own run can't start, so Guardian goes ahead. If the workflow is on, Guardian waits until two hours after the fork's time before starting anything, so it never starts a duplicate of a late scheduled run. If the workflow file has no schedule (read from the public copy of the file on the default branch, so no extra permission is needed), there is no run to wait for, and Guardian goes ahead at its check time.
 
 ### Decision rules
 
 - A run created in the last 6 hours on the default branch is followed, not duplicated.
+- For a fork with no schedule, the monthly build is skipped if a build reached TestFlight in the last 6 days.
 - A run counts as built only when its `Build` job succeeded.
 - When a build fails, Guardian downloads only the last 256 KB of the failed job's log to find the reason. Nothing from the log is stored except the one error line.
 - "Never got a runner" means every failed job is a macOS job with no runner and no steps. Only that is retried, with `rerun-failed-jobs`: 3 times for the weekly check, 8 times for a scheduled build.

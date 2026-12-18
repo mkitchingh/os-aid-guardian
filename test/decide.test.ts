@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDue, classifyRun, daysLeft, neverStarted, recentRun } from "../src/decide";
+import { buildDue, classifyRun, daysLeft, hasSchedule, neverStarted, recentRun } from "../src/decide";
 import type { Job, Run } from "../src/github";
 import { DAY } from "../src/time";
 
@@ -124,5 +124,15 @@ describe("daysLeft", () => {
     const up = utc("2026-12-13T20:00:00");
     expect(daysLeft(up, up)).toBe(90);
     expect(daysLeft(up, up + 70 * DAY)).toBe(20);
+  });
+});
+
+describe("hasSchedule", () => {
+  it("finds a cron schedule", () => {
+    expect(hasSchedule('on:\n  workflow_dispatch:\n  schedule:\n    - cron: "33 7 * * 0" # Sunday\n')).toBe(true);
+  });
+  it("ignores a commented-out schedule and mentions in comments", () => {
+    expect(hasSchedule("on:\n  # No schedule here: GitHub kept disabling it.\n  workflow_dispatch:\n  workflow_call:\n")).toBe(false);
+    expect(hasSchedule('on:\n  # schedule:\n  #   - cron: "33 7 * * 0"\n  workflow_dispatch:\n')).toBe(false);
   });
 });

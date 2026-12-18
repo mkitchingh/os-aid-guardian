@@ -82,3 +82,10 @@ export const TESTFLIGHT_DAYS = 90;
 export function daysLeft(lastUploadAt: number, now: number): number {
   return Math.floor((lastUploadAt + TESTFLIGHT_DAYS * DAY - now) / DAY);
 }
+
+// Whether a workflow file starts itself on a schedule. Comments are ignored,
+// so a schedule that has been commented out counts as none.
+export function hasSchedule(source: string): boolean {
+  const lines = source.split("\n").map((l) => l.replace(/(^|\s)#.*$/, ""));
+  return lines.some((l) => /^\s*schedule\s*:/.test(l)) && lines.some((l) => /^\s*-?\s*cron\s*:/.test(l));
+}
