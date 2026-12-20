@@ -1,6 +1,6 @@
 # OS-AID Guardian
 
-OS-AID Guardian makes sure the automatic build of your DIY diabetes app keeps running, so you get a new TestFlight build before the old one expires.
+OS-AID Guardian builds your DIY diabetes app every week when a build is due, so you get a new TestFlight build before the old one expires.
 
 It works with your own fork of **Trio**, **Loop** or **LoopFollow** that you build with GitHub Actions (Browser Build). It's free.
 
@@ -10,13 +10,15 @@ It works with your own fork of **Trio**, **Loop** or **LoopFollow** that you bui
 
 ## Why it exists
 
-Your fork has a build workflow that's supposed to run every week, pull in updates, and build once a month so the app doesn't expire. But GitHub sometimes:
+As of Trio 1.1.0, automatic builds have been removed, so the app only gets built when someone starts the build by hand.
+
+In older versions and in Loop, the build workflow is supposed to run every week, pull in updates, and build once a month so the app doesn't expire. But GitHub often:
 
 - turns the workflow off,
 - skips the scheduled run, or
 - can't find a Mac to build on.
 
-Nothing tells you when this happens. You find out when the app stops opening. Guardian watches for these problems and fixes them.
+Nothing tells you when a build didn't happen. You find out when the app stops opening. Guardian checks every week and starts the build when one is due.
 
 ## Getting started
 
@@ -33,20 +35,23 @@ You don't need a terminal or anything installed. It all happens on GitHub and th
 
 ## What Guardian does every week
 
-A few minutes after your fork's normal build time, Guardian checks your fork:
+Every Sunday morning, a few minutes after the app's usual build time, Guardian checks your fork:
 
-1. **If your fork's build already ran**, Guardian follows it until it finishes and does nothing else.
-2. **If the workflow is on but the run hasn't started yet**, Guardian waits up to two hours for it, because GitHub sometimes starts scheduled runs late.
-3. **If it didn't run and a build is due**, Guardian turns the workflow back on if it needs to and starts the build. A build is due when:
+1. **If a build already ran**, Guardian follows it until it finishes and does nothing else.
+2. **If a build is due**, Guardian starts one, turning the workflow back on first if GitHub turned it off. A build is due when:
    - it's the monthly build week (the 8th to the 14th), or
    - the main project has updates your fork doesn't have yet, or
    - your last successful build is more than 35 days old.
-4. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you.
-5. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
+3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you.
+4. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
 
 ### If your build workflow has no schedule
 
-Some versions of these apps don't start builds on their own. Guardian reads your build workflow each week, and if it has no schedule, Guardian starts the build itself when one is due, at the same Sunday morning time. It doesn't wait for a run that isn't coming. If you already built that week by hand, it skips the monthly build.
+As of Trio 1.1.0, the build workflow has no schedule. Guardian reads your build workflow each week, and when it has no schedule, Guardian starts the build itself when one is due. If you already built that week by hand, it skips the monthly build.
+
+### If your fork still has its own schedule
+
+Older versions of Trio, and Loop and LoopFollow for now, have a weekly schedule in their build workflow. If that workflow is on and its run hasn't started yet, Guardian waits up to two hours for it, because GitHub sometimes starts scheduled runs late, and only steps in if it doesn't run.
 
 Your apps page says when this applies, with a **Turn off** link. With it off, Guardian doesn't start builds for that app but still emails you before the app expires.
 

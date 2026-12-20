@@ -108,7 +108,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
   <div style="flex:1 1 460px;min-width:0">
     <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
-    <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian watches the automatic build of your Trio, Loop or LoopFollow fork. When GitHub turns it off, skips it, or can't find a Mac, Guardian fixes it, so you get a new TestFlight build before the old one expires.</p>
+    <p class="muted" style="margin:0 0 28px;font-size:20px">As of Trio 1.1.0, automatic builds have been removed, and GitHub often turns off the automatic build in older versions and in Loop. Guardian checks your fork every week and starts a build when one is due, so you get a new TestFlight build before the old one expires.</p>
     <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">${cta}</div>
   </div>
   <div class="card" style="flex:1 1 380px;min-width:0">
@@ -123,7 +123,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">Choose the fork you want Guardian to watch. It only sees the repos you pick.</p></div>
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">A few minutes after your normal build time. If the build didn't run and one is due, it starts it.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Every Sunday morning it checks your fork. If there's an update, it's the monthly build week, or your last build is getting old, it starts a build.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
@@ -341,7 +341,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
     : "";
   const welcome =
     o.welcome !== undefined && o.welcome !== null && rows.length
-      ? `<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script><section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week after your fork's own scheduled run, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
+      ? `<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script><section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
       : "";
   const refresh = settingUp ? `<meta http-equiv="refresh" content="10;url=/auth/login?welcome=${(o.welcome ?? 0) + 1}">` : "";
   const body = `${refresh}<main class="wrap" style="padding-top:24px">
