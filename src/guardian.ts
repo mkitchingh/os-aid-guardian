@@ -1,3 +1,4 @@
+import { splitCc } from "./alerts";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
 import { Engine, initialState, nextWake, publicStatus, refreshSchedule, scheduleTime, type Mode, type RepoState } from "./engine";
@@ -99,26 +100,34 @@ export class RepoGuardian extends DurableObject<Env> {
     const plan = planEmail(next, emailed, now);
     if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
     if (!plan.send) return;
-    const row = await this.env.DB.prepare("SELECT notify_email FROM repos WHERE repo_id = ?1").bind(next.repoId).first<{ notify_email: string | null }>();
-    const to = row?.notify_email;
-    if (!to) {
+    const row = await this.env.DB.prepare("SELECT notify_email, notify_cc FROM repos WHERE repo_id = ?1")
+      .bind(next.repoId)
+      .first<{ notify_email: string | null; notify_cc: string | null }>();
+    const to = row?.notify_email ?? null;
+    const extra = splitCc(row?.notify_cc).filter((e) => e !== to);
+    const all = [...(to ? [to] : []), ...extra];
+    if (!all.length) {
       events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set.` });
       return;
     }
     if (next.mode !== "live" || !this.env.EMAIL) {
-      events.push(emailEvent(plan.send, to, true));
+      for (const addr of all) events.push(emailEvent(plan.send, addr, true));
       return;
     }
-    try {
-      const msg = renderEmail(plan.send.kind, next, now);
-      await this.env.EMAIL.send({ from: FROM, to, subject: msg.subject, text: msg.text, html: msg.html });
-      events.push(emailEvent(plan.send, to, false));
-    } catch (e) {
-      const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
-      events.push(emailEvent(plan.send, to, false, code));
-      // Let the next problem check try again rather than marking this one sent.
-      await this.ctx.storage.put("emailed", emailed);
+    const msg = renderEmail(plan.send.kind, next, now);
+    let anySent = false;
+    for (const addr of all) {
+      try {
+        await this.env.EMAIL.send({ from: FROM, to: addr, subject: msg.subject, text: msg.text, html: msg.html });
+        events.push(emailEvent(plan.send, addr, false));
+        anySent = true;
+      } catch (e) {
+        const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
+        events.push(emailEvent(plan.send, addr, false, code));
+      }
     }
+    // If nobody got it, let the next problem check try again rather than marking this one sent.
+    if (!anySent) await this.ctx.storage.put("emailed", emailed);
   }
 
   async alarm(): Promise<void> {

@@ -162,6 +162,11 @@ export async function promoteVerified(db: D1Database, c: CfConfig, repoIds: numb
 // Stop alerts for a person's repos. The Cloudflare address is deleted once no
 // repo uses it, which keeps the account under its 200-address limit.
 // `keep` lists addresses never to delete from Cloudflare, such as the operator's.
+// Extra alert addresses are stored comma separated.
+export function splitCc(v: string | null | undefined): string[] {
+  return (v ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+}
+
 export async function removeAlertAddress(
   db: D1Database,
   c: CfConfig | null,
@@ -185,6 +190,9 @@ export async function removeAlertAddress(
     const stillUsed = new Set(
       (await db.prepare("SELECT notify_email AS e FROM repos WHERE notify_email IS NOT NULL UNION SELECT notify_pending FROM repos WHERE notify_pending IS NOT NULL").all<{ e: string }>()).results.map((r) => r.e),
     );
+    // Extra addresses set by the admin stay verified too.
+    const cc = await db.prepare("SELECT notify_cc FROM repos WHERE notify_cc IS NOT NULL").all<{ notify_cc: string }>();
+    for (const r of cc.results) for (const e of splitCc(r.notify_cc)) stillUsed.add(e);
     const kept = new Set(keep.map((e) => e.toLowerCase()));
     const unused = before.filter((e) => !stillUsed.has(e) && !kept.has(e));
     if (unused.length) {
