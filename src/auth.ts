@@ -93,7 +93,7 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
   );
   const repos = reachable.filter((id) => enrolled.has(id)).slice(0, 200);
   const waitingIds = new Set(
-    (await env.DB.prepare("SELECT repo_id FROM candidates WHERE state IN ('new', 'pending')").all<{ repo_id: number }>()).results.map((r) => r.repo_id),
+    (await env.DB.prepare("SELECT repo_id FROM candidates WHERE state IN ('new', 'pending', 'denied')").all<{ repo_id: number }>()).results.map((r) => r.repo_id),
   );
   const waiting = reachable.filter((id) => waitingIds.has(id)).slice(0, 50);
 
