@@ -1,3 +1,4 @@
+import { aidDoctorLink } from "./notify";
 import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
 import { defaultScheduleTime, type Progress } from "./engine";
@@ -210,7 +211,10 @@ export function cardModel(r: RepoRow, now: number) {
     headline = `${app} needs a look`;
     const cause = r.last_outcome === "build_failed" && r.failure_cause ? `The last build failed. Most likely: ${r.failure_cause} The alert email has the steps to fix it.` : null;
     sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.") +
-      (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "");
+      (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "") +
+      (r.last_outcome === "build_failed" && r.app === "trio"
+        ? ` To diagnose it, try <a href="${esc(aidDoctorLink(r.full_name))}" target="_blank" rel="noopener">AID Doctor</a>.`
+        : "");
   } else if (r.status === "paused") {
     tone = "paused";
     headline = `${app} protection is paused`;
