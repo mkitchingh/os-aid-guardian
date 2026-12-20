@@ -1,4 +1,4 @@
-import { appByKey, recognize } from "./apps";
+import { appByKey, recognize, APPS } from "./apps";
 import { GitHubError, type Installation, type Repo, type RepoClient } from "./github";
 
 // Who gets protected, and how repos arrive.
@@ -23,7 +23,7 @@ export interface GuardianStub {
 
 export interface AppClient {
   listInstallations(page?: number): Promise<Installation[]>;
-  forInstallation(id: number): Promise<Pick<RepoClient, "getRepo" | "listRepos">>;
+  forInstallation(id: number): Promise<Pick<RepoClient, "getRepo" | "listRepos" | "listWorkflowFiles">>;
 }
 
 export interface EnrollDeps {
@@ -122,7 +122,7 @@ export async function processNew(d: EnrollDeps, limit: number): Promise<number> 
       .bind(limit)
       .all<{ repo_id: number; full_name: string; installation_id: number }>()
   ).results;
-  const clients = new Map<number, Pick<RepoClient, "getRepo" | "listRepos">>();
+  const clients = new Map<number, Pick<RepoClient, "getRepo" | "listRepos" | "listWorkflowFiles">>();
   for (const row of rows) {
     const now = d.now();
     let repo: Repo;
@@ -140,7 +140,22 @@ export async function processNew(d: EnrollDeps, limit: number): Promise<number> 
       }
       throw e;
     }
-    const v = judge(repo, { signupOpen: d.signupOpen, allowlisted: d.allowlist.has(repo.full_name.toLowerCase()) });
+    let v = judge(repo, { signupOpen: d.signupOpen, allowlisted: d.allowlist.has(repo.full_name.toLowerCase()) });
+    // A fork of something else only needs the operator if it builds one of
+    // the apps (a Trio variant, say). Anything else is skipped quietly.
+    if (v.state === "pending" && !v.app) {
+      let files: string[] = [];
+      try {
+        files = await clients.get(row.installation_id)!.listWorkflowFiles(repo.full_name);
+      } catch {
+        // Can't tell: leave it for the operator.
+        files = APPS.map((a) => a.workflowFile);
+      }
+      const builds = APPS.find((a) => files.includes(a.workflowFile));
+      v = builds
+        ? { ...v, app: builds.key, reason: `A fork of ${v.upstream ?? "another repo"} with a ${builds.name} build workflow.` }
+        : { state: "ignored", reason: "A fork with no Trio, Loop or LoopFollow build workflow." };
+    }
     if (v.state === "enrolled") {
       await d.guardian(repo.id).enroll({ repoId: repo.id, fullName: repo.full_name, installationId: row.installation_id, appKey: v.app });
       await setCandidate(d.db, row.repo_id, "enrolled", now, { app: v.app });

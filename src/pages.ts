@@ -123,7 +123,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </section>
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">Choose the fork you want Guardian to watch. It only sees the repos you pick.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's next screen, choose Only select repositories and pick your fork. Guardian only sees the repos you pick.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Every Sunday morning it checks your fork. If there's an update, it's the monthly build week, or your last build is getting old, it starts a build.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>

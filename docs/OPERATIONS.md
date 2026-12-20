@@ -71,7 +71,7 @@ SELECT hour_utc, COUNT(*) AS builds, ROUND(AVG(wait_s)/60.0, 1) AS avg_wait_min 
 
 ## Signup
 
-Signup is open: the home page shows **Set up with GitHub**, Trio, Loop and LoopFollow forks are protected as soon as they're installed, and anything else waits in the approval queue. To close signup, set `SIGNUP_OPEN = "false"` in `wrangler.toml` and merge. The button then reads "Signup opening soon", people already set up keep their protection, and new recognized forks wait for approval unless they're on `ENROLL_ALLOWLIST`.
+Signup is open: the home page shows **Set up with GitHub**, Trio, Loop and LoopFollow forks are protected as soon as they're installed. Forks of something else wait in the approval queue only if they have a Trio, Loop or LoopFollow build workflow. Other repos are skipped. To close signup, set `SIGNUP_OPEN = "false"` in `wrangler.toml` and merge. The button then reads "Signup opening soon", people already set up keep their protection, and new recognized forks wait for approval unless they're on `ENROLL_ALLOWLIST`.
 
 What signup depends on, all in place now (for reference if any is ever reset):
 
