@@ -39,6 +39,8 @@ People normally do this themselves on their Guardian page. To set one yourself:
 2. On the admin page, open the repo and enter the address, then press **Save**.
 3. Press **Send test email** to confirm it arrives.
 
+To send a repo's alerts to more people, fill in **Also send to** on that repo's admin page (comma separated) and press **Save**. Only the admin page shows these. Guardian asks Cloudflare to send each new address its confirmation link, and alerts reach that address once the link is clicked. **Send test email** goes to every address.
+
 ### Rotate the GitHub App private key
 
 1. On the App's Key pairs page, press **New key**. A `.pem` file downloads.

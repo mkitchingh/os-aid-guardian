@@ -1,6 +1,6 @@
 import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
-import { adminHome, adminRepo, adminSetup, checkNow, sendTestEmail, setAlertEmail } from "./admin";
+import { adminHome, adminRepo, adminSetup, checkNow, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { appsPage, homePage, type RepoRow, type WaitingRow } from "./pages";
 import { derivedSecretHex, getSession, hmacSha256Hex, safeEqual, sessionKey } from "./session";
@@ -162,12 +162,13 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   const back = (path: string, notice: string) => Response.redirect(`${url.origin}${path}?notice=${encodeURIComponent(notice)}`, 303);
 
-  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|test-email)$/);
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email)$/);
   if (m) {
     const repoId = Number(m[1]);
     let notice: string;
     if (m[2] === "check") notice = await checkNow(env, repoId);
     else if (m[2] === "email") notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
+    else if (m[2] === "cc") notice = await setAlertCc(env, repoId, String((await req.formData()).get("cc") ?? ""));
     else notice = await sendTestEmail(env, repoId);
     return back(`/admin/repos/${repoId}`, notice);
   }

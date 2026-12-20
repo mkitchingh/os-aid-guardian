@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress, type CfConfig } from "../src/alerts";
+import { normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress, splitCc, type CfConfig } from "../src/alerts";
 import { makeD1 } from "./d1-shim";
 
 const c: CfConfig = { accountId: "acct", token: "tok" };
@@ -123,5 +123,19 @@ describe("alert addresses", () => {
     await removeAlertAddress(db, c, [3], ["OPS@example.com"], cf.fetcher);
     expect(row(3).notify_email).toBeNull();
     expect(cf.dests.has("ops@example.com")).toBe(true);
+  });
+
+  it("never deletes an address the admin added as an extra recipient", async () => {
+    await requestAlertAddress(db, c, [1], "kid@example.com", cf.fetcher);
+    cf.verify("kid@example.com");
+    await promoteVerified(db, c, [], cf.fetcher);
+    db.raw.prepare("UPDATE repos SET notify_cc = 'kid@example.com' WHERE repo_id = 2").run();
+    await removeAlertAddress(db, c, [1], [], cf.fetcher);
+    expect(cf.dests.has("kid@example.com")).toBe(true);
+  });
+
+  it("reads extra recipients from a comma separated list", () => {
+    expect(splitCc(" A@x.com, b@y.org ,,")).toEqual(["a@x.com", "b@y.org"]);
+    expect(splitCc(null)).toEqual([]);
   });
 });
