@@ -319,25 +319,32 @@ function scheduleBlock(r: RepoRow, now: number): string {
 
 export interface WaitingRow {
   full_name: string;
-  state: string; // new or pending
+  state: string; // new, pending or denied
 }
 
 export interface AppsOptions {
   selfService?: boolean; // people can set their own alert address
   welcome?: number | null; // just installed: how many times the page has refreshed waiting for repos
   waiting?: WaitingRow[]; // repos still being looked at, or waiting for the operator
+  denied?: WaitingRow[]; // repos the operator turned down
 }
 
 export function appsPage(login: string, rows: RepoRow[], notice: string | null, now = Date.now(), o: AppsOptions = {}): Response {
   const waiting = o.waiting ?? [];
+  const denied = o.denied ?? [];
   const settingUp = o.welcome !== undefined && o.welcome !== null && !rows.length && o.welcome < 6;
   const list = rows.length
     ? rows.map((r) => card(r, now)).join("\n")
     : settingUp
       ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Setting up your apps</h2><p class="muted" style="margin:0">Guardian is looking at the repos you picked. This usually takes under a minute, and this page refreshes on its own.</p></div>`
-      : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p></div>`;
+      : denied.length
+        ? ""
+        : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p></div>`;
   const waitingHtml = waiting.length
     ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Waiting for review</h2><p class="muted" style="margin:0 0 8px">Guardian protects Trio, Loop and LoopFollow forks right away. These repos have to be reviewed first. They'll show up here once they're approved.</p><ul style="margin:0;padding-left:20px">${waiting.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
+    : "";
+  const deniedHtml = denied.length
+    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Not protected</h2><p class="muted" style="margin:0 0 8px">Guardian only protects forks of Trio, Loop and LoopFollow, so it isn't watching ${denied.length === 1 ? "this repo" : "these repos"}. You can remove ${denied.length === 1 ? "it" : "them"} from the OS-AID Guardian app in your GitHub settings.</p><ul style="margin:0;padding-left:20px">${denied.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
     : "";
   const welcome =
     o.welcome !== undefined && o.welcome !== null && rows.length
@@ -349,7 +356,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
 ${welcome}
 ${alertsBlock(rows, Boolean(o.selfService))}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
-<div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}</div>
+<div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}${deniedHtml}</div>
 <p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access immediately.</p>
 </main>`;
   return layout("Your apps · OS-AID Guardian", body, login);

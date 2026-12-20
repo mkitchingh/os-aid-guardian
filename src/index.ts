@@ -241,18 +241,21 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       ).results;
     }
     const waitIds = (session.waiting ?? []).slice(0, 50);
-    const waiting = waitIds.length
+    const reviewed = waitIds.length
       ? (
-          await env.DB.prepare(`SELECT full_name, state FROM candidates WHERE state IN ('new', 'pending') AND repo_id IN (${waitIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY full_name`)
+          await env.DB.prepare(`SELECT full_name, state FROM candidates WHERE state IN ('new', 'pending', 'denied') AND repo_id IN (${waitIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY full_name`)
             .bind(...waitIds)
             .all<WaitingRow>()
         ).results
       : [];
+    const waiting = reviewed.filter((r) => r.state !== "denied");
+    const denied = reviewed.filter((r) => r.state === "denied");
     const w = url.searchParams.get("welcome");
     return appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
       selfService: Boolean(cf),
       welcome: w !== null && /^\d$/.test(w) ? Number(w) : null,
       waiting,
+      denied,
     });
   }
 
