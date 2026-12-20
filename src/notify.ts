@@ -9,9 +9,10 @@ import { DAY } from "./time";
 // gets one note saying what Guardian did.
 
 export const SITE = "https://guardian.mkitchin.com";
-// Nocturne's AID Doctor explains failed Trio builds. It can't be filled in
-// from a link, so the email says what to type.
+// Nocturne's AID Doctor explains failed Trio builds. Its author says it takes
+// the GitHub name after a # in the link, so ours fill that in.
 export const AID_DOCTOR = "https://nocturne.run/aid-doctor";
+export const aidDoctorLink = (fullName: string) => `${AID_DOCTOR}#${encodeURIComponent(fullName.split("/")[0]!)}`;
 export const FROM = { email: "guardian@notify.mkitchin.com", name: "OS-AID Guardian" };
 
 const HEALTHY = new Set(["not_due", "built", "building", "would_dispatch", "enrolled"]);
@@ -64,7 +65,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
     case "build_failed": {
       const f = s?.failure;
       // AID Doctor only covers Trio.
-      const doctor = app === "Trio" ? [`To diagnose the error, go to ${AID_DOCTOR} and enter ${repo}.`] : [];
+      const doctor = app === "Trio" ? [`To diagnose the error, go to ${aidDoctorLink(repo)} (if the box is empty, enter ${repo}).`] : [];
       if (f) {
         const where = f.step ? ` at the step "${f.step}"` : "";
         const tryAgain = "On your Guardian page, press I fixed it, try again.";
