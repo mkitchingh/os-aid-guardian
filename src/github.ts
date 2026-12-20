@@ -212,6 +212,12 @@ export class RepoClient {
     return this.get(`/repos/${full}`);
   }
 
+  // File names of the repo's workflows, such as build_trio.yml.
+  async listWorkflowFiles(full: string): Promise<string[]> {
+    const res = await this.get<{ workflows: { path: string }[] }>(`/repos/${full}/actions/workflows?per_page=100`);
+    return res.workflows.map((w) => w.path.split("/").pop()!);
+  }
+
   getWorkflow(full: string, file: string): Promise<Workflow> {
     return this.get(`/repos/${full}/actions/workflows/${encodeURIComponent(file)}`);
   }

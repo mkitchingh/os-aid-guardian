@@ -48,6 +48,7 @@ describe("enrollment flow", () => {
   let mail: string[];
   let installs: Installation[];
   let listed: Map<number, Repo[]>;
+  let workflows: Map<string, string[]>;
   let now: number;
 
   beforeEach(() => {
@@ -58,6 +59,7 @@ describe("enrollment flow", () => {
     mail = [];
     installs = [];
     listed = new Map();
+    workflows = new Map();
     d = {
       db: makeD1(),
       gh: {
@@ -69,6 +71,7 @@ describe("enrollment flow", () => {
             return r;
           },
           listRepos: async () => listed.get(id) ?? [],
+          listWorkflowFiles: async (full: string) => workflows.get(full) ?? [],
         }),
       },
       guardian: (id) => ({
@@ -107,6 +110,8 @@ describe("enrollment flow", () => {
   it("queues another app for approval, emails, and lets the operator approve or deny", async () => {
     repos.set("a/iAPS", repo(3, "a/iAPS", { fork: true, parent: { id: 5, full_name: "Artificial-Pancreas/iAPS" } }));
     repos.set("a/Other", repo(4, "a/Other", { fork: true, parent: { id: 6, full_name: "x/Other" } }));
+    workflows.set("a/iAPS", ["build_iAPS.yml", "build_trio.yml"]);
+    workflows.set("a/Other", ["build_loop.yml"]);
     await install([{ id: 3, full_name: "a/iAPS" }, { id: 4, full_name: "a/Other" }]);
     expect(enrolled).toEqual([]);
     expect(mail).toEqual(["Guardian needs your approval: a/iAPS", "Guardian needs your approval: a/Other"]);
@@ -115,6 +120,25 @@ describe("enrollment flow", () => {
     expect(await deny(d, 4)).toContain("denied");
     expect(await approve(d, 99, "trio")).toContain("not waiting");
     expect(await approve(d, 4, "nope")).toContain("Pick Trio");
+  });
+
+  it("skips a fork of something unrelated without asking the operator", async () => {
+    repos.set("a/os-aid-guardian", repo(7, "a/os-aid-guardian", { fork: true, parent: { id: 8, full_name: "m/os-aid-guardian" } }));
+    workflows.set("a/os-aid-guardian", ["ci.yml", "deploy.yml"]);
+    await install([{ id: 7, full_name: "a/os-aid-guardian" }]);
+    expect(mail).toEqual([]);
+    expect(enrolled).toEqual([]);
+    const row = await d.db.prepare("SELECT state, reason FROM candidates WHERE repo_id = 7").first<{ state: string; reason: string }>();
+    expect(row).toEqual({ state: "ignored", reason: "A fork with no Trio, Loop or LoopFollow build workflow." });
+  });
+
+  it("asks the operator about a fork of a Trio variant, with Trio as the guess", async () => {
+    repos.set("a/Tai-dev", repo(9, "a/Tai-dev", { fork: true, parent: { id: 10, full_name: "m/Tai" } }));
+    workflows.set("a/Tai-dev", ["validate_secrets.yml", "build_trio.yml"]);
+    await install([{ id: 9, full_name: "a/Tai-dev" }]);
+    expect(mail).toEqual(["Guardian needs your approval: a/Tai-dev"]);
+    const row = await d.db.prepare("SELECT state, app, reason FROM candidates WHERE repo_id = 9").first<{ state: string; app: string; reason: string }>();
+    expect(row).toEqual({ state: "pending", app: "trio", reason: "A fork of m/Tai with a Trio build workflow." });
   });
 
   it("spreads a large install over several runs instead of one", async () => {

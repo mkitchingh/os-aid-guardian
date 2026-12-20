@@ -23,7 +23,7 @@ Nothing tells you when a build didn't happen. You find out when the app stops op
 ## Getting started
 
 1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Set up with GitHub**.
-2. On GitHub, choose your Trio, Loop or LoopFollow fork. Guardian only sees the repos you pick.
+2. On GitHub, choose **Only select repositories** and pick your Trio, Loop or LoopFollow fork. Guardian only sees the repos you pick.
 3. GitHub sends you back to your Guardian page. Your fork is protected right away, and Guardian checks it once a week from then on.
 4. Add an alert email on that page. Cloudflare, which runs Guardian, will email you a link to confirm the address.
 
@@ -184,7 +184,7 @@ Guardian runs entirely on the Cloudflare Workers free plan.
 
 - **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm for its weekly check, a scheduled build, or a follow-up while a build runs. There's no central loop that can fall behind.
 - **D1** keeps a directory of repos, an event log, and the runner wait times.
-- **Enrollment follows GitHub's install events.** The App's webhook tells Guardian when someone installs it or adds or removes a repo. Each new repo is checked once: a Trio, Loop or LoopFollow fork is protected right away, any other fork waits for the operator to approve it, and anything else is ignored. Large installs are processed a few repos at a time so no single request runs long. The operator gets an email for each new protected repo and each repo waiting for approval.
+- **Enrollment follows GitHub's install events.** The App's webhook tells Guardian when someone installs it or adds or removes a repo. Each new repo is checked once: a Trio, Loop or LoopFollow fork is protected right away, a fork of something else that has a Trio, Loop or LoopFollow build workflow (a variant of one of the apps) waits for the operator to approve it, and anything else is ignored. Large installs are processed a few repos at a time so no single request runs long. The operator gets an email for each new protected repo and each repo waiting for approval.
 - **An hourly cron sweep** is a backup. It finishes any repos still waiting to be checked, goes through a couple of installations each hour to catch missed webhooks or removed repos, and wakes any repo whose alarm is overdue. Normally each repo runs on its own timer.
 - **Email** goes out through the Workers `send_email` binding from a Cloudflare sending domain.
 - **A GitHub Actions watchdog** checks `/status` every hour from outside Cloudflare. It fails, and GitHub emails the repo owner, if the sweep stops or falls behind, or if sign-in or email isn't configured. Repos that need attention are only noted, because their owners get their own email.
