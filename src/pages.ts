@@ -128,7 +128,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </div></section>
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
-  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop or LoopFollow, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
+  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop or LoopFollow, built with GitHub Actions (Browser Build).</p><p style="margin:0 0 8px;color:#3C4450">To diagnose a failed Trio build, go to <a href="https://nocturne.run/aid-doctor">AID Doctor</a>.</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
 </section></main>`;
   return layout("OS-AID Guardian", body, opts.signedIn);
 }

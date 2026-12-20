@@ -105,6 +105,12 @@ describe("email content", () => {
     // A build the fork started on its own gets no email.
     expect(planEmail({ ...s, justBuilt: undefined }, null, at).send).toBeNull();
   });
+  it("points failed Trio builds to AID Doctor with the repo to enter, but not other apps", () => {
+    const trio = renderEmail("build_failed", attention("build_failed"), now);
+    expect(trio.text).toContain("To diagnose the error, go to https://nocturne.run/aid-doctor and enter yourname/Trio.");
+    const loop = renderEmail("build_failed", attention("build_failed", { appKey: "loop", fullName: "yourname/LoopWorkspace" }), now);
+    expect(loop.text).not.toContain("aid-doctor");
+  });
 });
 
 
