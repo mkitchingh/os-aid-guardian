@@ -187,7 +187,7 @@ The rest of this page covers how Guardian works and how to run your own copy. No
 Guardian runs entirely on the Cloudflare Workers free plan.
 
 - **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm for its weekly check, a scheduled build, or a follow-up while a build runs. There's no central loop that can fall behind.
-- **D1** keeps a directory of repos, an event log, the runner wait times, and a copy of each email sent in the last 90 days.
+- **D1** keeps a directory of repos, an event log, and the runner wait times.
 - **Enrollment follows GitHub's install events.** The App's webhook tells Guardian when someone installs it or adds or removes a repo. Each new repo is checked once: a Trio, Loop or LoopFollow fork is protected right away, a fork of something else that has a Trio, Loop or LoopFollow build workflow (a variant of one of the apps) waits for the operator to approve it, and anything else is ignored. Large installs are processed a few repos at a time so no single request runs long. The operator gets an email for each new protected repo and each repo waiting for approval.
 - **An hourly cron sweep** is a backup. It finishes any repos still waiting to be checked, goes through a couple of installations each hour to catch missed webhooks or removed repos, and wakes any repo whose alarm is overdue. Normally each repo runs on its own timer.
 - **Email** goes out through the Workers `send_email` binding from a Cloudflare sending domain.
@@ -221,7 +221,7 @@ Every action is logged as an event with a link to the run.
 
 - `/` is the home page. The **Set up with GitHub** button appears only when `SIGNUP_OPEN` is `true`.
 - `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked right after sign-in. Every form post checks the request's origin.
-- `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows totals, the approval queue, and a searchable, paged table of every repo. Each repo has its own page with its events, where the operator can set its alert address, send a test email or a one-off message, and run a check. `/admin/emails` lists every email Guardian sent in the last 90 days, and each one can be opened as it was received. `/admin/setup` shows the webhook URL and secret, the Setup URL, and how many of Cloudflare's 200 alert addresses are used.
+- `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows totals, the approval queue, and a searchable, paged table of every repo. Each repo has its own page with its events, where the operator can set its alert address, send a test email or a one-off message, and run a check. `/admin/setup` shows the webhook URL and secret, the Setup URL, and how many of Cloudflare's 200 alert addresses are used.
 - `/setup` is the GitHub App's Setup URL. After installing, people are signed in and land on a welcome screen that waits for their repos to appear.
 - `POST /github/webhook` receives the GitHub App's events. Each delivery's signature is checked against a secret derived from the App private key.
 - `GET /health` returns `ok`.
