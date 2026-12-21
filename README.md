@@ -97,7 +97,7 @@ Emails come from `guardian@notify.mkitchin.com`.
 
 ### Your alert address
 
-Set it on your Guardian page. It's used for all your apps. Guardian runs on Cloudflare's free plan, which can only send to addresses that have been confirmed with Cloudflare, so Cloudflare will email a confirmation link to any new address. After you click it, press **I've verified it**, or wait and Guardian will pick it up within the hour. You can change the address or turn alerts off on the same page. When no app uses an address any more, Guardian removes it from Cloudflare.
+Set it on your Guardian page. It's used for all your apps. Guardian runs on Cloudflare's free plan, which can only send to addresses that have been confirmed with Cloudflare, so Cloudflare will email a confirmation link to any new address. After you click it, press **I've verified it**, or wait and Guardian will pick it up within the hour. If something went wrong before your address was set up, Guardian sends that email once it is. You can change the address or turn alerts off on the same page. When no app uses an address any more, Guardian removes it from Cloudflare.
 
 ### When a build fails
 
@@ -207,7 +207,7 @@ Each repo's check is offset by 0 to 10 minutes (always the same for that repo) s
 - For a fork with no schedule, the monthly build is skipped if a build reached TestFlight in the last 6 days.
 - A run counts as built only when its `Build` job succeeded.
 - When a build fails, Guardian downloads only the last 256 KB of the failed job's log to find the reason. Nothing from the log is stored except the one error line.
-- "Never got a runner" means every failed job is a macOS job with no runner and no steps. Only that is retried, with `rerun-failed-jobs`: 3 times for the weekly check, 8 times for a scheduled build.
+- "Never got a runner" means every failed job is a macOS job with no runner and no steps. The "Explain a missing runner" job in newer Trio and Loop versions is ignored here, since it fails on purpose when the build gets no Mac. Only that is retried, with `rerun-failed-jobs`: 3 times for the weekly check, 8 times for a scheduled build.
 - A dispatch is sent once. If the new run cannot be found afterwards, Guardian raises an alert instead of sending a second one.
 - A run still going after 10 hours is flagged as stuck.
 - Lost access (401, 403, 404) is flagged and rechecked every 6 hours.
