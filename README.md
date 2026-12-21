@@ -91,6 +91,8 @@ You get **one** email per problem, saying what happened and what to do. There ar
 
 When Guardian had to start a build itself and it reached TestFlight, you also get one email saying what Guardian did. Builds your fork runs on its own don't send email.
 
+If Guardian started a build to pull in your app's updates and the build worked but your fork still doesn't have them, that email says so. This usually means your GH_PAT secret is missing the workflow permission. Until you fix it and press **Check now**, Guardian won't rebuild every week just for those updates.
+
 Emails come from `guardian@notify.mkitchin.com`.
 
 ### Your alert address
