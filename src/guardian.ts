@@ -1,3 +1,4 @@
+import { recordSent } from "./sent";
 import { splitCc } from "./alerts";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
@@ -125,9 +126,11 @@ export class RepoGuardian extends DurableObject<Env> {
         await this.env.EMAIL.send({ from: FROM, to: addr, subject: msg.subject, text: msg.text, html: msg.html });
         events.push(emailEvent(plan.send, addr, false));
         anySent = true;
+        await recordSent(this.env.DB, { repoId: next.repoId, to: addr, kind: plan.send.kind, ...msg });
       } catch (e) {
         const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
         events.push(emailEvent(plan.send, addr, false, code));
+        await recordSent(this.env.DB, { repoId: next.repoId, to: addr, kind: plan.send.kind, ...msg, error: code });
       }
     }
     // If nobody got it, let the next problem check try again rather than marking this one sent.

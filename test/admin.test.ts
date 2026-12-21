@@ -15,3 +15,25 @@ describe("admin table", () => {
     expect(html).toContain("Dec 20, 26");
   });
 });
+
+describe("sent emails", () => {
+  it("keeps a copy of each email, lists it, shows it safely, and drops old ones", async () => {
+    const { recordSent, pruneSent } = await import("../src/sent");
+    const { adminEmails, adminEmail } = await import("../src/admin");
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (9, 'someone/Trio', 5, 'trio', 'protected', 'live', 0)`);
+    const now = Date.parse("2026-12-21T23:00:00Z");
+    await recordSent(db, { repoId: 9, to: "a@example.com", kind: "build_failed", subject: "Trio build failed", text: "plain", html: "<p>hi<script>x</script></p>" }, now);
+    await recordSent(db, { repoId: null, to: "me@example.com", kind: "operator", subject: "Old one", text: "old" }, now - 91 * 86_400_000);
+    const env = { DB: db } as unknown as Env;
+    let list = await (await adminEmails(env, "me@example.com", new URL("https://x/admin/emails"))).text();
+    expect(list).toContain("Trio build failed");
+    expect(list).toContain("Old one");
+    const one = await (await adminEmail(env, "me@example.com", 1)).text();
+    expect(one).toContain('<iframe sandbox title="The email" srcdoc="&lt;p&gt;hi&lt;script&gt;');
+    await pruneSent(db, now);
+    list = await (await adminEmails(env, "me@example.com", new URL("https://x/admin/emails?repo=9"))).text();
+    expect(list).toContain("Trio build failed");
+    expect(list).not.toContain("Old one");
+  });
+});

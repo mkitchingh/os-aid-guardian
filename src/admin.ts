@@ -1,3 +1,4 @@
+import { getSent, KEEP_SENT_DAYS, listSent, recordSent } from "./sent";
 import { ICON_LINKS } from "./icons";
 import { cfConfig, DESTINATION_LIMIT, ensureDestination, listDestinations, splitCc } from "./alerts";
 import { appByKey, APPS } from "./apps";
@@ -103,7 +104,7 @@ function shell(title: string, email: string, notice: string | null, body: string
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${ICON_LINKS}<style>${STYLE}</style></head><body><main>
 <header><h1><a href="/admin" style="color:inherit;text-decoration:none">OS-AID Guardian admin</a></h1>
-<nav><a href="/admin">Everyone</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
+<nav><a href="/admin">Everyone</a><a href="/admin/emails">Sent emails</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
 <p class="who">Signed in as ${esc(email)}</p>
 ${notice ? `<p class="n">${esc(notice)}</p>` : ""}
 ${body}
@@ -273,6 +274,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <div style="display:flex;flex-wrap:wrap;gap:8px">
 <form method="post" action="/admin/repos/${r.repo_id}/test-email" class="inline" data-busy="Sending..."><button${r.notify_email || r.notify_cc ? "" : " disabled"}>Send test email</button></form>
 <form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>
+<a href="/admin/emails?repo=${r.repo_id}" style="align-self:center">Sent emails</a>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>
 <h2>Send a message</h2><div class="box">
@@ -397,8 +399,10 @@ async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: 
     try {
       await env.EMAIL.send({ from: FROM, to, subject: m.subject, text: m.text, html: m.html });
       out.push(`sent to ${to}`);
+      await recordSent(env.DB, { repoId, to, kind: label === "Message" ? "message" : "test", ...m });
     } catch (e) {
       const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
+      await recordSent(env.DB, { repoId, to, kind: label === "Message" ? "message" : "test", ...m, error: code });
       out.push(
         code === "E_RECIPIENT_PLAN_RESTRICTED" || code === "E_RECIPIENT_NOT_ALLOWED"
           ? `not sent to ${to} (not a verified address in Cloudflare yet)`
@@ -407,4 +411,46 @@ async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: 
     }
   }
   return `${label} ${out.join("; ")}.`;
+}
+
+const SENT_PAGE = 50;
+const KIND_LABEL: Record<string, string> = { message: "Message", test: "Test", operator: "To you" };
+
+// Every email Guardian sent in the last 90 days, newest first. ?repo= narrows it to one repo.
+export async function adminEmails(env: Env, email: string, url: URL): Promise<Response> {
+  const repoParam = url.searchParams.get("repo");
+  const repoId = repoParam && /^\d+$/.test(repoParam) ? Number(repoParam) : null;
+  const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
+  const { rows, total } = await listSent(env.DB, repoId, SENT_PAGE, (page - 1) * SENT_PAGE);
+  const name = repoId === null ? null : rows[0]?.full_name ?? (await env.DB.prepare("SELECT full_name FROM repos WHERE repo_id = ?1").bind(repoId).first<{ full_name: string }>())?.full_name ?? `repo ${repoId}`;
+  const list = rows
+    .map(
+      (r) => `<tr><td class="t">${esc(fmt(r.at))}</td><td><a href="/admin/emails/${r.id}">${esc(r.subject)}</a>${r.error ? ` <span class="pill attention">not sent</span>` : ""}</td><td>${esc(r.to_addr)}</td><td>${r.repo_id ? `<a href="/admin/repos/${r.repo_id}">${esc(r.full_name ?? String(r.repo_id))}</a>` : '<span class="muted">none</span>'}</td><td class="muted">${esc(KIND_LABEL[r.kind] ?? r.kind)}</td></tr>`,
+    )
+    .join("");
+  const q = (p: number) => `/admin/emails?${repoId === null ? "" : `repo=${repoId}&`}page=${p}`;
+  const pager =
+    total > SENT_PAGE
+      ? `<p>${page > 1 ? `<a href="${q(page - 1)}">Newer</a> ` : ""}Page ${page} of ${Math.ceil(total / SENT_PAGE)}${page * SENT_PAGE < total ? ` <a href="${q(page + 1)}">Older</a>` : ""}</p>`
+      : "";
+  const body = `<h2>Sent emails${name ? ` for ${esc(name)}` : ""}</h2>
+<p class="muted">Every email Guardian sent in the last ${KEEP_SENT_DAYS} days, including ones that failed to send.${repoId === null ? "" : ' <a href="/admin/emails">Show all</a>'}</p>
+<div class="box"><table><tr><th>When</th><th>Subject</th><th>To</th><th>Repo</th><th>Kind</th></tr>${list || '<tr><td colspan="5">No emails yet.</td></tr>'}</table></div>${pager}`;
+  return shell("Sent emails · Guardian admin", email, null, body);
+}
+
+// One email, shown as the person received it. The HTML is shown in a sandboxed frame so nothing in it can run.
+export async function adminEmail(env: Env, email: string, id: number): Promise<Response> {
+  const r = await getSent(env.DB, id);
+  if (!r) return shell("Not found · Guardian admin", email, "That email isn't on file. Emails are kept for 90 days.", "");
+  const view = r.html
+    ? `<iframe sandbox title="The email" srcdoc="${esc(r.html)}" style="width:100%;height:720px;border:1px solid #E2E6EC;border-radius:10px;background:#EEF0F3"></iframe>`
+    : `<div class="box"><pre style="white-space:pre-wrap;margin:0;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace">${esc(r.text)}</pre></div>`;
+  const body = `<p><a href="/admin/emails${r.repo_id ? `?repo=${r.repo_id}` : ""}">Sent emails</a></p>
+<div class="box"><h2 style="margin-top:0">${esc(r.subject)}</h2>
+<p class="muted" style="margin:0">${esc(fmt(r.at))} · to ${esc(r.to_addr)} · ${esc(KIND_LABEL[r.kind] ?? r.kind)}${r.repo_id ? ` · <a href="/admin/repos/${r.repo_id}">${esc(r.full_name ?? String(r.repo_id))}</a>` : ""}</p>
+${r.error ? `<p class="n" style="margin:12px 0 0">Not sent: ${esc(r.error)}</p>` : ""}</div>
+<h2>As received</h2>${view}
+${r.html ? `<details style="margin-top:16px"><summary>Plain-text version</summary><div class="box" style="margin-top:8px"><pre style="white-space:pre-wrap;margin:0;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace">${esc(r.text)}</pre></div></details>` : ""}`;
+  return shell(`${r.subject} · Guardian admin`, email, null, body);
 }
