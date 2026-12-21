@@ -116,6 +116,17 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
   )
     .bind(user.id, user.login, Date.now())
     .run();
+  if (repos.length) {
+    const seen = Date.now();
+    await env.DB.batch(
+      repos.map((id) =>
+        env.DB.prepare(
+          `INSERT INTO user_repos (github_id, repo_id, seen_at) VALUES (?1, ?2, ?3)
+           ON CONFLICT (github_id, repo_id) DO UPDATE SET seen_at = excluded.seen_at`,
+        ).bind(user.id, id, seen),
+      ),
+    );
+  }
 
   const session: Session = { uid: user.id, login: user.login, repos, waiting, exp: Date.now() + SESSION_HOURS * 3600_000 };
   const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);

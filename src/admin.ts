@@ -178,7 +178,9 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
   const rows = (
     await env.DB.prepare(
       `SELECT r.*, i.account_login,
-         (SELECT MAX(u.last_signin) FROM users u WHERE lower(u.login) = lower(i.account_login)) AS last_signin
+         (SELECT MAX(t) FROM (
+            SELECT u.last_signin AS t FROM users u WHERE lower(u.login) = lower(i.account_login)
+            UNION ALL SELECT ur.seen_at FROM user_repos ur WHERE ur.repo_id = r.repo_id)) AS last_signin
        FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id
        WHERE ${whereSql} ORDER BY ${SORTS[sort]} LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`,
     )
