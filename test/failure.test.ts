@@ -12,6 +12,9 @@ describe("why a build failed", () => {
     // Trio 1.1.0
     ["::error::\u274C Assign the Trio App Group (group.org.nightscout.***.trio.trio-app-group) to these identifiers on developer.apple.com: Trio Watch App (org.nightscout.***.trio.watchkitapp). You only need to do this once. Then run the build again.", "Trio App Group"],
     ['error: Provisioning profile "match AppStore org.nightscout.***.trio.watchkitapp.TrioWatchComplication" doesn\'t include the App Group', "Trio App Group"],
+    // Validate Secrets, unsigned Apple agreement
+    ["::error::\u2757\ufe0f Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account (review and accept any updated agreement), then wait a few minutes for changes to take effect and try again.", "License Agreement"],
+    ["[!] A required agreement is missing or has expired. This request requires an in-effect agreement that has not been signed or has expired.", "License Agreement"],
     // LoopFollow docs
     ["The Apple Watch app identifiers are not set up yet", "Apple Watch identifiers"],
     ["The LoopFollow Notification Service identifier is not set up yet", "Notification Service identifier"],

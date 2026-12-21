@@ -47,6 +47,16 @@ const RULES: Rule[] = [
       RUN_AGAIN,
     ],
   },
+  // Trio, Loop and LoopFollow's Validate Secrets step, from fastlane's own message
+  {
+    match: /license agreement has been accepted|required agreement|accept any updated agreement/i,
+    cause: "Apple has a new Developer Program License Agreement that hasn't been accepted yet. Your secrets are fine.",
+    fix: [
+      "Sign in at developer.apple.com/account with the account that owns your Apple Developer membership, and accept the agreement shown at the top of the page.",
+      "Wait a few minutes for Apple to catch up.",
+      RUN_AGAIN,
+    ],
+  },
   // LoopFollow docs
   {
     match: /apple watch app identifiers are not set up yet/i,

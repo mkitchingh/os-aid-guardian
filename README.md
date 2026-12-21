@@ -124,6 +124,7 @@ It recognizes the errors listed in [TrioDocs](https://triodocs.org/install/build
 | Asset validation failed, or could not download/upload from App Store Connect | The fork is out of date | LoopDocs |
 | The bundle version must be higher | An intermittent TestFlight build number clash | LoopDocs |
 | Could not install WWDR certificate | Apple timed out, or the developer account isn't in good standing | LoopDocs |
+| Accept the latest developer program license agreement | Apple has a new agreement waiting to be accepted; the secrets are fine | Validate Secrets step |
 | A `FASTLANE_*` secret reported as wrong | Often an unsigned Apple agreement or expired card, otherwise the secret | LoopDocs |
 | A Validate secrets job failed | A secret is wrong; the run's annotation names it | LoopDocs |
 | The build ran past GitHub's time limit | A slow GitHub Mac; nothing to fix, try again | GitHub |
