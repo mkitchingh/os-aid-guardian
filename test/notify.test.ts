@@ -114,3 +114,15 @@ describe("email content", () => {
 });
 
 
+
+describe("a message from the admin page", () => {
+  it("keeps paragraphs and numbers the steps", async () => {
+    const { noteEmail } = await import("../src/notify");
+    const m = noteEmail("Trio: about your builds", "Why your builds stopped", "First line\ncontinues.\n\nSecond paragraph.", "1. Do this\n\nDo that");
+    expect(m.subject).toBe("Trio: about your builds");
+    expect(m.text).toContain("First line continues.\n\nSecond paragraph.");
+    expect(m.text).toContain("1. Do this\n2. Do that");
+    expect(m.html.match(/<li>/g)?.length).toBe(2);
+    expect(m.html).toContain("Second paragraph.</p>");
+  });
+});

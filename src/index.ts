@@ -1,6 +1,6 @@
 import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
-import { adminHome, adminRepo, adminSetup, checkNow, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
+import { adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { appsPage, homePage, type RepoRow, type WaitingRow } from "./pages";
 import { derivedSecretHex, getSession, hmacSha256Hex, safeEqual, sessionKey } from "./session";
@@ -162,7 +162,7 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   const back = (path: string, notice: string) => Response.redirect(`${url.origin}${path}?notice=${encodeURIComponent(notice)}`, 303);
 
-  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email)$/);
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note)$/);
   if (m) {
     const repoId = Number(m[1]);
     let notice: string;
@@ -172,6 +172,7 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
       await guardian(env, repoId).catchUpEmail().catch(() => undefined);
     }
     else if (m[2] === "cc") notice = await setAlertCc(env, repoId, String((await req.formData()).get("cc") ?? ""));
+    else if (m[2] === "note") notice = await sendNote(env, repoId, await req.formData());
     else notice = await sendTestEmail(env, repoId);
     return back(`/admin/repos/${repoId}`, notice);
   }
