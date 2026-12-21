@@ -137,7 +137,13 @@ export async function requestAlertAddress(
 
 // Move any pending address that Cloudflare has now verified, for the given
 // repos or for all of them. Returns how many addresses were confirmed.
-export async function promoteVerified(db: D1Database, c: CfConfig, repoIds: number[] = [], fetcher: Fetcher = fetch): Promise<number> {
+export async function promoteVerified(
+  db: D1Database,
+  c: CfConfig,
+  repoIds: number[] = [],
+  fetcher: Fetcher = fetch,
+  onPromoted?: (repoIds: number[]) => Promise<void>,
+): Promise<number> {
   const scope = (from: number) => (repoIds.length ? `AND repo_id IN (${repoIds.map((_, i) => `?${i + from}`).join(",")})` : "");
   const pending = (
     await db
@@ -150,11 +156,15 @@ export async function promoteVerified(db: D1Database, c: CfConfig, repoIds: numb
   let changed = 0;
   for (const { email } of pending) {
     if (!verified.has(email)) continue;
+    const ids = (
+      await db.prepare(`SELECT repo_id FROM repos WHERE notify_pending = ?1 ${scope(2)}`).bind(email, ...repoIds).all<{ repo_id: number }>()
+    ).results.map((r) => r.repo_id);
     await db
       .prepare(`UPDATE repos SET notify_email = notify_pending, notify_pending = NULL, updated_at = ?2 WHERE notify_pending = ?1 ${scope(3)}`)
       .bind(email, Date.now(), ...repoIds)
       .run();
     changed++;
+    if (onPromoted && ids.length) await onPromoted(ids).catch(() => undefined);
   }
   return changed;
 }

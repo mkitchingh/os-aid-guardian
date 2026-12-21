@@ -136,3 +136,16 @@ describe("hasSchedule", () => {
     expect(hasSchedule('on:\n  # schedule:\n  #   - cron: "33 7 * * 0"\n  workflow_dispatch:\n')).toBe(false);
   });
 });
+
+describe("the missing-runner helper job (Trio 1.1.0, Loop dev)", () => {
+  it("treats a build that never got a Mac as a runner problem, not a failure", () => {
+    const run = { status: "completed", conclusion: "failure", event: "workflow_dispatch" } as any;
+    const jobs = [
+      { name: "Check status to decide whether to build", conclusion: "success", runner_name: "GitHub Actions 1", steps: [{}], labels: ["ubuntu-latest"] },
+      { name: "Build", conclusion: "cancelled", runner_name: null, steps: [], labels: ["macos-26"] },
+      { name: "Cancel run when there is nothing to build", conclusion: "skipped", runner_name: null, steps: [], labels: ["ubuntu-latest"] },
+      { name: "Explain a missing runner", conclusion: "failure", runner_name: "GitHub Actions 2", steps: [{ name: "Explain a missing runner", conclusion: "failure" }], labels: ["ubuntu-latest"] },
+    ] as any;
+    expect(classifyRun(run, jobs, "Build")).toBe("runner_start");
+  });
+});

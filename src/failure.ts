@@ -1,3 +1,4 @@
+import { isHelperJob } from "./decide";
 // Works out why a build failed, from the failed job's step names and the end
 // of its log, so the alert email can say what probably went wrong and how to
 // fix it. Every rule comes from the apps' own docs, and only from them:
@@ -135,7 +136,7 @@ const shorten = (s: string, n = 240) => (s.length > n ? `${s.slice(0, n - 3)}...
 
 // The failed job and step. Prefers the build job; ignores jobs that never ran.
 export function failedStep(jobs: Job[], buildJob: string): { job: Job; step: string | null } | null {
-  const failed = jobs.filter((j) => ["failure", "timed_out", "cancelled"].includes(j.conclusion ?? ""));
+  const failed = jobs.filter((j) => ["failure", "timed_out", "cancelled"].includes(j.conclusion ?? "") && !isHelperJob(j));
   const job = failed.find((j) => j.name === buildJob) ?? failed[0];
   if (!job) return null;
   const step = job.steps?.find((s) => s.conclusion === "failure" || s.conclusion === "cancelled" || s.conclusion === "timed_out")?.name ?? null;

@@ -72,7 +72,7 @@ async function sweep(env: Env): Promise<void> {
     await setMeta(env.DB, { reconcile_cursor: JSON.stringify(next) });
     await processNew(d, PROCESS_PER_SWEEP);
     const cf = cfConfig(env);
-    if (cf) await promoteVerified(env.DB, cf).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
+    if (cf) await promoteVerified(env.DB, cf, [], fetch, catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
     await refreshSchedules(env);
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
       await guardian(env, id).poke();
@@ -167,7 +167,10 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
     const repoId = Number(m[1]);
     let notice: string;
     if (m[2] === "check") notice = await checkNow(env, repoId);
-    else if (m[2] === "email") notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
+    else if (m[2] === "email") {
+      notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
+      await guardian(env, repoId).catchUpEmail().catch(() => undefined);
+    }
     else if (m[2] === "cc") notice = await setAlertCc(env, repoId, String((await req.formData()).get("cc") ?? ""));
     else notice = await sendTestEmail(env, repoId);
     return back(`/admin/repos/${repoId}`, notice);
@@ -216,7 +219,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       // Pick up an address the person has just verified with Cloudflare.
       const marks = ids.map((_, i) => `?${i + 1}`).join(",");
       const hasPending = await env.DB.prepare(`SELECT 1 FROM repos WHERE notify_pending IS NOT NULL AND repo_id IN (${marks}) LIMIT 1`).bind(...ids).first();
-      if (hasPending) await promoteVerified(env.DB, cf, ids).catch(() => 0);
+      if (hasPending) await promoteVerified(env.DB, cf, ids, fetch, catchUp(env)).catch(() => 0);
     }
     if (ids.length) {
       const marks = ids.map((_, i) => `?${i + 1}`).join(",");
@@ -269,7 +272,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       : [];
     let notice: string;
     if (a[1] === "check") {
-      const n = await promoteVerified(env.DB, cf, mine).catch(() => -1);
+      const n = await promoteVerified(env.DB, cf, mine, fetch, catchUp(env)).catch(() => -1);
       notice = n > 0 ? "Verified. Alerts will go to that address." : n === 0 ? "Cloudflare hasn't seen the click yet. Open the link in Cloudflare's email, then try again." : "Couldn't check just now. Please try again in a minute.";
     } else if (a[1] === "remove") {
       notice = (await removeAlertAddress(env.DB, cf, mine, (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).filter(Boolean))).notice;
@@ -321,6 +324,11 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
   }
   return new Response("Not found", { status: 404 });
 }
+
+// Sends any alert that was held back while a repo had no alert address.
+const catchUp = (env: Env) => async (ids: number[]) => {
+  for (const id of ids) await guardian(env, id).catchUpEmail().catch(() => undefined);
+};
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

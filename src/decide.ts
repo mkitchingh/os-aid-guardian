@@ -10,6 +10,10 @@ export type RunVerdict =
 
 const FAILED = new Set(["failure", "cancelled", "timed_out"]);
 
+// Trio 1.1.0 and Loop dev add a job that fails on purpose to post "GitHub was
+// too busy" when another job never got a Mac. It isn't a failure of its own.
+export const isHelperJob = (job: Job) => /^explain a missing runner$/i.test(job.name.trim());
+
 function isBuildJob(job: Job, buildJob: string): boolean {
   return job.name.toLowerCase() === buildJob.toLowerCase();
 }
@@ -29,7 +33,7 @@ export function classifyRun(run: Run, jobs: Job[], buildJob: string): RunVerdict
   if (run.status !== "completed") return "running";
   const build = jobs.find((j) => isBuildJob(j, buildJob));
   if (run.conclusion === "success") return build?.conclusion === "success" ? "built" : "nothing_due";
-  const failed = jobs.filter((j) => FAILED.has(j.conclusion ?? ""));
+  const failed = jobs.filter((j) => FAILED.has(j.conclusion ?? "") && !isHelperJob(j));
   if (failed.length > 0 && failed.every(neverStarted)) return "runner_start";
   if (run.conclusion === "cancelled" && run.event === "schedule" && (!build || build.conclusion === "skipped")) {
     return "nothing_due";
