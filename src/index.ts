@@ -1,6 +1,7 @@
+import { pruneSent, recordSent } from "./sent";
 import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
-import { adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
+import { adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { appsPage, homePage, type RepoRow, type WaitingRow } from "./pages";
 import { derivedSecretHex, getSession, hmacSha256Hex, safeEqual, sessionKey } from "./session";
@@ -40,6 +41,7 @@ async function notifyAdmin(env: Env, subject: string, text: string): Promise<voi
   if (!to || !env.EMAIL) return;
   try {
     await env.EMAIL.send({ from: FROM, to, subject, text: `${text}\n` });
+    await recordSent(env.DB, { repoId: null, to, kind: "operator", subject, text: `${text}\n` });
   } catch (e) {
     console.log(JSON.stringify({ msg: "admin email failed", error: (e as { code?: string }).code ?? String(e) }));
   }
@@ -74,6 +76,7 @@ async function sweep(env: Env): Promise<void> {
     const cf = cfConfig(env);
     if (cf) await promoteVerified(env.DB, cf, [], fetch, catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
     await refreshSchedules(env);
+    await pruneSent(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "sent email cleanup failed", error: String(e) })));
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
       await guardian(env, id).poke();
     }
@@ -151,6 +154,9 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
 
   if (req.method === "GET") {
     if (url.pathname === "/admin") return adminHome(env, email, url);
+    if (url.pathname === "/admin/emails") return adminEmails(env, email, url);
+    const sent = url.pathname.match(/^\/admin\/emails\/(\d+)$/);
+    if (sent) return adminEmailPage(env, email, Number(sent[1]));
     if (url.pathname === "/admin/setup")
       return adminSetup(env, email, await derivedSecretHex(env.GITHUB_APP_PRIVATE_KEY, "guardian-webhook-v1"), url.origin);
     const r = url.pathname.match(/^\/admin\/repos\/(\d+)$/);
