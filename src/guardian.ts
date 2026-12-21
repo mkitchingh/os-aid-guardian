@@ -98,8 +98,10 @@ export class RepoGuardian extends DurableObject<Env> {
     const now = Date.now();
     const emailed = (await this.ctx.storage.get<string>("emailed")) ?? null;
     const plan = planEmail(next, emailed, now);
-    if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
-    if (!plan.send) return;
+    if (!plan.send) {
+      if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
+      return;
+    }
     const row = await this.env.DB.prepare("SELECT notify_email, notify_cc FROM repos WHERE repo_id = ?1")
       .bind(next.repoId)
       .first<{ notify_email: string | null; notify_cc: string | null }>();
@@ -107,9 +109,11 @@ export class RepoGuardian extends DurableObject<Env> {
     const extra = splitCc(row?.notify_cc).filter((e) => e !== to);
     const all = [...(to ? [to] : []), ...extra];
     if (!all.length) {
-      events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set.` });
+      // Not marked as sent, so it goes out once an address is added.
+      events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set yet. It will be sent once one is.` });
       return;
     }
+    if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
     if (next.mode !== "live" || !this.env.EMAIL) {
       for (const addr of all) events.push(emailEvent(plan.send, addr, true));
       return;
@@ -176,6 +180,18 @@ export class RepoGuardian extends DurableObject<Env> {
 
   // Brings the stored weekly check time up to date after a rules change,
   // without running a check.
+  // Sends an alert that was held back because no address was set yet.
+  async catchUpEmail(): Promise<void> {
+    await this.serial(async () => {
+      const s = await this.load();
+      // Only problems wait for an address; a held-back success email isn't worth sending late.
+      if (!s || s.phase !== "attention") return;
+      const events: Engine["events"] = [];
+      await this.notify(s, events);
+      if (events.length) await this.persist(s, events);
+    });
+  }
+
   async refresh(): Promise<void> {
     await this.serial(async () => {
       const s = await this.load();
