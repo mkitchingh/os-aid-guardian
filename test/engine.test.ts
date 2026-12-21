@@ -1,3 +1,4 @@
+import { renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
 import { Engine, initialState, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
@@ -589,5 +590,52 @@ describe("forks with no build schedule", () => {
     const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, noSchedule: true }), "alarm");
     expect(kinds(e)).toEqual(["schedule_found", "waiting_for_fork"]);
     expect(s.noSchedule).toBe(false);
+  });
+});
+
+describe("builds that don't bring the fork up to date", () => {
+  async function updateBuild(stillBehind: number) {
+    now = utc("2026-12-20T06:48:00");
+    gh.source = "on:\n  workflow_dispatch:\n";
+    gh.ahead = 2;
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, noSchedule: true }), "alarm");
+    expect(gh.mutations()).toContain("dispatch");
+    now += 40 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [job()]);
+    gh.ahead = stillBehind;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    return { s, e };
+  }
+
+  it("notices when an update build didn't pull in the updates, and says so in the email", async () => {
+    const { s, e } = await updateBuild(2);
+    expect(kinds(e)).toEqual(["sync_blocked", "built"]);
+    expect(s.syncBlocked).toBe(true);
+    expect(s.justBuilt?.syncBlocked).toBe(true);
+    const mail = renderEmail("built_by_guardian", s, now);
+    expect(mail.subject).toBe("Trio built, but it didn't get the update");
+    expect(mail.text).toContain("workflow permission");
+  });
+
+  it("doesn't rebuild every week for the same updates, but Check now still tries", async () => {
+    let { s } = await updateBuild(2);
+    now = s.nextAt;
+    let e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["sync_blocked", "not_due"]);
+    const before = gh.mutations().filter((m) => m === "dispatch").length;
+    e = engine();
+    s = await e.wake(s, "check_now");
+    expect(gh.mutations().filter((m) => m === "dispatch").length).toBe(before + 1);
+  });
+
+  it("stays quiet when the update build caught the fork up", async () => {
+    const { s, e } = await updateBuild(0);
+    expect(kinds(e)).toEqual(["built"]);
+    expect(s.syncBlocked).toBe(false);
+    expect(renderEmail("built_by_guardian", s, now).subject).toBe("Trio: Guardian started your build and it reached TestFlight");
   });
 });

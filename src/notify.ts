@@ -103,6 +103,21 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       steps.push(b?.manual ? "Guardian started the build you scheduled" : `Guardian started the build${reason ? ` because ${reason}` : ""}`);
       const tries = b && b.attempts > 1 ? ` It took ${b.attempts} tries because GitHub had no Mac free at first.` : "";
       const until = expires ? ` The new build works until about ${expires}.` : "";
+      if (b?.syncBlocked) {
+        return {
+          subject: `${app} built, but it didn't get the update`,
+          headline: `Your ${app} build worked, but your fork didn't update`,
+          what: `Guardian started a build of ${repo} because ${app} has updates your fork didn't have. The build reached TestFlight, but it didn't pull in the updates, so it's still the older version.${until} This usually means the GH_PAT secret in your fork is missing the workflow permission, which the build needs to update your fork.`,
+          todo: [
+            "Go to https://github.com/settings/tokens and open the token you use as GH_PAT.",
+            "Tick the workflow box (it also ticks repo) and save. If the token has expired, make a new one with workflow ticked and put it in your fork's GH_PAT secret.",
+            "On your Guardian page, press Check now to build again.",
+          ],
+          runUrl: b.runUrl,
+          runLabel: "See the build on GitHub",
+          footer: "Until this is fixed, Guardian won't rebuild every week just for updates. Monthly builds and expiry warnings carry on.",
+        };
+      }
       return {
         subject: `${app}: Guardian started your build and it reached TestFlight`,
         headline: `Your ${app} build reached TestFlight`,

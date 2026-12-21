@@ -40,6 +40,7 @@ export interface JustBuilt {
   attempts: number;
   reenabled: number;
   manual: boolean;
+  syncBlocked?: boolean; // built, but the fork still didn't have the app's updates
 }
 
 export interface RepoState {
@@ -63,6 +64,7 @@ export interface RepoState {
   failure?: Failure & { runUrl: string }; // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
+  syncBlocked?: boolean; // the last update build didn't bring the fork up to date
 }
 
 export interface GuardianEvent {
@@ -228,7 +230,14 @@ export class Engine {
       }
     }
 
+    if (ahead === 0 || settings.scheduledSync === "false") s.syncBlocked = false;
     let due = buildDue({ slotAt, now, lastUploadAt: s.lastUploadAt, upstreamAhead: ahead, settings });
+    // A build won't pull in the updates until the person fixes their token, so
+    // don't rebuild every week for nothing. Check now still tries.
+    if (due === "upstream_updates" && s.syncBlocked && reason !== "check_now") {
+      this.log("sync_blocked", `${app.name} has updates, but your last build couldn't pull them into your fork. Fix your GH_PAT, then press Check now.`);
+      due = null;
+    }
     // Without a schedule, the monthly build may already have been done by hand.
     if (due === "monthly" && s.noSchedule && s.lastUploadAt !== null && now - s.lastUploadAt < 6 * DAY) {
       this.log("built_recently", "The monthly build is due, but a build reached TestFlight in the last few days.");
@@ -351,8 +360,19 @@ export class Engine {
         s.phase = "idle";
         s.lastOutcome = "built";
         s.failure = undefined;
+        if (tracked.startedBy === "guardian" && tracked.reason === "upstream_updates" && run.head_branch) {
+          // Did the build actually bring the fork up to date?
+          try {
+            const left = await gh.upstreamAhead(s.fullName, run.head_branch, app.upstream.split("/")[0]!);
+            s.syncBlocked = left > 0;
+            if (s.syncBlocked) this.log("sync_blocked", `The build worked, but your fork still doesn't have ${app.name}'s updates. Your GH_PAT probably needs the workflow permission.`, run.html_url);
+          } catch {
+            // Can't tell; leave it as it was.
+          }
+        }
         if (tracked.startedBy === "guardian") {
           s.justBuilt = {
+            syncBlocked: s.syncBlocked || undefined,
             at: now,
             runUrl: run.html_url,
             reason: tracked.reason ?? null,

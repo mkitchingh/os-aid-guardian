@@ -154,6 +154,7 @@ export interface RepoRow {
   progress?: string | null; // JSON Progress while a build is under way
   no_schedule?: number | null; // 1: the fork's build workflow has no schedule
   auto_builds?: number | null; // 0: the person turned off builds Guardian starts
+  sync_blocked?: number | null; // 1: the last update build didn't bring the fork up to date
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
@@ -264,7 +265,7 @@ function card(r: RepoRow, now: number): string {
   return `<article class="card${m.tone === "warn" ? " warn" : ""}">
   <div class="row"><div style="display:flex;gap:12px;align-items:center">${marker}<h2 style="margin:0;font-size:22px">${esc(m.headline)}</h2></div>
   <span class="muted" style="font-size:14px">${esc(r.full_name)}${r.mode === "live" ? "" : " · dry run"}</span></div>
-  <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>${noScheduleNote(r, m.app, m.tone)}${activityList(r)}
+  <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>${noScheduleNote(r, m.app, m.tone)}${r.sync_blocked ? `<p class="note" style="margin:-8px 0 20px;font-size:15px;color:#8A4B00">Your last build didn't pull in ${esc(m.app)}'s updates. Your fork's GH_PAT secret probably needs the workflow permission (at github.com/settings/tokens). After fixing it, press Check now.</p>` : ""}${activityList(r)}
   <div class="facts">
     <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not known yet"}</div></div>
     <div><div class="k">App works until about</div><div class="v">${m.expires ? `${t(m.expires, "date")} (${m.daysLeft} days)` : "Not known yet"}</div></div>
