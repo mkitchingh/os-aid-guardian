@@ -103,11 +103,12 @@ Set it on your Guardian page. It's used for all your apps. Guardian runs on Clou
 
 If the build itself fails, Guardian reads the end of the run's log. The email tells you which step failed, the most likely reason, the error line from the log, how to fix it, and links to the run. Your Guardian page shows the reason too.
 
-It recognizes the errors listed in [TrioDocs](https://triodocs.org/install/build/browser/browser-build-errors/), [LoopDocs](https://loopkit.github.io/loopdocs/browser/bb-errors/) and the [LoopFollow docs](https://loopfollowdocs.org/build/lf-browser-build), and the causes and fixes come from those pages.
+It recognizes the errors listed in [TrioDocs](https://triodocs.org/install/build/browser/browser-build-errors/), [LoopDocs](https://loopkit.github.io/loopdocs/browser/bb-errors/) and the [LoopFollow docs](https://loopfollowdocs.org/build/lf-browser-build), plus the App Group step in the [Trio 1.1.0 release notes](https://github.com/nightscout/Trio/releases/tag/v1.1.0). The causes and fixes come from those pages.
 
 | What the log shows | Most likely reason | From |
 |---|---|---|
 | `usernotifications.time-sensitive` entitlement | Time Sensitive Notifications is off for the Trio identifier (needed from Trio 0.8.4.3) | TrioDocs |
+| The Trio App Group is missing from the watch identifiers | Trio 1.1.0's watch app needs the App Group on Trio Watch App and Trio Watch Complication | Trio 1.1.0 release notes |
 | The Apple Watch app identifiers are not set up yet | The LoopFollow App Group is missing from the Watch identifiers | LoopFollow docs |
 | The Notification Service identifier is not set up yet | The LoopFollow App Group is missing from the Notification Service identifier | LoopFollow docs |
 | Reached the maximum number of available Distribution certificates | Apple's certificate limit is reached; revoke the Distribution certificates | LoopDocs |

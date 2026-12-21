@@ -3,6 +3,7 @@ import { isHelperJob } from "./decide";
 // of its log, so the alert email can say what probably went wrong and how to
 // fix it. Every rule comes from the apps' own docs, and only from them:
 //   Trio:       https://triodocs.org/install/build/browser/browser-build-errors/
+//               and the Trio 1.1.0 release notes (App Group on the watch identifiers)
 //   Loop:       https://loopkit.github.io/loopdocs/browser/bb-errors/
 //   LoopFollow: https://loopfollowdocs.org/build/lf-browser-build
 // When nothing matches, the email still names the failed step and quotes the
@@ -35,6 +36,16 @@ const RULES: Rule[] = [
     match: /usernotifications\.time-sensitive/i,
     cause: "Your Trio identifier doesn't have Time Sensitive Notifications turned on. Trio 0.8.4.3 and later need it.",
     fix: ["In your Apple Developer account, under Identifiers, turn on Time Sensitive Notifications for your Trio identifier (see Enable Time Sensitive Notifications in TrioDocs).", RUN_AGAIN],
+  },
+  // Trio 1.1.0 release notes and its build script
+  {
+    match: /assign the trio app group|provisioning profile "match appstore [^"]*\.trio\.watchkitapp[^"]*" doesn'?t (include|support) the .*app group/i,
+    cause: "Trio 1.1.0's Apple Watch app needs the Trio App Group, and it isn't on all of your Trio identifiers yet.",
+    fix: [
+      "On developer.apple.com, open Identifiers and add your Trio App Group to Trio Watch App and Trio Watch Complication (the error line below names the ones that are missing), then Save. You only need to do this once.",
+      "Steps: https://github.com/nightscout/Trio/blob/main/fastlane/testflight.md#add-app-group-to-bundle-identifiers",
+      RUN_AGAIN,
+    ],
   },
   // LoopFollow docs
   {
