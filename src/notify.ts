@@ -187,6 +187,10 @@ export function renderEmail(kind: string, s: RepoState, now: number) {
   const days = daysLeft(s, now);
   const expires = s.lastUploadAt ? fmtDate(s.lastUploadAt + 90 * DAY) : null;
   const c = copyFor(kind, app, s.fullName, days, expires, s);
+  return layout(c);
+}
+
+function layout(c: Copy) {
   const footer = c.footer ?? "You get this only when a build needs you or your app is close to expiring. One email per problem.";
   const runLabel = c.runLabel ?? "Open the failed run on GitHub";
 
@@ -207,7 +211,7 @@ export function renderEmail(kind: string, s: RepoState, now: number) {
 <div style="max-width:560px;margin:0 auto;padding:24px">
 <div style="background:#ffffff;border:1px solid #DDE1E7;border-radius:12px;padding:32px">
 <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3">${esc(c.headline)}</h1>
-<p style="margin:0 0 20px;font-size:16px;line-height:1.6;color:#3C4450">${esc(c.what)}</p>
+${c.what.split("\n\n").map((p) => `<p style="margin:0 0 20px;font-size:16px;line-height:1.6;color:#3C4450">${esc(p)}</p>`).join("")}
 ${c.log ? `<p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#3C4450">From the build log</p><pre style="margin:0 0 20px;padding:10px 12px;background:#F4F5F7;border-radius:8px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:#14181F">${esc(c.log)}</pre>` : ""}
 ${c.todo.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
 <ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
@@ -217,6 +221,19 @@ ${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)
 </div></div></body></html>`;
 
   return { subject: c.subject, text, html };
+}
+
+// A one-off message the operator writes on the admin page, in the same look as the alerts.
+// Paragraphs are separated by a blank line; steps are one per line.
+export function noteEmail(subject: string, headline: string, message: string, steps: string) {
+  const paras = message.split(/\n\s*\n/).map((p) => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean);
+  return layout({
+    subject,
+    headline,
+    what: paras.join("\n\n"),
+    todo: steps.split("\n").map((l) => l.replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean),
+    footer: "This is a one-off message from OS-AID Guardian about your app.",
+  });
 }
 
 export function testEmail() {

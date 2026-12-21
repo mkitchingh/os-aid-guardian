@@ -2,7 +2,7 @@ import { ICON_LINKS } from "./icons";
 import { cfConfig, DESTINATION_LIMIT, ensureDestination, listDestinations, splitCc } from "./alerts";
 import { appByKey, APPS } from "./apps";
 import type { Env } from "./guardian";
-import { FROM, testEmail } from "./notify";
+import { FROM, noteEmail, testEmail } from "./notify";
 
 // The operator's pages: totals, the approval queue, a searchable table of
 // everyone, a page per repo, and setup details. Built to stay usable with
@@ -263,7 +263,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
   const body = `<p><a href="/admin">Everyone</a></p>
 <div class="box">
 <h2 style="margin-top:0">${esc(r.full_name)} <span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span> <span class="muted" style="font-size:13px;font-weight:normal">${r.mode === "live" ? "live" : "dry run"}${r.account_login ? ` · account ${esc(r.account_login)}` : ""}</span></h2>
-<p>${esc(sentence(r))}</p>
+<p>${esc(sentence(r))}${r.scheduled_at ? ` Build scheduled for ${esc(fmt(r.scheduled_at))}.` : ""}</p>
 <form method="post" action="/admin/repos/${r.repo_id}/email" class="inline" style="flex-wrap:wrap;margin:0 0 12px">
 <label for="e${r.repo_id}" class="muted">Alerts go to</label>
 <input id="e${r.repo_id}" name="email" type="email" value="${esc(r.notify_email ?? "")}" placeholder="not set" style="min-width:260px"><button>Save</button></form>
@@ -275,6 +275,15 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>
+<h2>Send a message</h2><div class="box">
+<p class="muted" style="margin-top:0">Goes to this repo's alert addresses, in the same look as Guardian's alerts. Leave a blank line between paragraphs. Put one step per line.</p>
+<form method="post" action="/admin/repos/${r.repo_id}/note" data-busy="Sending..." style="display:grid;gap:8px;max-width:640px">
+<input name="subject" required placeholder="Subject" value="${esc(appByKey(r.app)?.name ?? r.app)}: ">
+<input name="headline" required placeholder="Headline">
+<textarea name="message" required rows="6" placeholder="Message"></textarea>
+<textarea name="steps" rows="5" placeholder="Steps (optional, one per line)"></textarea>
+<div><button${r.notify_email || r.notify_cc ? "" : " disabled"}>Send message</button></div>
+</form></div>
 <h2>Events</h2><div class="box"><table>${rows || '<tr><td colspan="2">No events yet.</td></tr>'}</table></div>`;
   return shell(`${r.full_name} · Guardian admin`, email, notice, body);
 }
@@ -360,14 +369,29 @@ export async function setAlertCc(env: Env, repoId: number, raw: string): Promise
     : `Saved. Alerts also go to ${list.join(", ")}.`;
 }
 
+export async function sendNote(env: Env, repoId: number, form: FormData): Promise<string> {
+  const f = (k: string) => String(form.get(k) ?? "").trim();
+  const [subject, headline, message] = [f("subject"), f("headline"), f("message")];
+  if (!subject || !headline || !message) return "Fill in the subject, headline and message.";
+  const m = noteEmail(subject, headline, message, f("steps"));
+  const result = await sendToRepo(env, repoId, m, "Message");
+  await env.DB.prepare("INSERT INTO events (repo_id, at, kind, detail) VALUES (?1, ?2, 'note', ?3)")
+    .bind(repoId, Date.now(), `${result} Subject: ${subject}`)
+    .run();
+  return result;
+}
+
 export async function sendTestEmail(env: Env, repoId: number): Promise<string> {
+  return sendToRepo(env, repoId, testEmail(), "Test email");
+}
+
+async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: string; html: string }, label: string): Promise<string> {
   const row = await env.DB.prepare("SELECT notify_email, notify_cc FROM repos WHERE repo_id = ?1")
     .bind(repoId)
     .first<{ notify_email: string | null; notify_cc: string | null }>();
   const all = [...new Set([...(row?.notify_email ? [row.notify_email] : []), ...splitCc(row?.notify_cc)])];
   if (!all.length) return "Set an alert address first.";
   if (!env.EMAIL) return "Email sending is not set up on this Worker.";
-  const m = testEmail();
   const out: string[] = [];
   for (const to of all) {
     try {
@@ -382,5 +406,5 @@ export async function sendTestEmail(env: Env, repoId: number): Promise<string> {
       );
     }
   }
-  return `Test email ${out.join("; ")}.`;
+  return `${label} ${out.join("; ")}.`;
 }
