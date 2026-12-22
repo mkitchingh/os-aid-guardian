@@ -639,3 +639,48 @@ describe("builds that don't bring the fork up to date", () => {
     expect(renderEmail("built_by_guardian", s, now).subject).toBe("Trio: Guardian started your build and it reached TestFlight");
   });
 });
+
+describe("a GH_PAT without the workflow permission", () => {
+  async function guardianBuild(checkLog: string, outcome: "success" | "failure") {
+    now = utc("2026-12-20T06:48:00");
+    gh.source = "on:\n  workflow_dispatch:\n";
+    gh.ahead = 2;
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, noSchedule: true }), "alarm");
+    now += 40 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: outcome, updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [
+      job({ id: 71, name: "Check status to decide whether to build", conclusion: "success", labels: ["ubuntu-latest"] }),
+      job({ id: 72, conclusion: outcome }),
+    ]);
+    gh.logs.set(71, checkLog);
+    gh.logs.set(72, "error: something else");
+    gh.ahead = 0;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    return { s, e };
+  }
+  const NO_WF = "2026-12-20T06:50:01.1Z The GH_PAT secret has repo (but not workflow) permissions.";
+
+  it("adds a note to the success email", async () => {
+    const { s, e } = await guardianBuild(NO_WF, "success");
+    expect(kinds(e)).toContain("token_no_workflow");
+    expect(s.tokenNoWorkflow).toBe(true);
+    const mail = renderEmail("built_by_guardian", s, now);
+    expect(mail.subject).toBe("Trio: Guardian started your build and it reached TestFlight");
+    expect(mail.text).toContain("One more thing to fix:");
+    expect(mail.html).toContain("Tick the workflow box");
+  });
+
+  it("adds it after the main problem in a failure email", async () => {
+    const { s } = await guardianBuild(NO_WF, "failure");
+    const mail = renderEmail("build_failed", s, now);
+    expect(mail.text.indexOf("What to do:")).toBeLessThan(mail.text.indexOf("One more thing to fix:"));
+  });
+
+  it("leaves it out when the token is fine", async () => {
+    const { s } = await guardianBuild("The GH_PAT secret has repo and workflow permissions.", "success");
+    expect(s.tokenNoWorkflow).toBe(false);
+    expect(renderEmail("built_by_guardian", s, now).text).not.toContain("One more thing");
+  });
+});

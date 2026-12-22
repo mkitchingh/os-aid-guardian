@@ -58,7 +58,17 @@ interface Copy {
   runUrl?: string;
   runLabel?: string; // link text for runUrl
   footer?: string;
+  extra?: { heading: string; text: string; steps: string[] }; // a second, smaller issue after the main one
 }
+
+const TOKEN_NOTE = (app: string) => ({
+  heading: "One more thing to fix",
+  text: `Your fork's GH_PAT secret has the repo permission but not workflow, so your fork won't pick up new ${app} versions on its own. Builds still work, but they'll keep building the version you have now.`,
+  steps: [
+    "Go to https://github.com/settings/tokens and open the token you use as GH_PAT.",
+    "Tick the workflow box and press Update token. The token itself doesn't change, so you don't need to update the secret.",
+  ],
+});
 
 function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
   const expiryLine = expires ? ` Your current TestFlight build works until about ${expires}, That gives you some time, but it won't fix itself.` : "";
@@ -81,6 +91,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
             : ["Open the failed run on GitHub and look at the first red step.", ...doctor, `Look up the error on ${ERRORS_PAGE} and fix the cause.`, tryAgain],
           log: f.excerpt ?? undefined,
           runUrl: f.runUrl,
+          extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
         };
       }
       return {
@@ -88,6 +99,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         headline: `Your ${app} build failed`,
         what: `Guardian checked ${repo} and the latest build failed. This usually means your Apple certificates or one of your secrets needs fixing.${expiryLine}`,
         todo: ["Open the failed run on GitHub and look at the first red step.", ...doctor, "Fix the cause, often by renewing certificates.", "On your Guardian page, press I fixed it, try again."],
+        extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
       };
     }
     case "built_by_guardian": {
@@ -126,6 +138,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         runUrl: b?.runUrl,
         runLabel: "See the build on GitHub",
         footer: "You get this when Guardian had to start a build for you. Problems get their own email.",
+        extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
       };
     }
     case "runner_retries_exhausted":
@@ -201,6 +214,7 @@ function layout(c: Copy) {
     ...(c.log ? ["", "From the build log:", c.log] : []),
     ...(c.todo.length ? ["", "What to do:", ...c.todo.map((t, i) => `${i + 1}. ${t}`)] : []),
     ...(c.runUrl ? ["", `${runLabel}: ${c.runUrl}`] : []),
+    ...(c.extra ? ["", `${c.extra.heading}:`, c.extra.text, ...c.extra.steps.map((t, i) => `${i + 1}. ${t}`)] : []),
     "",
     `Your Guardian page: ${SITE}/apps`,
     "",
@@ -216,6 +230,10 @@ ${c.log ? `<p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#3C4450
 ${c.todo.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
 <ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
 ${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)}" style="color:#1F5FBF">${esc(runLabel)}</a></p>` : ""}
+${c.extra ? `<div style="margin:0 0 24px;padding:16px 18px;background:#FFF7EB;border:1px solid #F2D3A6;border-radius:10px">
+<p style="margin:0 0 8px;font-size:16px;font-weight:600">${esc(c.extra.heading)}</p>
+<p style="margin:0 0 10px;font-size:15px;line-height:1.6;color:#3C4450">${esc(c.extra.text)}</p>
+<ol style="margin:0;padding-left:22px;font-size:15px;line-height:1.7;color:#3C4450">${c.extra.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}
 <a href="${SITE}/apps" style="display:inline-block;background:#14181F;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:10px">Open my Guardian page</a>
 <p style="margin:28px 0 0;font-size:13px;line-height:1.6;color:#4A5361">${esc(footer)}</p>
 </div></div></body></html>`;

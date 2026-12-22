@@ -33,6 +33,8 @@ export interface TrackedRun {
 
 // A build Guardian started that just reached TestFlight. Set for one wake so
 // the owner can be told what Guardian did.
+export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
+
 export interface JustBuilt {
   at: number;
   runUrl: string;
@@ -65,6 +67,7 @@ export interface RepoState {
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
+  tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
 }
 
 export interface GuardianEvent {
@@ -355,6 +358,7 @@ export class Engine {
         s.nextAt = now + FOLLOW_EVERY;
         return;
       case "built":
+        await this.checkToken(s, jobs, gh);
         this.recordRunnerWait(run, jobs);
         s.lastUploadAt = Date.parse(run.updated_at ?? run.created_at);
         s.phase = "idle";
@@ -404,6 +408,7 @@ export class Engine {
         return;
       }
       case "failed": {
+        await this.checkToken(s, jobs, gh);
         const where = failedStep(jobs, app.buildJob);
         let log: string | null = null;
         if (where) log = await gh.jobLogTail(s.fullName, where.job.id).catch(() => null);
@@ -413,6 +418,22 @@ export class Engine {
         s.run = undefined;
         return this.settle(s);
       }
+    }
+  }
+
+  // Trio, Loop and LoopFollow all test GH_PAT in their "Check status" job and say so
+  // in the log when it has repo but not workflow permission. Without workflow the
+  // build can't update the fork from upstream.
+  private async checkToken(s: RepoState, jobs: Job[], gh: Client) {
+    const job = jobs.find((j) => /^check status/i.test(j.name.trim()) && j.conclusion === "success");
+    if (!job) return;
+    try {
+      const log = await gh.jobLogTail(s.fullName, job.id);
+      const before = Boolean(s.tokenNoWorkflow);
+      s.tokenNoWorkflow = TOKEN_NO_WORKFLOW.test(log);
+      if (s.tokenNoWorkflow && !before) this.log("token_no_workflow", "The build log says your GH_PAT secret has the repo permission but not workflow, so your fork won't pick up updates on its own.");
+    } catch {
+      // Can't tell; leave it as it was.
     }
   }
 
