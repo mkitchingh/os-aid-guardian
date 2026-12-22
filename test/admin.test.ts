@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminHome } from "../src/admin";
+import { adminActivity, adminHome } from "../src/admin";
 import type { Env } from "../src/guardian";
 import { makeD1 } from "./d1-shim";
 
@@ -67,5 +67,52 @@ describe("Mac odds", () => {
     const o = await macOdds(db, at + 1000);
     expect(o!.odds[3]!).toBeGreaterThan(0.9);
     expect(o!.odds[15]!).toBeLessThan(0.1);
+  });
+});
+
+describe("sorting and activity", () => {
+  async function setup() {
+    const db = makeD1();
+    const now = Date.now();
+    db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at) VALUES (5, 'zed', 'User', 0, 0), (6, 'amy', 'User', 0, 0)`);
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, last_upload_at, enrolled_at) VALUES
+      (1, 'zed/Trio', 5, 'trio', 'protected', 'live', 0, ${now - 10 * 86400000}, ${now - 3 * 86400000}),
+      (2, 'amy/LoopFollow', 6, 'loopfollow', 'attention', 'live', 0, NULL, ${now - 1 * 86400000})`);
+    db.raw.exec(`INSERT INTO events (repo_id, at, kind, detail, run_url) VALUES
+      (1, ${now - 3600000}, 'dispatched', 'Started a build (monthly_overdue).', 'https://github.com/zed/Trio/actions/runs/1'),
+      (1, ${now - 3000000}, 'runner_start', 'No Mac.', NULL),
+      (1, ${now - 2000000}, 'rerun', 'Started attempt 2 of 4.', NULL),
+      (2, ${now - 5 * 86400000}, 'enrolled', 'Now protecting LoopFollow in live mode.', NULL)`);
+    db.raw.exec(`INSERT INTO sent_emails (repo_id, at, to_addr, kind, subject, text) VALUES (1, ${now - 1000}, 'z@example.com', 'build_failed', 'x', 'y'), (NULL, ${now - 1000}, 'me@example.com', 'operator', 'x', 'y')`);
+    return { DB: db } as unknown as Env;
+  }
+  const rowsOf = (html: string) => [...html.matchAll(/href="\/admin\/repos\/\d+">([^<]+)<\/a>/g)].map((m) => m[1]);
+
+  it("sorts the Everyone table by any column, both ways, with empty values last", async () => {
+    const env = await setup();
+    const page = async (q: string) => (await adminHome(env, "me@example.com", new URL(`https://x/admin?${q}`))).text();
+    expect(rowsOf(await page("sort=account&dir=asc"))).toEqual(["amy/LoopFollow", "zed/Trio"]);
+    expect(rowsOf(await page("sort=account&dir=desc"))).toEqual(["zed/Trio", "amy/LoopFollow"]);
+    expect(rowsOf(await page("sort=built&dir=asc"))).toEqual(["zed/Trio", "amy/LoopFollow"]);
+    expect(rowsOf(await page("sort=built&dir=desc"))).toEqual(["zed/Trio", "amy/LoopFollow"]);
+    const html = await page("sort=signed&dir=desc");
+    expect(rowsOf(html)).toEqual(["amy/LoopFollow", "zed/Trio"]);
+    expect(html).toContain("Signed up ▼");
+    expect(html).toContain('href="/admin?sort=signed&amp;dir=asc"'.replace("&amp;", "&"));
+  });
+
+  it("reports what Guardian did in a period, by kind and by repo", async () => {
+    const env = await setup();
+    const day = await (await adminActivity(env, "me@example.com", new URL("https://x/admin/activity"))).text();
+    expect(day).toMatch(/Builds Guardian started<\/div><div class="v"><a [^>]+>1</);
+    expect(day).toMatch(/Retries<\/div><div class="v"><a [^>]+>1</);
+    expect(day).toMatch(/New signups<\/div><div class="v"><a [^>]+>0</);
+    expect(day).toMatch(/Emails to users<\/div><div class="v"><a [^>]+>1</);
+    expect(day).toContain("Started a build (monthly_overdue).");
+    expect(day).not.toContain("Now protecting LoopFollow");
+    const week = await (await adminActivity(env, "me@example.com", new URL("https://x/admin/activity?range=7d&kind=enrolled"))).text();
+    expect(week).toMatch(/New signups<\/div><div class="v"><a [^>]+>1</);
+    expect(week).toContain("Now protecting LoopFollow");
+    expect(week).not.toContain("Started attempt 2 of 4.");
   });
 });

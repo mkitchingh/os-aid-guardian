@@ -98,6 +98,8 @@ form.inline{display:inline-flex;gap:6px;align-items:center;margin:0}
 button,select,input{font:inherit;font-size:14px}button{padding:6px 12px;border-radius:8px;border:1px solid #14181F;background:#fff;cursor:pointer}button:disabled{color:#666;border-color:#bbb;cursor:wait}
 select,input[type=search],input[type=email]{padding:6px 8px;border:1px solid #C5CCD6;border-radius:8px}
 .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.muted{color:#4A5361}.t{white-space:nowrap;color:#4A5361;width:1%}
+a.sort{color:inherit;text-decoration:none}a.sort:hover{text-decoration:underline}
+table.sortable th{cursor:pointer;user-select:none}
 code{background:#F1F2F4;padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
 `;
 
@@ -105,11 +107,12 @@ function shell(title: string, email: string, notice: string | null, body: string
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${ICON_LINKS}<style>${STYLE}</style></head><body><main>
 <header><h1><a href="/admin" style="color:inherit;text-decoration:none">OS-AID Guardian admin</a></h1>
-<nav><a href="/admin">Everyone</a><a href="/admin/emails">Sent emails</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
+<nav><a href="/admin">Everyone</a><a href="/admin/activity">Activity</a><a href="/admin/emails">Sent emails</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
 <p class="who">Signed in as ${esc(email)}</p>
 ${notice ? `<p class="n">${esc(notice)}</p>` : ""}
 ${body}
-</main><script>document.querySelectorAll("form[data-busy]").forEach(function(f){f.addEventListener("submit",function(){var b=f.querySelector("button");b.disabled=true;b.textContent=f.dataset.busy;});});</script></body></html>`;
+</main><script>document.querySelectorAll("table.sortable").forEach(function(t){t.querySelectorAll("th").forEach(function(th,i){th.addEventListener("click",function(){var rows=[].slice.call(t.querySelectorAll("tr")).slice(1);var d=th.dataset.d==="desc"?"asc":"desc";t.querySelectorAll("th").forEach(function(x){delete x.dataset.d;x.textContent=x.textContent.replace(/ [\u25B2\u25BC]$/,"");});th.dataset.d=d;th.textContent+=d==="asc"?" \u25B2":" \u25BC";var val=function(c){return c.dataset.v!==undefined?Number(c.dataset.v):c.textContent.toLowerCase();};rows.sort(function(a,b){var x=val(a.cells[i]),y=val(b.cells[i]);return (x<y?-1:x>y?1:0)*(d==="asc"?1:-1);});rows.forEach(function(r){r.parentNode.appendChild(r);});});});});
+document.querySelectorAll("form[data-busy]").forEach(function(f){f.addEventListener("submit",function(){var b=f.querySelector("button");b.disabled=true;b.textContent=f.dataset.busy;});});</script></body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
 
@@ -124,6 +127,19 @@ const SORTS: Record<string, string> = {
   newest: "r.enrolled_at DESC",
   expiry: "r.last_upload_at IS NULL, r.last_upload_at",
 };
+
+// Columns of the Everyone table, each sortable by clicking its header.
+const COLUMNS: { key: string; label: string; sql: string; first: "asc" | "desc" }[] = [
+  { key: "repo", label: "Repo", sql: "lower(r.full_name)", first: "asc" },
+  { key: "account", label: "Account", sql: "lower(i.account_login)", first: "asc" },
+  { key: "app", label: "App", sql: "r.app", first: "asc" },
+  { key: "status", label: "Status", sql: "CASE r.status WHEN 'attention' THEN 0 WHEN 'building' THEN 1 WHEN 'paused' THEN 3 ELSE 2 END", first: "asc" },
+  { key: "built", label: "Last build", sql: "r.last_upload_at", first: "desc" },
+  { key: "until", label: "Works until", sql: "r.last_upload_at", first: "asc" },
+  { key: "alerts", label: "Alerts to", sql: "lower(r.notify_email)", first: "asc" },
+  { key: "signed", label: "Signed up", sql: "r.enrolled_at", first: "desc" },
+  { key: "signin", label: "Last sign-in", sql: "last_signin", first: "desc" },
+];
 
 interface ListRow extends RepoRow {
   account_login: string | null;
@@ -153,7 +169,12 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
   const now = Date.now();
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 80);
   const status = url.searchParams.get("status") ?? "";
-  const sort = SORTS[url.searchParams.get("sort") ?? ""] ? url.searchParams.get("sort")! : "attention";
+  const sortParam = url.searchParams.get("sort") ?? "";
+  const column = COLUMNS.find((c) => c.key === sortParam);
+  const sort = SORTS[sortParam] || column ? sortParam : "attention";
+  const dir: "asc" | "desc" = column ? (url.searchParams.get("dir") === "desc" ? "desc" : url.searchParams.get("dir") === "asc" ? "asc" : column.first) : "asc";
+  // Empty values always sort last, whichever way.
+  const orderBy = column ? `(${column.sql}) IS NULL, ${column.sql} ${dir}, lower(r.full_name)` : SORTS[sort]!;
   const page = Math.max(1, Number(url.searchParams.get("page") ?? 1) || 1);
 
   const counts = Object.fromEntries(
@@ -192,7 +213,7 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
             SELECT u.last_signin AS t FROM users u WHERE lower(u.login) = lower(i.account_login)
             UNION ALL SELECT ur.seen_at FROM user_repos ur WHERE ur.repo_id = r.repo_id)) AS last_signin
        FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id
-       WHERE ${whereSql} ORDER BY ${SORTS[sort]} LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`,
+       WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`,
     )
       .bind(...binds)
       .all<ListRow>()
@@ -220,13 +241,17 @@ ${pending
     : "";
 
   const link = (o: Record<string, string | number>) => {
-    const u = new URLSearchParams({ q, status, sort, page: String(page), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) });
+    const u = new URLSearchParams({ q, status, sort, dir: column ? dir : "", page: String(page), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) });
     for (const [k, v] of [...u.entries()]) if (!v || (k === "page" && v === "1")) u.delete(k);
     return `/admin${u.toString() ? `?${u}` : ""}`;
   };
   const pages = Math.max(1, Math.ceil(matched / PAGE));
   const table = rows.length
-    ? `<table><tr><th>Repo</th><th>Account</th><th>App</th><th>Status</th><th>Last build</th><th>Works until</th><th>Alerts to</th><th>Signed up</th><th>Last sign-in</th></tr>
+    ? `<table><tr>${COLUMNS.map((c) => {
+        const on = column?.key === c.key;
+        const next = on ? (dir === "asc" ? "desc" : "asc") : c.first;
+        return `<th><a class="sort" href="${link({ sort: c.key, dir: next, page: 1 })}">${c.label}${on ? (dir === "asc" ? " ▲" : " ▼") : ""}</a></th>`;
+      }).join("")}</tr>
 ${rows
   .map((r) => {
     const expires = r.last_upload_at ? r.last_upload_at + 90 * 86_400_000 : null;
@@ -273,8 +298,8 @@ ${rows
 <select name="status" aria-label="Status"><option value="">Any status</option>${Object.entries(STATUS_LABEL)
     .map(([k, v]) => `<option value="${k}"${k === status ? " selected" : ""}>${v}</option>`)
     .join("")}</select>
-<select name="sort" aria-label="Sort"><option value="attention"${sort === "attention" ? " selected" : ""}>Needs a look first</option><option value="name"${sort === "name" ? " selected" : ""}>Name</option><option value="newest"${sort === "newest" ? " selected" : ""}>Newest signups</option><option value="expiry"${sort === "expiry" ? " selected" : ""}>Expiring soonest</option></select>
-<button>Show</button>${q || status ? ` <a href="/admin">Clear</a>` : ""}</form>
+<select name="sort" aria-label="Sort">${column ? `<option value="${column.key}" selected>By ${column.label.toLowerCase()}${dir === "asc" ? ", up" : ", down"}</option>` : ""}<option value="attention"${sort === "attention" ? " selected" : ""}>Needs a look first</option><option value="name"${sort === "name" ? " selected" : ""}>Name</option><option value="newest"${sort === "newest" ? " selected" : ""}>Newest signups</option><option value="expiry"${sort === "expiry" ? " selected" : ""}>Expiring soonest</option></select>
+${column ? `<input type="hidden" name="dir" value="${dir}">` : ""}<button>Show</button>${q || status || column ? ` <a href="/admin">Clear</a>` : ""}</form>
 <div class="box">${table}</div>
 <p class="muted">${matched} repo${matched === 1 ? "" : "s"}${pages > 1 ? `, page ${page} of ${pages}` : ""}.
 ${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>${unprotectedHtml}`;
@@ -489,4 +514,165 @@ ${r.error ? `<p class="n" style="margin:12px 0 0">Not sent: ${esc(r.error)}</p>`
 <h2>As received</h2>${view}
 ${r.html ? `<details style="margin-top:16px"><summary>Plain-text version</summary><div class="box" style="margin-top:8px"><pre style="white-space:pre-wrap;margin:0;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace">${esc(r.text)}</pre></div></details>` : ""}`;
   return shell(`${r.subject} · Guardian admin`, email, null, body);
+}
+
+// ---------- Activity ----------
+
+export const RANGES: Record<string, { label: string; ms: number | null }> = {
+  "24h": { label: "Last 24 hours", ms: 86_400_000 },
+  "7d": { label: "Last 7 days", ms: 7 * 86_400_000 },
+  "30d": { label: "Last 30 days", ms: 30 * 86_400_000 },
+  "90d": { label: "Last 90 days", ms: 90 * 86_400_000 },
+  all: { label: "All time", ms: null },
+};
+
+// What each kind of event means, in a few words.
+const EVENT_LABEL: Record<string, string> = {
+  enrolled: "Signed up",
+  dispatched: "Started a build",
+  rerun: "Retried a build",
+  runner_start: "No Mac from GitHub",
+  enabled: "Turned the workflow back on",
+  built: "Reached TestFlight",
+  build_failed: "Build failed",
+  runner_retries_exhausted: "Gave up after retries",
+  expiring_retrying: "Kept trying near expiry",
+  expiry_warning: "Expiry warning",
+  emailed: "Emailed the user",
+  email_failed: "Email failed",
+  no_alert_address: "No alert address",
+  note: "Message you sent",
+  scheduled: "User scheduled a build",
+  scheduled_cancelled: "Scheduled build cancelled",
+  scheduled_skipped: "Scheduled build skipped",
+  first_look: "First look",
+  first_look_no_mac: "First look: no Mac",
+  newer_build: "A newer build landed",
+  fixed_by_build: "Fixed by a later build",
+  restarted_by_someone_else: "Someone else retried",
+  left_to_others: "Left to someone else",
+  access_lost: "Lost access",
+  repo_changed: "Repo changed",
+  stuck: "Build stuck",
+  dispatch_unconfirmed: "Build start not confirmed",
+  not_due: "Nothing due",
+  built_recently: "Built recently",
+  internal_error: "Guardian error",
+  error: "Error",
+};
+const eventLabel = (k: string) => EVENT_LABEL[k] ?? k.replace(/_/g, " ");
+
+// The tiles at the top: the main things Guardian did.
+const TILES: [string, string][] = [
+  ["New signups", "enrolled"],
+  ["Builds Guardian started", "dispatched"],
+  ["Retries", "rerun"],
+  ["No Mac from GitHub", "runner_start"],
+  ["Workflows turned back on", "enabled"],
+  ["Reached TestFlight", "built"],
+  ["Builds failed", "build_failed"],
+  ["Gave up after retries", "runner_retries_exhausted"],
+  ["Expiry warnings", "expiry_warning"],
+  ["Messages you sent", "note"],
+];
+const BY_REPO = ["dispatched", "rerun", "runner_start", "enabled", "built", "build_failed"];
+const ACTIVITY_PAGE = 100;
+
+export async function adminActivity(env: Env, email: string, url: URL): Promise<Response> {
+  const now = Date.now();
+  const rangeKey = RANGES[url.searchParams.get("range") ?? ""] ? url.searchParams.get("range")! : "24h";
+  const range = RANGES[rangeKey]!;
+  const since = range.ms === null ? 0 : now - range.ms;
+  const kind = (url.searchParams.get("kind") ?? "").replace(/[^a-z_]/g, "");
+  const repoParam = url.searchParams.get("repo") ?? "";
+  const repoId = /^\d+$/.test(repoParam) ? Number(repoParam) : null;
+  const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
+
+  const kinds = (await env.DB.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at >= ?1 GROUP BY kind ORDER BY n DESC").bind(since).all<{ kind: string; n: number }>()).results;
+  const count = Object.fromEntries(kinds.map((k) => [k.kind, k.n]));
+  const mail = (
+    await env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN error IS NOT NULL THEN 1 ELSE 0 END) AS failed FROM sent_emails WHERE at >= ?1 AND kind NOT IN ('operator', 'test')")
+      .bind(since)
+      .first<{ n: number; failed: number | null }>()
+  ) ?? { n: 0, failed: 0 };
+
+  const link = (o: Record<string, string | number | null>) => {
+    const u = new URLSearchParams();
+    const v = { range: rangeKey, kind, repo: repoId === null ? "" : String(repoId), page: "", ...o };
+    for (const [k, x] of Object.entries(v)) if (x !== null && x !== "" && !(k === "range" && x === "24h")) u.set(k, String(x));
+    return `/admin/activity${u.toString() ? `?${u}` : ""}`;
+  };
+  const tile = (label: string, n: number, href: string) => `<div class="tile"><div class="k">${label}</div><div class="v"><a href="${href}" style="color:inherit">${n}</a></div></div>`;
+  const tiles = `<div class="tiles">${TILES.map(([label, k]) => tile(label, count[k] ?? 0, link({ kind: k, repo: null }))).join("")}
+${tile("Emails to users", mail.n, "/admin/emails")}${mail.failed ? tile("Emails not sent", mail.failed, "/admin/emails") : ""}</div>`;
+
+  // Per repo, for the main actions.
+  const perRepo = (
+    await env.DB.prepare(
+      `SELECT e.repo_id, COALESCE(r.full_name, c.full_name) AS full_name, COUNT(*) AS total,
+         ${BY_REPO.map((k, i) => `SUM(CASE WHEN e.kind = ?${i + 2} THEN 1 ELSE 0 END) AS k${i}`).join(", ")},
+         (SELECT COUNT(*) FROM sent_emails s WHERE s.repo_id = e.repo_id AND s.at >= ?1 AND s.kind NOT IN ('operator', 'test') AND s.error IS NULL) AS mails
+       FROM events e LEFT JOIN repos r ON r.repo_id = e.repo_id LEFT JOIN candidates c ON c.repo_id = e.repo_id
+       WHERE e.at >= ?1 GROUP BY e.repo_id ORDER BY total DESC LIMIT 200`,
+    )
+      .bind(since, ...BY_REPO)
+      .all<Record<string, number | string | null>>()
+  ).results;
+  const num = (n: unknown) => `<td data-v="${Number(n) || 0}">${Number(n) || ""}</td>`;
+  const repoTable = perRepo.length
+    ? `<div class="box"><table class="sortable"><tr><th>Repo</th>${BY_REPO.map((k) => `<th>${eventLabel(k)}</th>`).join("")}<th>Emails to user</th><th>All events</th></tr>
+${perRepo
+  .map(
+    (r) => `<tr><td><a href="${link({ repo: Number(r.repo_id), page: null })}">${esc(String(r.full_name ?? r.repo_id))}</a> <a class="muted" href="/admin/repos/${r.repo_id}" title="Admin page">&#8599;</a></td>${BY_REPO.map((_, i) => num(r[`k${i}`])).join("")}${num(r.mails)}${num(r.total)}</tr>`,
+  )
+  .join("")}</table></div>`
+    : `<p class="muted">Nothing happened in this period.</p>`;
+
+  // The events themselves, newest first.
+  const where = ["e.at >= ?1"];
+  const binds: (string | number)[] = [since];
+  if (kind) {
+    binds.push(kind);
+    where.push(`e.kind = ?${binds.length}`);
+  }
+  if (repoId !== null) {
+    binds.push(repoId);
+    where.push(`e.repo_id = ?${binds.length}`);
+  }
+  const total = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM events e WHERE ${where.join(" AND ")}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
+  const events = (
+    await env.DB.prepare(
+      `SELECT e.at, e.kind, e.detail, e.run_url, e.repo_id, COALESCE(r.full_name, c.full_name) AS full_name
+       FROM events e LEFT JOIN repos r ON r.repo_id = e.repo_id LEFT JOIN candidates c ON c.repo_id = e.repo_id
+       WHERE ${where.join(" AND ")} ORDER BY e.at DESC, e.id DESC LIMIT ${ACTIVITY_PAGE} OFFSET ${(page - 1) * ACTIVITY_PAGE}`,
+    )
+      .bind(...binds)
+      .all<{ at: number; kind: string; detail: string; run_url: string | null; repo_id: number; full_name: string | null }>()
+  ).results;
+  const repoName = repoId === null ? null : events[0]?.full_name ?? perRepo.find((r) => Number(r.repo_id) === repoId)?.full_name ?? String(repoId);
+  const pages = Math.max(1, Math.ceil(total / ACTIVITY_PAGE));
+  const list = events.length
+    ? `<div class="box"><table><tr><th>When</th><th>Repo</th><th>What</th><th>Detail</th></tr>
+${events
+  .map(
+    (e) => `<tr><td class="t">${esc(fmt(e.at))}</td><td><a href="/admin/repos/${e.repo_id}">${esc(e.full_name ?? String(e.repo_id))}</a></td><td style="white-space:nowrap">${esc(eventLabel(e.kind))}</td><td>${esc(e.detail)}${e.run_url ? ` <a href="${esc(e.run_url)}" target="_blank" rel="noopener">run</a>` : ""}</td></tr>`,
+  )
+  .join("")}</table></div>`
+    : `<p class="muted">No events match.</p>`;
+
+  const body = `<h2 style="margin-top:12px">Activity</h2>
+<form class="filters" method="get" action="/admin/activity">
+<select name="range" aria-label="Period">${Object.entries(RANGES)
+    .map(([k, v]) => `<option value="${k}"${k === rangeKey ? " selected" : ""}>${v.label}</option>`)
+    .join("")}</select>
+<select name="kind" aria-label="What"><option value="">Everything</option>${kinds
+    .map((k) => `<option value="${esc(k.kind)}"${k.kind === kind ? " selected" : ""}>${esc(eventLabel(k.kind))} (${k.n})</option>`)
+    .join("")}</select>
+${repoId !== null ? `<input type="hidden" name="repo" value="${repoId}">` : ""}<button>Show</button>${kind || repoId !== null ? ` <a href="${link({ kind: null, repo: null })}">Clear</a>` : ""}</form>
+${tiles}
+<h2>By repo</h2><p class="muted" style="margin-top:0">Click a column to sort. Click a repo to see only its events.</p>${repoTable}
+<h2>Events${repoName ? ` for ${esc(String(repoName))}` : ""}${kind ? `: ${esc(eventLabel(kind))}` : ""}</h2>${list}
+<p class="muted">${total} event${total === 1 ? "" : "s"}${pages > 1 ? `, page ${page} of ${pages}` : ""}.
+${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>`;
+  return shell(`Activity · OS-AID Guardian admin`, email, url.searchParams.get("notice"), body);
 }
