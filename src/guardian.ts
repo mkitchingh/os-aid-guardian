@@ -70,15 +70,19 @@ export class RepoGuardian extends DurableObject<Env> {
     await saveRepo(this.env.DB, s, now);
   }
 
-  private async run(reason: "alarm" | "check_now"): Promise<RepoState | undefined> {
-    const s = await this.load();
-    if (!s) return undefined;
-    s.mode = this.mode();
-    const engine = new Engine({
+  private engine(): Engine {
+    return new Engine({
       now: () => Date.now(),
       client: (id) => this.github().forInstallation(id),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     });
+  }
+
+  private async run(reason: "alarm" | "check_now"): Promise<RepoState | undefined> {
+    const s = await this.load();
+    if (!s) return undefined;
+    s.mode = this.mode();
+    const engine = this.engine();
     let next: RepoState;
     try {
       next = await engine.wake(s, reason);
@@ -164,8 +168,21 @@ export class RepoGuardian extends DurableObject<Env> {
       s.fullName = e.fullName;
       s.installationId = e.installationId;
       s.mode = this.mode();
-      await this.persist(s, existing ? [] : [{ kind: "enrolled", detail: `Now protecting ${app.name} in ${s.mode} mode.` }]);
-      return publicStatus(s);
+      if (existing) {
+        await this.persist(s, []);
+        return publicStatus(s);
+      }
+      const engine = this.engine();
+      let next = s;
+      try {
+        next = await engine.firstLook(s);
+      } catch (err) {
+        engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
+      }
+      const events = [{ kind: "enrolled", detail: `Now protecting ${app.name} in ${next.mode} mode.` }, ...engine.events];
+      await this.notify(next, events);
+      await this.persist(next, events);
+      return publicStatus(next);
     });
   }
 

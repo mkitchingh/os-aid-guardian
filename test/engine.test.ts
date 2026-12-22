@@ -684,3 +684,46 @@ describe("a GH_PAT without the workflow permission", () => {
     expect(renderEmail("built_by_guardian", s, now).text).not.toContain("One more thing");
   });
 });
+
+describe("the first look when a repo is added", () => {
+  it("explains the last failed build right away, and changes nothing on GitHub", async () => {
+    now = utc("2026-12-21T23:10:00");
+    gh.runs = [run({ id: 610, status: "completed", conclusion: "failure", created_at: "2026-12-21T20:00:00Z", html_url: "https://gh/runs/610" })];
+    gh.jobs.set(610, [
+      job({ id: 81, name: "Check status to decide whether to build", conclusion: "success", labels: ["ubuntu-latest"] }),
+      job({ id: 82, name: "Check certificates / Validate / Fastlane", conclusion: "failure", steps: [{ name: "Validate Fastlane Secrets", conclusion: "failure" }] as any }),
+    ]);
+    gh.logs.set(81, "The GH_PAT secret has repo (but not workflow) permissions.");
+    gh.logs.set(82, "::error::Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account");
+    const e = engine();
+    const s = await e.firstLook(state("live", { lastUploadAt: null }));
+    expect(s.phase).toBe("attention");
+    expect(s.lastOutcome).toBe("build_failed");
+    expect(s.failure?.cause).toContain("License Agreement");
+    expect(s.tokenNoWorkflow).toBe(true);
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("follows a build that is running when the repo is added", async () => {
+    now = utc("2026-12-21T23:10:00");
+    gh.runs = [run({ id: 611, status: "queued", conclusion: null, created_at: "2026-12-21T23:05:00Z" })];
+    const e = engine();
+    const s = await e.firstLook(state("live", { lastUploadAt: null }));
+    expect(s.phase).toBe("following");
+    expect(s.run?.id).toBe(611);
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("says a missed Mac isn't their fault and raises nothing", async () => {
+    now = utc("2026-12-21T23:10:00");
+    gh.runs = [run({ id: 612, status: "completed", conclusion: "failure", created_at: "2026-12-21T22:15:00Z" })];
+    gh.jobs.set(612, [
+      job({ id: 91, conclusion: "cancelled", runner_name: null, steps: [] as any }),
+      job({ id: 92, name: "Explain a missing runner", conclusion: "failure", labels: ["ubuntu-latest"] }),
+    ]);
+    const e = engine();
+    const s = await e.firstLook(state("live", { lastUploadAt: null }));
+    expect(kinds(e)).toContain("first_look_no_mac");
+    expect(s.phase).not.toBe("attention");
+  });
+});
