@@ -1,3 +1,4 @@
+import { WORDS } from "./words";
 import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
 import { defaultScheduleTime, type Progress } from "./engine";
@@ -133,6 +134,17 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
   return layout("OS-AID Guardian", body, opts.signedIn);
 }
 
+// ---------- Words ----------
+
+export function wordsPage(signedIn: string | null): Response {
+  const body = `<main class="wrap" style="padding-top:40px;max-width:760px">
+<h1 style="margin:0 0 12px;font-size:36px">What these words mean</h1>
+<p class="muted" style="margin:0 0 28px;font-size:18px">Words you'll see in Guardian's emails and on your apps page.</p>
+<div class="card">${WORDS.map((w) => `<h2 style="margin:0 0 6px;font-size:18px">${esc(w.term)}</h2><p style="margin:0 0 20px;color:#3C4450">${esc(w.means)}</p>`).join("")}</div>
+</main>`;
+  return layout("What these words mean · OS-AID Guardian", body, signedIn);
+}
+
 // ---------- Your apps ----------
 
 export interface RepoRow {
@@ -213,7 +225,8 @@ export function cardModel(r: RepoRow, now: number) {
     headline = `${app} needs a look`;
     const cause = r.last_outcome === "build_failed" && r.failure_cause ? `The last build failed. Most likely: ${r.failure_cause} The alert email has the steps to fix it.` : null;
     sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.") +
-      (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "");
+      (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "") +
+      ` <a href="/words">What do these words mean?</a>`;
   } else if (r.status === "paused") {
     tone = "paused";
     headline = `${app} protection is paused`;

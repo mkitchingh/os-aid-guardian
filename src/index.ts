@@ -3,7 +3,7 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { appsPage, homePage, type RepoRow, type WaitingRow } from "./pages";
+import { appsPage, homePage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { derivedSecretHex, getSession, hmacSha256Hex, safeEqual, sessionKey } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
@@ -348,6 +348,10 @@ export default {
     const icon = iconResponse(url.pathname);
     if (icon) return icon;
     if (url.pathname === "/status") return status(env);
+    if (url.pathname === "/words") {
+      const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;
+      return wordsPage(session?.login ?? null);
+    }
     if (url.pathname === "/") {
       const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;
       const why = url.searchParams.get("signin");

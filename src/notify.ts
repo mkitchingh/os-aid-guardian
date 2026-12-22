@@ -1,3 +1,4 @@
+import { wordsIn } from "./words";
 import { appByKey } from "./apps";
 import { ERRORS_PAGE } from "./failure";
 import type { GuardianEvent, RepoState } from "./engine";
@@ -31,7 +32,7 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
     let key = `problem:${next.lastOutcome}`;
     if (next.lastOutcome === "expiry_warning") {
       const d = daysLeft(next, now);
-      key = `expiry:${d !== null && d <= 10 ? 10 : 20}`;
+      key = `expiry:${d !== null && d <= 10 ? 10 : d !== null && d <= 20 ? 20 : 30}`;
     }
     if (key === emailed) return { send: null, emailed };
     return { send: { key, kind: next.lastOutcome }, emailed: key };
@@ -54,6 +55,7 @@ interface Copy {
   runLabel?: string; // link text for runUrl
   footer?: string;
   extra?: { heading: string; text: string; steps: string[] }; // a second, smaller issue after the main one
+  also?: { cause: string; fix: string[] }[]; // other problems found in the same failed build
 }
 
 const TOKEN_NOTE = (app: string) => ({
@@ -83,13 +85,14 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           subject: `${app} needs you: the build failed`,
           headline: `Your ${app} build failed`,
           what: f.cause
-            ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${expiryLine}`
+            ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${f.secret && !f.cause.includes(f.secret) ? ` The log names your ${f.secret} secret.` : ""}${expiryLine}`
             : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
           todo: f.cause
             ? [...f.fix.filter((t) => t !== "Run the build action again."), tryAgain]
             : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`, tryAgain],
           log: f.excerpt ?? undefined,
           runUrl: f.runUrl,
+          also: f.also,
           extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
         };
       }
@@ -213,6 +216,8 @@ export function renderEmail(kind: string, s: RepoState, now: number) {
 }
 
 function layout(c: Copy) {
+  // Explain only the words this email uses, with a link to the full list.
+  const used = wordsIn([c.what, ...c.todo, ...(c.also ?? []).flatMap((a) => [a.cause, ...a.fix]), ...(c.extra ? [c.extra.text, ...c.extra.steps] : [])].join("\n")).slice(0, 6);
   const footer = c.footer ?? "You get this only when a build needs you or your app is close to expiring. One email per problem.";
   const runLabel = c.runLabel ?? "Open the failed run on GitHub";
 
@@ -223,7 +228,9 @@ function layout(c: Copy) {
     ...(c.log ? ["", "From the build log:", c.log] : []),
     ...(c.todo.length ? ["", "What to do:", ...c.todo.map((t, i) => `${i + 1}. ${t}`)] : []),
     ...(c.runUrl ? ["", `${runLabel}: ${c.runUrl}`] : []),
+    ...(c.also?.length ? ["", "Also found in this build:", ...c.also.flatMap((a) => [`- ${a.cause}`, ...a.fix.filter((t) => t !== "Run the build action again.").map((t) => `  ${t}`)])] : []),
     ...(c.extra ? ["", `${c.extra.heading}:`, c.extra.text, ...c.extra.steps.map((t, i) => `${i + 1}. ${t}`)] : []),
+    ...(used.length ? ["", "What do these words mean?", ...used.map((w) => `- ${w.term}: ${w.means}`), `More words: ${SITE}/words`] : []),
     "",
     `Your Guardian page: ${SITE}/apps`,
     "",
@@ -239,10 +246,16 @@ ${c.log ? `<p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#3C4450
 ${c.todo.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
 <ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
 ${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)}" style="color:#1F5FBF">${esc(runLabel)}</a></p>` : ""}
+${c.also?.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">Also found in this build</p>
+<ul style="margin:0 0 24px;padding-left:22px;font-size:15px;line-height:1.6;color:#3C4450">${c.also.map((a) => `<li style="margin-bottom:6px">${esc(a.cause)}${a.fix.filter((t) => t !== "Run the build action again.").map((t) => `<br>${esc(t)}`).join("")}</li>`).join("")}</ul>` : ""}
 ${c.extra ? `<div style="margin:0 0 24px;padding:16px 18px;background:#FFF7EB;border:1px solid #F2D3A6;border-radius:10px">
 <p style="margin:0 0 8px;font-size:16px;font-weight:600">${esc(c.extra.heading)}</p>
 <p style="margin:0 0 10px;font-size:15px;line-height:1.6;color:#3C4450">${esc(c.extra.text)}</p>
 <ol style="margin:0;padding-left:22px;font-size:15px;line-height:1.7;color:#3C4450">${c.extra.steps.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></div>` : ""}
+${used.length ? `<div style="margin:0 0 24px;padding:14px 18px;background:#F5F6F8;border-radius:10px">
+<p style="margin:0 0 8px;font-size:15px;font-weight:600">What do these words mean?</p>
+${used.map((w) => `<p style="margin:0 0 8px;font-size:14px;line-height:1.55;color:#3C4450"><strong>${esc(w.term)}</strong>: ${esc(w.means)}</p>`).join("")}
+<p style="margin:0;font-size:14px"><a href="${SITE}/words" style="color:#1F5FBF">More words</a></p></div>` : ""}
 <a href="${SITE}/apps" style="display:inline-block;background:#14181F;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:10px">Open my Guardian page</a>
 <p style="margin:28px 0 0;font-size:13px;line-height:1.6;color:#4A5361">${esc(footer)}</p>
 </div></div></body></html>`;

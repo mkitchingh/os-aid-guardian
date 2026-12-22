@@ -17,7 +17,13 @@ export interface Failure {
   cause: string | null; // plain-language reason, when recognized
   fix: string[]; // what to do about it
   excerpt: string | null; // the error line from the log
+  secret?: string | null; // the secret the log names as wrong, when it names one
+  also?: { cause: string; fix: string[] }[]; // other problems found in the same build
 }
+
+// The secrets the apps' build docs ask for. A log line naming one of them, next
+// to an error, says which secret to fix.
+const SECRET_NAMES = /\b(TEAMID|FASTLANE_ISSUER_ID|FASTLANE_KEY_ID|FASTLANE_KEY|GH_PAT|MATCH_PASSWORD)\b/;
 
 interface Rule {
   match: RegExp;
@@ -165,11 +171,26 @@ export function failedStep(jobs: Job[], buildJob: string): { job: Job; step: str
 }
 
 // `conclusion` is GitHub's verdict on the job: failure, cancelled or timed_out.
+// The secret named on an error line, if exactly one secret is named there.
+function namedSecret(lines: string[]): string | null {
+  for (const l of lines) {
+    if (!ERROR_LINE.test(l) && !/\u274C|wrong|invalid|incorrect|does not|doesn't|missing|not set|expired/i.test(l)) continue;
+    const names = new Set(l.match(new RegExp(SECRET_NAMES.source, "g")) ?? []);
+    if (names.size === 1) return [...names][0]!;
+  }
+  return null;
+}
+
 export function explainFailure(job: string, step: string | null, log: string | null, conclusion = "failure"): Failure {
   const lines = (log ?? "").split("\n").map(clean).filter((l) => l && !NOISE.test(l));
-  for (const rule of RULES) {
-    const hit = lines.find((l) => rule.match.test(l));
-    if (hit) return { job, step, cause: rule.cause, fix: rule.fix, excerpt: shorten(hit) };
+  const secret = namedSecret(lines);
+  // Every rule that matches, most specific first. The first is the main cause;
+  // up to two more are reported as also found.
+  const hits = RULES.map((rule) => ({ rule, line: lines.find((l) => rule.match.test(l)) })).filter((h) => h.line);
+  if (hits.length) {
+    const [main, ...rest] = hits;
+    const also = rest.filter((h) => h.rule.cause !== main!.rule.cause).slice(0, 2).map((h) => ({ cause: h.rule.cause, fix: h.rule.fix }));
+    return { job, step, cause: main!.rule.cause, fix: main!.rule.fix, excerpt: shorten(main!.line!), secret, ...(also.length ? { also } : {}) };
   }
   // Nothing recognized: quote the last error line, which is usually the reason.
   let excerpt: string | null = null;
@@ -199,6 +220,16 @@ export function explainFailure(job: string, step: string | null, log: string | n
     };
   }
   if (/validate|secret/i.test(`${job} ${step ?? ""}`)) {
+    if (secret) {
+      return {
+        job,
+        step,
+        cause: `Your fork's ${secret} secret is wrong.`,
+        fix: [`Re-enter the ${secret} secret in your fork's settings, under Secrets and variables, then Actions.`, RUN_AGAIN],
+        excerpt,
+        secret,
+      };
+    }
     return {
       job,
       step,

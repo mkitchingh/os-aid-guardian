@@ -89,7 +89,7 @@ Guardian emails you when you need to do something:
 - a build has been stuck for more than 10 hours,
 - Guardian started a build but could not confirm it began,
 - Guardian lost access to your repo, or the repo was renamed, archived or disabled,
-- your TestFlight build is 20 days from expiring with no new build, and again at 10 days.
+- your TestFlight build is 30 days from expiring with no new build, and again at 20 and 10 days.
 
 You get **one** email per problem, saying what happened and what to do. There are no repeat reminders.
 
