@@ -48,6 +48,7 @@ describe("installed, nothing protected", () => {
     const part = html.slice(html.indexOf("Installed, nothing protected"));
     expect(part).toContain("only-denied/os-aid-guardian");
     expect(part).toContain("you turned it down");
+    expect(part).toContain('action="/admin/candidates/10/approve"');
     expect(part).toContain("picked-nothing");
     expect(part).not.toContain("has-trio");
   });

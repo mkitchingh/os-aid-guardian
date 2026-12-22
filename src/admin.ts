@@ -241,17 +241,23 @@ ${rows
   // Accounts that count toward People but have nothing protected, and what happened to each repo they gave Guardian.
   const unprotected = (
     await env.DB.prepare(
-      `SELECT i.installation_id, i.account_login, i.created_at, c.full_name, c.state, c.reason
+      `SELECT i.installation_id, i.account_login, i.created_at, c.repo_id, c.full_name, c.state, c.reason, c.app
        FROM installations i LEFT JOIN candidates c ON c.installation_id = i.installation_id AND c.state != 'removed'
        WHERE i.removed_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM repos r WHERE r.installation_id = i.installation_id AND r.status != 'removed')
        ORDER BY i.created_at DESC, c.full_name`,
-    ).all<{ installation_id: number; account_login: string; created_at: number; full_name: string | null; state: string | null; reason: string | null }>()
+    ).all<{ installation_id: number; account_login: string; created_at: number; repo_id: number | null; full_name: string | null; state: string | null; reason: string | null; app: string | null }>()
   ).results;
   const byInstall = new Map<number, { login: string; at: number; repos: string[] }>();
   for (const u of unprotected) {
     const e = byInstall.get(u.installation_id) ?? { login: u.account_login, at: u.created_at, repos: [] };
-    if (u.full_name) e.repos.push(`${esc(u.full_name)} <span class="muted">(${esc(CANDIDATE_LABEL[u.state ?? ""] ?? u.state ?? "")}${u.reason ? `: ${esc(u.reason)}` : ""})</span>`);
+    // A turned-down repo can still be approved, for example a variant that wasn't recognized at the time.
+    const approveForm =
+      u.state === "denied" && u.repo_id
+        ? ` <form class="inline" method="post" action="/admin/candidates/${u.repo_id}/approve" data-busy="Approving..."><select name="app" aria-label="Protect as">${u.app ? appOptions.replace(`value="${u.app}"`, `value="${u.app}" selected`) : `<option value="">Protect as...</option>${appOptions}`}</select><button>Approve</button></form>`
+        : "";
+    const why = u.reason && u.reason !== "Denied." ? `: ${esc(u.reason)}` : "";
+    if (u.full_name) e.repos.push(`<a href="https://github.com/${esc(u.full_name)}" target="_blank" rel="noopener">${esc(u.full_name)}</a> <span class="muted">(${esc(CANDIDATE_LABEL[u.state ?? ""] ?? u.state ?? "")}${why})</span>${approveForm}`);
     byInstall.set(u.installation_id, e);
   }
   const unprotectedHtml = byInstall.size
