@@ -322,7 +322,7 @@ export class Engine {
   private checkExpiry(s: RepoState) {
     if (s.lastUploadAt === null) return;
     const left = daysLeft(s.lastUploadAt, this.deps.now());
-    const level = left <= 10 ? 10 : left <= 20 ? 20 : 0;
+    const level = left <= 10 ? 10 : left <= 20 ? 20 : left <= 30 ? 30 : 0;
     if (level === 0) return;
     const already = s.warned && s.warned.uploadAt === s.lastUploadAt && s.warned.level <= level;
     s.phase = "attention";

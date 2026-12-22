@@ -134,3 +134,26 @@ describe("the expiry sentence", () => {
     expect(far + near + past).not.toContain(", That");
   });
 });
+
+describe("word explanations and the new warnings", () => {
+  it("explains only the words an email uses", () => {
+    const s = attention("build_failed", { failure: { job: "Build", step: "Build Trio", cause: "Your fork's GH_PAT secret is wrong.", fix: ["Re-enter the GH_PAT secret."], excerpt: null, secret: "GH_PAT" } as any });
+    const m = renderEmail("build_failed", s, now);
+    expect(m.text).toContain("What do these words mean?");
+    expect(m.text).toContain("- GH_PAT:");
+    expect(m.text).not.toContain("- App Group:");
+    expect(m.text).toContain("https://guardian.mkitchin.com/words");
+  });
+
+  it("lists other causes found in the same build", () => {
+    const s = attention("build_failed", { failure: { job: "Build", step: "Build Trio", cause: "Main cause.", fix: ["Fix it."], excerpt: null, also: [{ cause: "A second problem.", fix: ["Fix that too."] }] } as any });
+    const m = renderEmail("build_failed", s, now);
+    expect(m.text).toContain("Also found in this build:\n- A second problem.\n  Fix that too.");
+    expect(m.html).toContain("Also found in this build");
+  });
+
+  it("sends a first expiry warning at 30 days left, then 20 and 10", () => {
+    const keys = [31, 29, 19, 9].map((left) => planEmail({ ...attention("expiry_warning"), lastUploadAt: now - (90 - left) * DAY }, null, now).send?.key);
+    expect(keys).toEqual(["expiry:30", "expiry:30", "expiry:20", "expiry:10"]);
+  });
+});

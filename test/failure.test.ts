@@ -101,3 +101,25 @@ describe("reading the whole log", () => {
     expect(f.cause).toContain("Trio App Group");
   });
 });
+
+describe("every cause and the named secret", () => {
+  it("reports the main cause and others found in the same log", () => {
+    const log = [
+      "##[error]\u274C Assign the Trio App Group (group.org.nightscout.***.trio.trio-app-group) to these identifiers on developer.apple.com: Trio Watch App (org.nightscout.***.trio.watchkitapp).",
+      "##[error]Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account",
+    ].join("\n");
+    const f = explainFailure("Build", "Build Trio", log);
+    expect(f.cause).toContain("Trio App Group");
+    expect(f.also?.map((a) => a.cause).join(" ")).toContain("License Agreement");
+  });
+
+  it("names the one secret an error line points to", () => {
+    const f = explainFailure("Validate / Fastlane", "Validate Fastlane Secrets", "##[error]\u274C The FASTLANE_KEY_ID secret does not match a key in App Store Connect.");
+    expect(f.secret).toBe("FASTLANE_KEY_ID");
+  });
+
+  it("doesn't guess when a line names several secrets", () => {
+    const f = explainFailure("Validate / Fastlane", "Validate Fastlane Secrets", "##[error]Check FASTLANE_ISSUER_ID, FASTLANE_KEY_ID and FASTLANE_KEY.");
+    expect(f.secret ?? null).toBeNull();
+  });
+});
