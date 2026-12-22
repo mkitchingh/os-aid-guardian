@@ -3,12 +3,12 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { appsPage, homePage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
-import { derivedSecretHex, getSession, hmacSha256Hex, safeEqual, sessionKey } from "./session";
+import { appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
-import { cfConfig, promoteVerified, removeAlertAddress, requestAlertAddress } from "./alerts";
+import { cfConfig, normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress } from "./alerts";
 import { approve, deny, handleWebhook, processNew, reconcile, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
 
@@ -214,7 +214,8 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
   // query parameters are not trusted; the person simply signs in.
   if (url.pathname === "/setup") return Response.redirect(`${url.origin}/auth/login?welcome=0`, 302);
 
-  const session = await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY));
+  const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);
+  const session = await getSession(req, key);
   if (!session) return Response.redirect(`${url.origin}/auth/login`, 302);
 
   const cf = cfConfig(env);
@@ -261,6 +262,26 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     const waiting = reviewed.filter((r) => r.state !== "denied");
     const denied = reviewed.filter((r) => r.state === "denied");
     const w = url.searchParams.get("welcome");
+    const noAddress = !rows.some((r) => r.notify_email || r.notify_pending);
+    // An address given before the GitHub install: use it once the repos are in.
+    const given = cf ? await unseal<{ e: string; exp: number }>(key, readCookie(req, SIGNUP_COOKIE)) : null;
+    if (given && (given.exp < Date.now() || rows.length)) {
+      let notice: string | null = null;
+      if (given.exp >= Date.now() && noAddress && (await allowAlertRequest(env.DB, session.uid))) {
+        const r = await requestAlertAddress(env.DB, cf!, rows.map((x) => x.repo_id), given.e);
+        if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+        notice = r.notice;
+      }
+      const q = new URLSearchParams();
+      if (w !== null) q.set("welcome", w);
+      if (notice) q.set("notice", notice);
+      const qs = q.toString();
+      const headers = new Headers({ location: `/apps${qs ? `?${qs}` : ""}` });
+      headers.append("set-cookie", cookie(SIGNUP_COOKIE, "", 0));
+      return new Response(null, { status: 303, headers });
+    }
+    // Just installed and no address yet: ask for one before anything else.
+    if (cf && w !== null && rows.length && noAddress && !given) return emailStepPage(session.login, rows.length);
     return appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
       selfService: Boolean(cf),
       welcome: w !== null && /^\d$/.test(w) ? Number(w) : null,
@@ -337,6 +358,22 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
 }
 
 // Sends any alert that was held back while a repo had no alert address.
+// The address someone gives before the GitHub install, kept until they're back.
+const SIGNUP_COOKIE = "guardian_signup";
+
+async function start(req: Request, env: Env, url: URL): Promise<Response> {
+  if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
+  // Without self-service alerts there's nothing to ask for.
+  if (!cfConfig(env) || !signInConfigured(env)) return Response.redirect(INSTALL_URL, 302);
+  if (req.method === "GET") return startPage();
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+  const email = normalizeEmail(String((await req.formData()).get("email") ?? ""));
+  if (!email) return startPage("That doesn't look like an email address.");
+  const value = await seal(await sessionKey(env.GITHUB_APP_PRIVATE_KEY), { e: email, exp: Date.now() + 86400_000 });
+  return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(SIGNUP_COOKIE, value, 86400) } });
+}
+
 const catchUp = (env: Env) => async (ids: number[]) => {
   for (const id of ids) await guardian(env, id).catchUpEmail().catch(() => undefined);
 };
@@ -347,6 +384,7 @@ export default {
     if (url.pathname === "/github/webhook" && req.method === "POST") return webhook(req, env, ctx);
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
+    if (url.pathname === "/start") return start(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     const icon = iconResponse(url.pathname);
