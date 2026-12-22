@@ -821,3 +821,52 @@ describe("the look when someone signs in", () => {
     expect(again).toBe(s);
   });
 });
+
+describe("living alongside other helpers", () => {
+  async function waiting(): Promise<RepoState> {
+    now = utc("2027-01-10T08:43:00");
+    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    now += 20 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure", run_attempt: 1 });
+    gh.jobs.set(500, [job({ conclusion: "cancelled", runner_name: null, steps: [] })]);
+    s = await engine().wake(s, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    return s;
+  }
+
+  it("only watches when someone else already restarted the run", async () => {
+    let s = await waiting();
+    Object.assign(gh.runs[0]!, { status: "queued", conclusion: null, run_attempt: 2 });
+    now = s.nextAt;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["restarted_by_someone_else"]);
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(s.phase).toBe("following");
+    expect(s.run?.othersRetry).toBe(true);
+  });
+
+  it("doesn't call a single refused request lost access when the repo is still readable", async () => {
+    let s = await waiting();
+    const original = gh.rerunFailedJobs.bind(gh);
+    gh.rerunFailedJobs = async () => {
+      throw new GitHubError(403, "/repos/x/actions/runs/500/rerun-failed-jobs", "refused");
+    };
+    now = s.nextAt;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    gh.rerunFailedJobs = original;
+    expect(kinds(e)).not.toContain("access_lost");
+    expect(s.lastOutcome).not.toBe("access_lost");
+  });
+
+  it("doesn't clear an expiry warning on sign-in with a build that's already known", async () => {
+    now = utc("2026-12-22T15:00:00");
+    gh.runs = [run({ id: 950, status: "completed", conclusion: "success", created_at: "2026-09-27T14:00:00Z", updated_at: "2026-09-27T15:21:00Z" })];
+    gh.jobs.set(950, [job({ id: 9501, conclusion: "success" })]);
+    const e = engine();
+    const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "expiry_warning", lastUploadAt: Date.parse("2026-09-27T15:21:00Z"), nextAt: now + DAY }));
+    expect(s.lastOutcome).toBe("expiry_warning");
+    expect(kinds(e)).not.toContain("fixed_by_build");
+  });
+});
