@@ -123,3 +123,21 @@ describe("every cause and the named secret", () => {
     expect(f.secret ?? null).toBeNull();
   });
 });
+
+describe("the step a failed build points to", () => {
+  it("names the build step when the certificate check says the build failed there", async () => {
+    const { pointedStep } = await import("../src/engine");
+    const log = [
+      '2026-12-22T04:57:00Z echo "::error::\u274C The build failed, and the Distribution certificate is valid. See the \\"Fastlane Build & Archive\\" step for details."',
+      '2026-12-22T04:58:00Z ##[error]\u274C The build failed, and the Distribution certificate is valid. See the "Fastlane Build & Archive" step for details.',
+      "2026-12-22T04:58:01Z ##[error]Process completed with exit code 1.",
+    ].join("\n");
+    expect(pointedStep(log)).toBe("Fastlane Build & Archive");
+  });
+  it("keeps the certificate step when the certificate really is the problem", async () => {
+    const { pointedStep } = await import("../src/engine");
+    const log = '##[error]\u274C No valid distribution certificate found. Automated renewal of certificates was skipped because the repository variable ENABLE_NUKE_CERTS is not set to \'true\'.';
+    expect(pointedStep(log)).toBeNull();
+    expect(pointedStep(null)).toBeNull();
+  });
+});

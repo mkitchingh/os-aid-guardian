@@ -22,6 +22,7 @@ export type CandidateState = "new" | "enrolled" | "pending" | "denied" | "ignore
 export interface GuardianStub {
   enroll(e: { repoId: number; fullName: string; installationId: number; appKey: string; copy?: boolean }): Promise<string>;
   remove(): Promise<void>;
+  catchUpEmail?(): Promise<void>; // sends an alert held back for want of an address
 }
 
 export interface AppClient {
@@ -190,6 +191,7 @@ export async function processNew(d: EnrollDeps, limit: number): Promise<number> 
       await d.guardian(repo.id).enroll({ repoId: repo.id, fullName: repo.full_name, installationId: row.installation_id, appKey: v.app, copy: Boolean(v.copy) });
       await setCandidate(d.db, row.repo_id, "enrolled", now, { app: v.app, reason: v.copy ? "A copy, not a fork, with the full set of official workflows." : null });
       await d.db.prepare("UPDATE repos SET enrolled_at = COALESCE(enrolled_at, ?2) WHERE repo_id = ?1").bind(repo.id, now).run();
+      if (await shareAlertAddress(d.db, repo.id, row.installation_id)) await d.guardian(repo.id).catchUpEmail?.().catch(() => undefined);
       const name = appByKey(v.app)!.name;
       await d.notifyAdmin(
         `New Guardian signup: ${repo.full_name} (${name}${v.copy ? ", a copy, not a fork" : ""})`,
@@ -208,6 +210,24 @@ export async function processNew(d: EnrollDeps, limit: number): Promise<number> 
   return rows.length;
 }
 
+// A new repo on an account whose other repos already send alerts somewhere
+// uses that same address, so the person doesn't have to add it again.
+export async function shareAlertAddress(db: D1Database, repoId: number, installationId: number): Promise<boolean> {
+  const before = await db.prepare("SELECT notify_email, notify_pending FROM repos WHERE repo_id = ?1").bind(repoId).first<{ notify_email: string | null; notify_pending: string | null }>();
+  if (!before || before.notify_email || before.notify_pending) return false;
+  const other = await db
+    .prepare(
+      `SELECT notify_email FROM repos
+       WHERE installation_id = ?1 AND repo_id != ?2 AND status != 'removed' AND notify_email IS NOT NULL
+       ORDER BY updated_at DESC LIMIT 1`,
+    )
+    .bind(installationId, repoId)
+    .first<{ notify_email: string }>();
+  if (!other) return false;
+  await db.prepare("UPDATE repos SET notify_email = ?2 WHERE repo_id = ?1 AND notify_email IS NULL AND notify_pending IS NULL").bind(repoId, other.notify_email).run();
+  return true;
+}
+
 // ---------- Operator decisions ----------
 
 export async function approve(d: EnrollDeps, repoId: number, appKey: string): Promise<string> {
@@ -223,6 +243,7 @@ export async function approve(d: EnrollDeps, repoId: number, appKey: string): Pr
   await d.guardian(repoId).enroll({ repoId, fullName: row.full_name, installationId: row.installation_id, appKey: app.key, copy: row.upstream === null });
   await setCandidate(d.db, repoId, "enrolled", now, { app: app.key, reason: "Approved." });
   await d.db.prepare("UPDATE repos SET enrolled_at = COALESCE(enrolled_at, ?2) WHERE repo_id = ?1").bind(repoId, now).run();
+  if (await shareAlertAddress(d.db, repoId, row.installation_id)) await d.guardian(repoId).catchUpEmail?.().catch(() => undefined);
   return `${row.full_name} is now protected as ${app.name}.`;
 }
 

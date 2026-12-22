@@ -97,3 +97,20 @@ describe("email at signup", () => {
     expect(page).toContain("You're set up");
   });
 });
+
+describe("one alert address per person", () => {
+  it("gives a repo with no address the one the person's other repo uses, at sign-in", async () => {
+    const pem2 = pem;
+    const db = makeD1();
+    const caughtUp: string[] = [];
+    const REPO_GUARDIAN = { idFromName: (n: string) => n, get: (n: string) => ({ catchUpEmail: async () => void caughtUp.push(n) }) };
+    const env = { DB: db, REPO_GUARDIAN, GITHUB_APP_PRIVATE_KEY: pem2, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", SIGNUP_OPEN: "true", CF_EMAIL_TOKEN: "tok", CF_ACCOUNT_ID: "acct" };
+    await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, notify_email) VALUES (5, 'me/Trio', 1, 'trio', 'protected', 'live', 0, 'me@example.com'), (6, 'my-org/LoopFollow', 2, 'loopfollow', 'protected', 'live', 0, NULL)").run();
+    const cookie = `${SESSION_COOKIE}=${await seal(await sessionKey(pem2), { uid: 1, login: "me", repos: [5, 6], exp: Date.now() + 3600_000 })}`;
+    const html = await (await worker.fetch(new Request(ORIGIN + "/apps", { headers: { cookie } }), env as never, {} as never)).text();
+    expect(html).not.toContain("No alert email set.");
+    const row = await db.prepare("SELECT notify_email FROM repos WHERE repo_id = 6").first<{ notify_email: string }>();
+    expect(row?.notify_email).toBe("me@example.com");
+    expect(caughtUp).toEqual(["6"]); // any alert held back for want of an address goes out now
+  });
+});

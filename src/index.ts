@@ -241,6 +241,17 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
           .all<RepoRow>()
       ).results;
     }
+    // One person, one alert address: a repo of theirs with none (say, a fork in
+    // an organization they added later) uses the one their other repos use.
+    const addresses = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
+    const missing = rows.filter((r) => !r.notify_email && !r.notify_pending);
+    if (cf && addresses.length === 1 && missing.length) {
+      await env.DB.prepare(`UPDATE repos SET notify_email = ?1 WHERE notify_email IS NULL AND notify_pending IS NULL AND repo_id IN (${missing.map((_, i) => `?${i + 2}`).join(",")})`)
+        .bind(addresses[0], ...missing.map((r) => r.repo_id))
+        .run();
+      for (const r of missing) r.notify_email = addresses[0]!;
+      await catchUp(env)(missing.map((r) => r.repo_id));
+    }
     // For apps with a build under way or needing a look: what Guardian did lately.
     const busy = rows.filter((r) => r.status === "building" || r.status === "attention");
     for (const r of busy.slice(0, 10)) {

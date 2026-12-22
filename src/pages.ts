@@ -231,6 +231,10 @@ export function cardModel(r: RepoRow, now: number) {
     sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.") +
       (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "") +
       ` <a href="/words">What do these words mean?</a>`;
+  } else if (r.status === "protected" && !r.last_upload_at) {
+    tone = "warn";
+    headline = `${app} hasn't been built yet`;
+    sentence = `Guardian hasn't found a build of this fork on TestFlight yet. If you're still setting it up, finish the four steps in your fork's Actions tab: 1. Validate Secrets, 2. Add Identifiers, 3. Create Certificates, then 4. Build ${esc(app)}. Once a build reaches TestFlight, Guardian keeps it from expiring.`;
   } else if (r.status === "paused") {
     tone = "paused";
     headline = `${app} protection is paused`;

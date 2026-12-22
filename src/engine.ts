@@ -438,13 +438,25 @@ export class Engine {
       case "runner_start": {
         this.recordRunnerMiss(run);
         if (tracked.othersRetry) {
-          // Someone else is restarting this run. Watch for their next attempt instead of adding one.
-          if (now - tracked.firstSeenAt < 3 * HOUR) {
+          // Someone else is restarting this run. Give them a little while to start
+          // their next attempt; after that it isn't running, so stop showing it as building.
+          const finishedAt = Date.parse(run.updated_at ?? run.created_at);
+          if (now - finishedAt < OTHERS_GRACE && now - tracked.firstSeenAt < 3 * HOUR) {
             s.nextAt = now + FOLLOW_EVERY;
             return;
           }
           s.run = undefined;
-          this.log("left_to_others", "Someone else kept restarting this build, so Guardian stopped watching it. It will look again at the next check.", run.html_url);
+          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+          // Close to expiry and nobody is trying any more: Guardian takes over.
+          if (nearExpiry(s, now) && s.autoBuilds !== false) {
+            const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
+            const left = daysLeft(s.lastUploadAt!, now);
+            this.attention(s, "expiring_retrying", `Someone else was restarting this build, but it still didn't get a Mac and no new attempt started. The app expires in about ${left} days, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
+            s.scheduled = { at, setAt: now, auto: true };
+            return this.settle(s);
+          }
+          s.phase = "idle";
+          this.log("left_to_others", "Someone else was restarting this build, and no new attempt started, so Guardian stopped watching it. It will look again at the next check.", run.html_url);
           return this.settle(s);
         }
         const delays = retryDelays(s, tracked, now);
@@ -482,7 +494,7 @@ export class Engine {
     const where = failedStep(jobs, app.buildJob);
     let log: string | null = null;
     if (where) log = await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null);
-    const f = explainFailure(where?.job.name ?? "", where?.step ?? null, log, where?.job.conclusion ?? run.conclusion ?? "failure");
+    const f = explainFailure(where?.job.name ?? "", pointedStep(log) ?? where?.step ?? null, log, where?.job.conclusion ?? run.conclusion ?? "failure");
     s.failure = { ...f, runUrl: run.html_url };
     this.attention(s, "build_failed", failureSummary(f), run.html_url);
   }
@@ -724,12 +736,24 @@ export function publicStatus(s: RepoState): "protected" | "building" | "attentio
   return "protected";
 }
 
+// Trio's build step keeps going when it fails, so the step after it, which
+// checks the certificates, is the one marked failed. When that check's error
+// says the real problem is in another step, name that step instead.
+export function pointedStep(log: string | null): string | null {
+  const m = log?.match(/##\[error\][^\n]*See the "([^"]+)" step/);
+  return m ? m[1]! : null;
+}
+
 // The next time this repo needs to wake: its weekly check, or a scheduled
 // build if that comes first.
 // How close to expiry an app has to be for Guardian to push harder: the longer
 // retry ladder for every build, and another round of tries within a few hours
 // when a round runs out, instead of waiting for the next weekly check.
 export const EXPIRING_SOON_DAYS = 10;
+
+// How long Guardian waits for someone else's next attempt on a run they've
+// been restarting, once the last attempt has finished.
+export const OTHERS_GRACE = 30 * MINUTE;
 
 export function nearExpiry(s: RepoState, now: number): boolean {
   const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
