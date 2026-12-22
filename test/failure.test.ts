@@ -86,3 +86,18 @@ describe("why a build failed", () => {
     expect(failedStep([job({ conclusion: "success" })], "Build")).toBeNull();
   });
 });
+
+
+describe("reading the whole log", () => {
+  it("finds the App Group message above the certificate check that ends the log", async () => {
+    const { errorsFirst } = await import("../src/engine");
+    const log = [
+      "2026-12-22T04:50:01Z ##[error]\u274C Assign the Trio App Group (group.org.nightscout.***.trio.trio-app-group) to these identifiers on developer.apple.com: Trio Watch Complication (org.nightscout.***.trio.watchkitapp.TrioWatchComplication). You only need to do this once. Then run the build again.",
+      ...Array.from({ length: 2000 }, (_, i) => `2026-12-22T04:5${i % 10}:00Z some build output ${i}`),
+      "2026-12-22T04:58:00Z ##[error]\u274C The build failed, and the Distribution certificate is valid. See the \"Fastlane Build & Archive\" step for details.",
+      "2026-12-22T04:58:01Z ##[error]Process completed with exit code 1.",
+    ].join("\n");
+    const f = explainFailure("Build", "Check certificates after a failed build", errorsFirst(log));
+    expect(f.cause).toContain("Trio App Group");
+  });
+});

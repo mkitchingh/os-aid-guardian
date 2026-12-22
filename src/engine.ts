@@ -33,6 +33,22 @@ export interface TrackedRun {
 
 // A build Guardian started that just reached TestFlight. Set for one wake so
 // the owner can be told what Guardian did.
+// The app's own explanation is often an error line far above the end of the log
+// (Trio 1.1.0 checks the App Group, then runs a certificate check that ends the log).
+// Error lines from the whole log come first, then the last part of the log.
+export function errorsFirst(log: string): string {
+  const lines = log.split("\n");
+  const errors = lines.filter((l) => /##\[error\]|::error|\u274C|\[!\]/.test(l));
+  return [...errors, ...lines.slice(-600)].join("\n");
+}
+
+// GitHub's state for a workflow turned off by hand. Forks often start with their
+// build workflow in this state without anyone touching it, so the state alone
+// doesn't mean a person turned it off. It does once Guardian has seen the
+// workflow on: then it went from on to off by hand. One GitHub turns off itself
+// for inactivity is "disabled_inactivity", and Guardian turns that back on.
+export const TURNED_OFF_BY_HAND = "disabled_manually";
+
 export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
 
 export interface JustBuilt {
@@ -68,6 +84,7 @@ export interface RepoState {
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
   tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
+  wfOnSeen?: boolean; // Guardian has seen the build workflow on (or turned it on) for this repo
 }
 
 export interface GuardianEvent {
@@ -90,7 +107,7 @@ export interface Client {
   workflowSource(full: string, branch: string, path: string): Promise<string | null>;
   dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
   rerunFailedJobs(full: string, runId: number): Promise<void>;
-  jobLogTail(full: string, jobId: number): Promise<string>;
+  jobLogTail(full: string, jobId: number, bytes?: number): Promise<string>;
 }
 
 export interface Deps {
@@ -173,13 +190,18 @@ export class Engine {
   // the last 6 hours, so nobody gets two builds for one need.
   private async runScheduled(s: RepoState, app: AppConfig, gh: Client) {
     const now = this.deps.now();
+    const setAt = s.scheduled?.setAt ?? now;
     s.scheduled = undefined;
-    if (s.lastUploadAt && now - s.lastUploadAt < 6 * HOUR) {
-      this.log("scheduled_skipped", "Your scheduled build was skipped: a build already reached TestFlight in the last 6 hours.");
-      return this.settle(s);
-    }
     const repo = await gh.getRepo(s.fullName);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    if (wf.state === "active") s.wfOnSeen = true;
+    // A build may have landed since the last check, for example one the person started.
+    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).catch(() => null);
+    if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
+    if (s.lastUploadAt && (now - s.lastUploadAt < 6 * HOUR || s.lastUploadAt > setAt)) {
+      this.log("scheduled_skipped", "Your scheduled build was skipped: a build already reached TestFlight after you scheduled it.");
+      return this.settle(s);
+    }
     await this.start(s, gh, wf, repo.default_branch, "scheduled by you", true);
   }
 
@@ -195,6 +217,7 @@ export class Engine {
     }
     const branch = repo.default_branch;
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    if (wf.state === "active") s.wfOnSeen = true;
     await this.detectSchedule(s, app, gh, branch, wf);
     const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
 
@@ -313,11 +336,13 @@ export class Engine {
       s.lastOutcome = "would_dispatch";
       return this.settle(s);
     }
+    if (wf.state === TURNED_OFF_BY_HAND && s.wfOnSeen) return this.leftOff(s);
     const reenabled = wf.state !== "active" ? 1 : 0;
     if (reenabled) {
       await gh.enableWorkflow(s.fullName, wf.id);
       this.log("enabled", `The build workflow was turned off on GitHub${wf.state === "disabled_inactivity" ? " for inactivity" : ""}. Turned it back on.`);
     }
+    s.wfOnSeen = true;
     let runId = await gh.dispatch(s.fullName, wf.id, branch);
     if (runId === null) runId = await this.findDispatchedRun(s, gh, wf.id, branch, now);
     if (runId === null) {
@@ -397,6 +422,7 @@ export class Engine {
       case "runner_start": {
         const delays = tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
         if (tracked.retries >= delays.length) {
+          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
           this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts.`, run.html_url);
           s.run = undefined;
           return this.settle(s);
@@ -419,7 +445,7 @@ export class Engine {
   private async explainFailed(s: RepoState, app: AppConfig, gh: Client, run: Run, jobs: Job[]) {
     const where = failedStep(jobs, app.buildJob);
     let log: string | null = null;
-    if (where) log = await gh.jobLogTail(s.fullName, where.job.id).catch(() => null);
+    if (where) log = await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null);
     const f = explainFailure(where?.job.name ?? "", where?.step ?? null, log, where?.job.conclusion ?? run.conclusion ?? "failure");
     s.failure = { ...f, runUrl: run.html_url };
     this.attention(s, "build_failed", failureSummary(f), run.html_url);
@@ -481,6 +507,46 @@ export class Engine {
     }
   }
 
+  // While Guardian waits to retry an older run, the person may have built on their
+  // own. If a newer build reached TestFlight, stop: retrying would only add noise.
+  private async newerBuildLanded(s: RepoState, app: AppConfig, gh: Client, olderRunId: number): Promise<boolean> {
+    try {
+      const older = await gh.getRun(s.fullName, olderRunId);
+      const repo = await gh.getRepo(s.fullName);
+      const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+      const since = Date.parse(older.created_at);
+      const runs = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).filter(
+        (r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since,
+      );
+      for (const r of runs) {
+        if (classifyRun(r, await gh.listJobs(s.fullName, r.id), app.buildJob) !== "built") continue;
+        const at = Date.parse(r.updated_at ?? r.created_at);
+        s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, at);
+        s.run = undefined;
+        s.phase = "idle";
+        s.lastOutcome = "built";
+        s.failure = undefined;
+        this.log("newer_build", "A newer build reached TestFlight, so Guardian stopped retrying the older one.", r.html_url);
+        if (s.scheduled && s.scheduled.setAt < at) {
+          s.scheduled = undefined;
+          this.log("scheduled_cancelled", "Cancelled your scheduled build, because a newer build already reached TestFlight.");
+        }
+        this.settle(s);
+        return true;
+      }
+    } catch {
+      // Can't tell; carry on as before.
+    }
+    return false;
+  }
+
+  // The person (or someone with access to the repo) turned the build workflow off.
+  // Guardian leaves it off and says so.
+  private leftOff(s: RepoState) {
+    this.attention(s, "workflow_off", "You, or someone with access to this repository, turned off the build workflow on GitHub. Guardian left it off and won't start or retry builds until it's turned back on.");
+    return this.settle(s);
+  }
+
   private async retry(s: RepoState, app: AppConfig, gh: Client) {
     const now = this.deps.now();
     const tracked = s.run!;
@@ -490,12 +556,20 @@ export class Engine {
       s.run = undefined;
       return this.settle(s);
     }
+    if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    // The run being retried ran, so the workflow was on. Off by hand now means a person turned it off.
+    if (wf.state === TURNED_OFF_BY_HAND) {
+      s.run = undefined;
+      s.wfOnSeen = true;
+      return this.leftOff(s);
+    }
     if (wf.state !== "active") {
       await gh.enableWorkflow(s.fullName, wf.id);
-      this.log("enabled", "The build workflow was turned off on GitHub. Turned it back on before retrying.");
+      this.log("enabled", "GitHub had turned off the build workflow for inactivity. Turned it back on before retrying.");
       tracked.reenabled = (tracked.reenabled ?? 0) + 1;
     }
+    s.wfOnSeen = true;
     await gh.rerunFailedJobs(s.fullName, tracked.id);
     tracked.retries += 1;
     tracked.firstSeenAt = now;
