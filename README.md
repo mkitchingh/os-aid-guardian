@@ -89,9 +89,12 @@ Guardian emails you when you need to do something:
 - a build has been stuck for more than 10 hours,
 - Guardian started a build but could not confirm it began,
 - Guardian lost access to your repo, or the repo was renamed, archived or disabled,
+- someone with access to your repo turned off its build workflow after Guardian had seen it on (Guardian leaves it off),
 - your TestFlight build is 30 days from expiring with no new build, and again at 20 and 10 days.
 
 You get **one** email per problem, saying what happened and what to do. There are no repeat reminders.
+
+When a build fails, the email gives the most likely cause and how to fix it, lists any other problems found in the same build, and names the secret to fix when the log points to one. Each email also explains the words it uses, with the full list at guardian.mkitchin.com/words.
 
 When Guardian had to start a build itself and it reached TestFlight, you also get one email saying what Guardian did. Builds your fork runs on its own don't send email.
 
