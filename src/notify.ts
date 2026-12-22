@@ -9,11 +9,6 @@ import { DAY } from "./time";
 // gets one note saying what Guardian did.
 
 export const SITE = "https://guardian.mkitchin.com";
-// Nocturne's AID Doctor explains failed Trio builds. A link ending in
-// #@owner/repo opens it with that repo already checked.
-export const AID_DOCTOR = "https://nocturne.run/aid-doctor";
-export const aidDoctorLink = (fullName: string) =>
-  `${AID_DOCTOR}#@${fullName.split("/").map(encodeURIComponent).join("/")}`;
 export const FROM = { email: "guardian@notify.mkitchin.com", name: "OS-AID Guardian" };
 
 const HEALTHY = new Set(["not_due", "built", "building", "would_dispatch", "enrolled"]);
@@ -75,8 +70,6 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
   switch (kind) {
     case "build_failed": {
       const f = s?.failure;
-      // AID Doctor only covers Trio.
-      const doctor = app === "Trio" ? [`To diagnose the error, go to ${aidDoctorLink(repo)}.`] : [];
       if (f) {
         const where = f.step ? ` at the step "${f.step}"` : "";
         const tryAgain = "On your Guardian page, press I fixed it, try again.";
@@ -87,8 +80,8 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
             ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${expiryLine}`
             : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
           todo: f.cause
-            ? [...f.fix.filter((t) => t !== "Run the build action again."), ...doctor, tryAgain]
-            : ["Open the failed run on GitHub and look at the first red step.", ...doctor, `Look up the error on ${ERRORS_PAGE} and fix the cause.`, tryAgain],
+            ? [...f.fix.filter((t) => t !== "Run the build action again."), tryAgain]
+            : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`, tryAgain],
           log: f.excerpt ?? undefined,
           runUrl: f.runUrl,
           extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
@@ -98,7 +91,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         subject: `${app} needs you: the build failed`,
         headline: `Your ${app} build failed`,
         what: `Guardian checked ${repo} and the latest build failed. This usually means your Apple certificates or one of your secrets needs fixing.${expiryLine}`,
-        todo: ["Open the failed run on GitHub and look at the first red step.", ...doctor, "Fix the cause, often by renewing certificates.", "On your Guardian page, press I fixed it, try again."],
+        todo: ["Open the failed run on GitHub and look at the first red step.", "Fix the cause, often by renewing certificates.", "On your Guardian page, press I fixed it, try again."],
         extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
       };
     }
