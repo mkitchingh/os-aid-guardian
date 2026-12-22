@@ -46,6 +46,7 @@ details.sched summary{cursor:pointer;font-weight:600;font-size:15px;color:#1F5FB
 .sched input[type=datetime-local]{font:inherit;font-size:16px;padding:9px 12px;border:1px solid #C5CCD6;border-radius:10px;min-height:44px}
 .hint{font-size:14px;color:#4A5361;margin:10px 0 0}
 .alerts{background:#fff;border:1px solid #DDE1E7;border-radius:14px;padding:18px 20px;margin:0 0 24px}
+.alerts.nomail{background:#FFF8EF;border-color:#F1C99A}.alerts.nomail details.sched{border-color:#F3DDC2}
 .alerts .f{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
 .alerts input[type=email]{font:inherit;font-size:16px;padding:9px 12px;border:1px solid #C5CCD6;border-radius:10px;min-height:44px;flex:1 1 240px;max-width:360px}
 .welcome{background:#EEF6F1;border:1px solid #B7DCC5;border-radius:14px;padding:18px 20px;margin:0 0 24px}
@@ -314,12 +315,13 @@ function alertsBlock(rows: RepoRow[], selfService: boolean): string {
     ? `Alerts go to <strong>${emails.map(esc).join(", ")}</strong> when something needs you or Guardian starts a build for you.`
     : pending.length
       ? "One step left to turn on alert emails."
-      : "<strong>Add an alert email.</strong> Without one, Guardian can't tell you when a build fails or your app is about to expire, and the first sign of trouble could be your app not opening. Guardian only emails you when something needs you.";
+      : "<strong>No alert email set.</strong> Without one, you won't get status notifications. Guardian can't tell you when a build fails or your app is about to expire, and the first sign of trouble could be your app not opening. Add one below. Guardian only emails you when something needs you.";
   const wait = pending.length
     ? `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Cloudflare sent a link to that inbox (check spam too). Click it, then come back here.</p>
 <form method="post" action="/apps/alerts/check" data-busy="Checking..." class="f"><button class="primary">I've verified it</button></form>`
     : "";
-  return `<section class="alerts"><p style="margin:0">${current}</p>${wait}
+  const noEmail = !emails.length && !pending.length;
+  return `<section class="alerts${noEmail ? " nomail" : ""}"${noEmail ? ' role="alert"' : ""}><p style="margin:0">${current}</p>${wait}
 <details${emails.length || pending.length ? "" : " open"} class="sched" style="margin-top:12px"><summary>${emails.length || pending.length ? "Use a different email" : "Add alert email"}</summary>
 <form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
 <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
