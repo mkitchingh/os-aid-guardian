@@ -5,7 +5,7 @@ import { appByKey } from "./apps";
 import { Engine, initialState, nextWake, publicStatus, refreshSchedule, scheduleTime, type Mode, type RepoState } from "./engine";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail } from "./notify";
-import { addEvents, markRemoved, saveRepo } from "./store";
+import { addEvents, macOdds, markRemoved, saveRepo } from "./store";
 import { defaultCheckTime, repoOffsetMinutes } from "./time";
 
 export interface Env {
@@ -75,6 +75,7 @@ export class RepoGuardian extends DurableObject<Env> {
       now: () => Date.now(),
       client: (id) => this.github().forInstallation(id),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      macOdds: () => macOdds(this.env.DB, Date.now()),
     });
   }
 
@@ -251,6 +252,16 @@ export class RepoGuardian extends DurableObject<Env> {
       s.paused = paused;
       if (!paused && s.nextAt < Date.now()) s.nextAt = Date.now();
       await this.persist(s, [{ kind: paused ? "paused" : "resumed", detail: paused ? "Protection paused." : "Protection resumed." }]);
+    });
+  }
+
+  // The opt-in Sunday note.
+  async setWeeklyNote(on: boolean): Promise<void> {
+    await this.serial(async () => {
+      const s = await this.load();
+      if (!s) return;
+      s.weeklyNote = on || undefined;
+      await this.persist(s, [{ kind: on ? "weekly_note_on" : "weekly_note_off", detail: on ? "Sunday note turned on." : "Sunday note turned off." }]);
     });
   }
 

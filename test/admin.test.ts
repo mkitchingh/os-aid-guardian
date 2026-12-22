@@ -53,3 +53,19 @@ describe("installed, nothing protected", () => {
     expect(part).not.toContain("has-trio");
   });
 });
+
+describe("Mac odds", () => {
+  it("records builds that never got a Mac and turns them into odds", async () => {
+    const { addEvents, macOdds } = await import("../src/store");
+    const db = makeD1();
+    const at = Date.parse("2026-12-22T03:00:00Z");
+    const ev = (got: boolean, hour: number) => ({ kind: got ? "runner_wait" : "runner_miss", detail: "", data: { wait_s: got ? 60 : -1, hour_utc: hour, dow_utc: 2, queued_at: at } });
+    const events = [...Array.from({ length: 20 }, () => ev(true, 3)), ...Array.from({ length: 20 }, () => ev(false, 15))];
+    await addEvents(db, 9, events as any, at);
+    const shown = db.raw.prepare("SELECT COUNT(*) AS n FROM events WHERE kind = 'runner_miss'").get() as { n: number };
+    expect(shown.n).toBe(0);
+    const o = await macOdds(db, at + 1000);
+    expect(o!.odds[3]!).toBeGreaterThan(0.9);
+    expect(o!.odds[15]!).toBeLessThan(0.1);
+  });
+});

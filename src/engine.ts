@@ -1,3 +1,4 @@
+import type { MacOdds } from "./store";
 // The per-repo state machine. It is pure logic over a small client interface so
 // it can be tested without Cloudflare or GitHub.
 
@@ -90,6 +91,8 @@ export interface RepoState {
   tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
   wfOnSeen?: boolean; // Guardian has seen the build workflow on (or turned it on) for this repo
   lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
+  weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
+  weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
 }
 
 export interface GuardianEvent {
@@ -119,6 +122,7 @@ export interface Deps {
   now(): number;
   client(installationId: number): Promise<Client>;
   sleep(ms: number): Promise<void>;
+  macOdds?(): Promise<MacOdds | null>; // how often each hour gets a Mac, learned across all repos
 }
 
 export const FOLLOW_EVERY = 15 * MINUTE;
@@ -139,6 +143,7 @@ export class Engine {
     const s: RepoState = structuredClone(input);
     const now = this.deps.now();
     s.justBuilt = undefined;
+    s.weeklyNoteDue = undefined;
     const app = appByKey(s.appKey);
     if (app) refreshSchedule(s, app, now);
     if (!app) {
@@ -161,6 +166,7 @@ export class Engine {
         await this.runScheduled(s, app, gh);
       } else if (reason === "check_now" || now >= s.nextAt - MINUTE) {
         await this.weeklyCheck(s, app, gh, reason === "check_now" ? now : s.nextAt, reason);
+        if (reason === "alarm" && s.weeklyNote) s.weeklyNoteDue = true;
       } else {
         // Woken early (for example by the sweep): keep the existing schedule.
       }
@@ -439,6 +445,7 @@ export class Engine {
         this.log("not_due", "The fork's own run found nothing to build.", run.html_url);
         return this.settle(s);
       case "runner_start": {
+        this.recordRunnerMiss(run);
         if (tracked.othersRetry) {
           // Someone else is restarting this run. Watch for their next attempt instead of adding one.
           if (now - tracked.firstSeenAt < 3 * HOUR) {
@@ -455,7 +462,7 @@ export class Engine {
           // Close to expiry, Sunday is too late: keep trying every few hours.
           const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
           if (left !== null && left <= EXPIRING_SOON_DAYS && left > -14 && s.autoBuilds !== false) {
-            const at = nextTryAt(now);
+            const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
             s.run = undefined;
             this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts. The app expires in about ${left} days, so Guardian will keep trying every few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
             s.scheduled = { at, setAt: now, auto: true };
@@ -662,6 +669,14 @@ export class Engine {
     this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
 
+  // A build that never got a Mac, for the same learning. Not shown as an event.
+  private recordRunnerMiss(run: Run) {
+    const queued = Date.parse(run.run_started_at ?? run.created_at);
+    if (!Number.isFinite(queued)) return;
+    const q = new Date(queued);
+    this.events.push({ kind: "runner_miss", detail: "", data: { wait_s: -1, hour_utc: q.getUTCHours(), dow_utc: q.getUTCDay(), queued_at: queued } });
+  }
+
   // How long the build waited for a Mac. Collected across all repos to learn
   // which hours are quietest.
   private recordRunnerWait(run: Run, jobs: Job[]) {
@@ -738,9 +753,22 @@ export function publicStatus(s: RepoState): "protected" | "building" | "attentio
 // retries run out, instead of waiting for the next weekly check.
 export const EXPIRING_SOON_DAYS = 7;
 
-// The next try: about 3 hours from now, moved out of GitHub's busiest hours
-// (weekdays 9 am to 6 pm US Eastern) to 6:30 pm Eastern.
-export function nextTryAt(now: number): number {
+// The next try. With enough data, the earliest hour 2 to 12 hours from now
+// whose odds of getting a Mac are close to the best in that window. Without it,
+// about 3 hours from now, moved out of GitHub's busiest hours (weekdays 9 am to
+// 6 pm US Eastern) to 6:30 pm Eastern.
+export function nextTryAt(now: number, mac?: MacOdds | null): number {
+  if (mac) {
+    const hours = Array.from({ length: 11 }, (_, i) => i + 2);
+    const slot = (t: number) => {
+      const d = new Date(t);
+      return (d.getUTCDay() === 0 || d.getUTCDay() === 6 ? 24 : 0) + d.getUTCHours();
+    };
+    const odds = hours.map((h) => mac.odds[slot(now + h * HOUR)] ?? 0);
+    const best = Math.max(...odds);
+    const pick = hours[odds.findIndex((o) => o >= best * 0.85)]!;
+    return now + pick * HOUR;
+  }
   const at = now + 3 * HOUR;
   const et = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23", weekday: "short", minute: "numeric" }).formatToParts(at);
   const part = (t: string) => et.find((p) => p.type === t)?.value ?? "";

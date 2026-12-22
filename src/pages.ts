@@ -167,6 +167,7 @@ export interface RepoRow {
   auto_builds?: number | null; // 0: the person turned off builds Guardian starts
   sync_blocked?: number | null; // 1: the last update build didn't bring the fork up to date
   token_no_workflow?: number | null; // 1: the last build log said GH_PAT lacks the workflow permission
+  weekly_note?: number | null; // 1: the person asked for the Sunday note
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
@@ -295,6 +296,14 @@ function alertLine(rows: RepoRow[]): string {
   return `Alerts go to ${emails.map(esc).join(", ")} when something needs you or Guardian starts a build for you.`;
 }
 
+// The opt-in Sunday note. Off unless the person turns it on.
+function weeklyNoteForm(rows: RepoRow[]): string {
+  const on = rows.some((r) => r.weekly_note === 1);
+  return on
+    ? `<form method="post" action="/apps/alerts/weekly-off" class="note" style="margin:12px 0 0;font-size:15px;color:#3C4450">You get a short note every Sunday, even when nothing's wrong. <button class="link">Turn off</button></form>`
+    : `<form method="post" action="/apps/alerts/weekly-on" class="note" style="margin:12px 0 0;font-size:15px;color:#3C4450">Want a short note every Sunday saying all is well, even when nothing's wrong? <button class="link">Turn on</button></form>`;
+}
+
 // Where alerts go, and a way to change it. Applies to all of this person's apps.
 function alertsBlock(rows: RepoRow[], selfService: boolean): string {
   if (!rows.length) return "";
@@ -305,7 +314,7 @@ function alertsBlock(rows: RepoRow[], selfService: boolean): string {
     ? `Alerts go to <strong>${emails.map(esc).join(", ")}</strong> when something needs you or Guardian starts a build for you.`
     : pending.length
       ? "One step left to turn on alert emails."
-      : "No alert email is set. Add one so Guardian can tell you when a build needs you.";
+      : "<strong>Add an alert email.</strong> Without one, Guardian can't tell you when a build fails or your app is about to expire, and the first sign of trouble could be your app not opening. Guardian only emails you when something needs you.";
   const wait = pending.length
     ? `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Cloudflare sent a link to that inbox (check spam too). Click it, then come back here.</p>
 <form method="post" action="/apps/alerts/check" data-busy="Checking..." class="f"><button class="primary">I've verified it</button></form>`
@@ -317,7 +326,7 @@ function alertsBlock(rows: RepoRow[], selfService: boolean): string {
 <button class="primary">Save</button></form>
 <p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>
 ${emails.length ? `<form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f"><button>Turn off alert emails</button></form>` : ""}
-</details></section>`;
+</details>${emails.length ? weeklyNoteForm(rows) : ""}</section>`;
 }
 
 function scheduleBlock(r: RepoRow, now: number): string {
@@ -365,7 +374,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
     : "";
   const welcome =
     o.welcome !== undefined && o.welcome !== null && rows.length
-      ? `<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script><section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " Add an alert email below so it can reach you." : ""}</p></section>`
+      ? `<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script><section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " <strong>Next, add an alert email below.</strong> It's how Guardian tells you when a build fails or your app is about to expire." : ""}</p></section>`
       : "";
   const refresh = settingUp ? `<meta http-equiv="refresh" content="10;url=/auth/login?welcome=${(o.welcome ?? 0) + 1}">` : "";
   const body = `${refresh}<main class="wrap" style="padding-top:24px">

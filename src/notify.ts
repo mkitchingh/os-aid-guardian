@@ -37,6 +37,11 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
     if (key === emailed) return { send: null, emailed };
     return { send: { key, kind: next.lastOutcome }, emailed: key };
   }
+  // The opt-in Sunday note, only when nothing else needs saying.
+  if (next.weeklyNoteDue && next.weeklyNote && next.phase === "idle") {
+    const day = new Date(now).toISOString().slice(0, 10);
+    return { send: { key: `weekly:${day}`, kind: "weekly_note" }, emailed: next.lastOutcome && HEALTHY.has(next.lastOutcome) ? null : emailed };
+  }
   // Another try for an app about to expire is still the same problem: one email, not one per try.
   if (emailed === "problem:expiring_retrying" && next.lastOutcome === "building") return { send: null, emailed };
   // Back to normal: forget the last problem so a new one emails again.
@@ -155,6 +160,18 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           "To turn it back on, open the Actions tab of your fork on GitHub, choose the build workflow on the left, and press Enable workflow. Then press Check now on your Guardian page.",
         ],
       };
+    case "weekly_note": {
+      const last = s?.lastUploadAt ? fmtDate(s.lastUploadAt) : null;
+      return {
+        subject: `${app}: all good this week`,
+        headline: `Your ${app} is in good shape`,
+        what: last
+          ? `Guardian checked ${repo} this morning and nothing needs you. Your last TestFlight build is from ${last}, and it works until about ${expires}.`
+          : `Guardian checked ${repo} this morning and nothing needs you.`,
+        todo: [],
+        footer: "You get this every Sunday because you asked for it. You can turn it off on your Guardian page.",
+      };
+    }
     case "expiring_retrying":
       return {
         subject: `${app} expires soon and GitHub has no Mac free`,
