@@ -55,7 +55,7 @@ const PROBLEMS: Record<string, string> = {
   config: "Guardian does not recognize this app",
   repo_changed: "the repo was renamed, archived or disabled",
   expiry_warning: "the TestFlight build expires soon with no new build",
-  expiring_retrying: "the app expires soon and GitHub had no Mac, so Guardian is trying every few hours",
+  expiring_retrying: "the app expires soon and GitHub had no Mac, so Guardian keeps starting new rounds of tries",
   workflow_off: "the build workflow was turned off by hand by someone with access to the repo, not by GitHub, so Guardian left it off",
 };
 

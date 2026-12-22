@@ -13,7 +13,7 @@ export async function saveRepo(db: D1Database, s: RepoState, now: number): Promi
          failure_cause = excluded.failure_cause,
          progress = excluded.progress, no_schedule = excluded.no_schedule, auto_builds = excluded.auto_builds, sync_blocked = excluded.sync_blocked, token_no_workflow = excluded.token_no_workflow, weekly_note = excluded.weekly_note`,
     )
-    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null, progressOf(s) ? JSON.stringify(progressOf(s)) : null, s.noSchedule ? 1 : 0, s.autoBuilds === false ? 0 : 1, s.syncBlocked ? 1 : 0, s.tokenNoWorkflow ? 1 : 0, s.weeklyNote ? 1 : 0)
+    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null, progressOf(s, now) ? JSON.stringify(progressOf(s, now)) : null, s.noSchedule ? 1 : 0, s.autoBuilds === false ? 0 : 1, s.syncBlocked ? 1 : 0, s.tokenNoWorkflow ? 1 : 0, s.weeklyNote ? 1 : 0)
     .run();
 }
 

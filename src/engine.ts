@@ -456,15 +456,15 @@ export class Engine {
           this.log("left_to_others", "Someone else kept restarting this build, so Guardian stopped watching it. It will look again at the next check.", run.html_url);
           return this.settle(s);
         }
-        const delays = tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
+        const delays = retryDelays(s, tracked, now);
         if (tracked.retries >= delays.length) {
           if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
-          // Close to expiry, Sunday is too late: keep trying every few hours.
+          // Close to expiry, Sunday is too late: start another round within a few hours.
           const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
-          if (left !== null && left <= EXPIRING_SOON_DAYS && left > -14 && s.autoBuilds !== false) {
+          if (nearExpiry(s, now) && s.autoBuilds !== false) {
             const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
             s.run = undefined;
-            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts. The app expires in about ${left} days, so Guardian will keep trying every few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
+            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts. The app expires in about ${left} days, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
             s.scheduled = { at, setAt: now, auto: true };
             return this.settle(s);
           }
@@ -665,7 +665,7 @@ export class Engine {
     tracked.retryAt = undefined;
     s.phase = "following";
     s.nextAt = now + FOLLOW_EVERY;
-    const total = (tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN).length;
+    const total = retryDelays(s, tracked, now).length;
     this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
 
@@ -728,10 +728,10 @@ export interface Progress {
 }
 
 // Where the current build stands, for the person's page.
-export function progressOf(s: RepoState): Progress | null {
+export function progressOf(s: RepoState, now = Date.now()): Progress | null {
   const r = s.run;
   if (!r || (s.phase !== "following" && s.phase !== "retry_wait")) return null;
-  const delays = r.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
+  const delays = retryDelays(s, r, now);
   const attempts = delays.length + 1;
   if (s.phase === "retry_wait" && r.retryAt) {
     const later = delays.slice(r.retries + 1).reduce((a, b) => a + b, 0);
@@ -749,34 +749,35 @@ export function publicStatus(s: RepoState): "protected" | "building" | "attentio
 
 // The next time this repo needs to wake: its weekly check, or a scheduled
 // build if that comes first.
-// How close to expiry an app has to be for Guardian to keep trying after its
-// retries run out, instead of waiting for the next weekly check.
-export const EXPIRING_SOON_DAYS = 7;
+// How close to expiry an app has to be for Guardian to push harder: the longer
+// retry ladder for every build, and another round of tries within a few hours
+// when a round runs out, instead of waiting for the next weekly check.
+export const EXPIRING_SOON_DAYS = 10;
 
-// The next try. With enough data, the earliest hour 2 to 12 hours from now
-// whose odds of getting a Mac are close to the best in that window. Without it,
-// about 3 hours from now, moved out of GitHub's busiest hours (weekdays 9 am to
-// 6 pm US Eastern) to 6:30 pm Eastern.
+export function nearExpiry(s: RepoState, now: number): boolean {
+  const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
+  return left !== null && left <= EXPIRING_SOON_DAYS && left > -14;
+}
+
+// Minutes between attempts. Builds someone started, and any build for an app
+// close to expiry, get the longer ladder.
+export function retryDelays(s: RepoState, r: { manual?: boolean }, now: number): number[] {
+  return r.manual || nearExpiry(s, now) ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
+}
+
+// When the next round starts. With enough data, the earliest hour 1 to 4 hours
+// from now whose odds of getting a Mac are close to the best in that window.
+// Without it, 1 hour from now.
 export function nextTryAt(now: number, mac?: MacOdds | null): number {
-  if (mac) {
-    const hours = Array.from({ length: 11 }, (_, i) => i + 2);
-    const slot = (t: number) => {
-      const d = new Date(t);
-      return (d.getUTCDay() === 0 || d.getUTCDay() === 6 ? 24 : 0) + d.getUTCHours();
-    };
-    const odds = hours.map((h) => mac.odds[slot(now + h * HOUR)] ?? 0);
-    const best = Math.max(...odds);
-    const pick = hours[odds.findIndex((o) => o >= best * 0.85)]!;
-    return now + pick * HOUR;
-  }
-  const at = now + 3 * HOUR;
-  const et = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23", weekday: "short", minute: "numeric" }).formatToParts(at);
-  const part = (t: string) => et.find((p) => p.type === t)?.value ?? "";
-  const hour = Number(part("hour"));
-  const minute = Number(part("minute"));
-  const weekday = !["Sat", "Sun"].includes(part("weekday"));
-  if (!weekday || hour < 9 || hour >= 18) return at;
-  return at + ((18 - hour) * 60 + 30 - minute) * MINUTE;
+  if (!mac) return now + HOUR;
+  const hours = [1, 2, 3, 4];
+  const slot = (t: number) => {
+    const d = new Date(t);
+    return (d.getUTCDay() === 0 || d.getUTCDay() === 6 ? 24 : 0) + d.getUTCHours();
+  };
+  const odds = hours.map((h) => mac.odds[slot(now + h * HOUR)] ?? 0);
+  const best = Math.max(...odds);
+  return now + hours[odds.findIndex((o) => o >= best * 0.85)]! * HOUR;
 }
 
 export function nextWake(s: RepoState, now: number): number {

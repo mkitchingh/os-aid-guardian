@@ -176,7 +176,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       return {
         subject: `${app} expires soon and GitHub has no Mac free`,
         headline: `Guardian is still trying to build ${app}`,
-        what: `Your ${app} TestFlight build expires around ${expires ?? "soon"}, and GitHub hasn't given the build a Mac after several tries. This is a GitHub problem, not a problem with your setup. Because your app expires soon, Guardian won't wait for the weekly check. It will start a new try every few hours, mostly outside GitHub's busiest hours, until a build reaches TestFlight.`,
+        what: `Your ${app} TestFlight build expires around ${expires ?? "soon"}, and GitHub hasn't given the build a Mac after several tries. This is a GitHub problem, not a problem with your setup. Because your app expires soon, Guardian won't wait for the weekly check. It will keep starting new tries, a round every few hours at most, aiming for the hours when GitHub has most often had a Mac free lately, until a build reaches TestFlight.`,
         todo: [
           "Nothing, unless you'd like to start a build yourself. If you do, try late at night or early morning US time.",
           "You'll get an email when a build reaches TestFlight. You won't get one for each try.",
