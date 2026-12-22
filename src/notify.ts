@@ -37,6 +37,8 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
     if (key === emailed) return { send: null, emailed };
     return { send: { key, kind: next.lastOutcome }, emailed: key };
   }
+  // Another try for an app about to expire is still the same problem: one email, not one per try.
+  if (emailed === "problem:expiring_retrying" && next.lastOutcome === "building") return { send: null, emailed };
   // Back to normal: forget the last problem so a new one emails again.
   if (next.lastOutcome && HEALTHY.has(next.lastOutcome)) return { send: null, emailed: null };
   return { send: null, emailed };
@@ -151,6 +153,16 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         todo: [
           "If you turned it off on purpose, there's nothing to do. Guardian will still warn you before your app expires.",
           "To turn it back on, open the Actions tab of your fork on GitHub, choose the build workflow on the left, and press Enable workflow. Then press Check now on your Guardian page.",
+        ],
+      };
+    case "expiring_retrying":
+      return {
+        subject: `${app} expires soon and GitHub has no Mac free`,
+        headline: `Guardian is still trying to build ${app}`,
+        what: `Your ${app} TestFlight build expires around ${expires ?? "soon"}, and GitHub hasn't given the build a Mac after several tries. This is a GitHub problem, not a problem with your setup. Because your app expires soon, Guardian won't wait for the weekly check. It will start a new try every few hours, mostly outside GitHub's busiest hours, until a build reaches TestFlight.`,
+        todo: [
+          "Nothing, unless you'd like to start a build yourself. If you do, try late at night or early morning US time.",
+          "You'll get an email when a build reaches TestFlight. You won't get one for each try.",
         ],
       };
     case "runner_retries_exhausted":

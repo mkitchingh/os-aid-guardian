@@ -81,7 +81,7 @@ export interface RepoState {
   nextAt: number;
   lastOutcome: string;
   warned?: { uploadAt: number; level: number };
-  scheduled?: { at: number; setAt: number }; // a one-off build the person asked for
+  scheduled?: { at: number; setAt: number; auto?: boolean }; // a one-off build the person asked for, or (auto) another try Guardian set because the app expires soon
   justBuilt?: JustBuilt;
   failure?: Failure & { runUrl: string }; // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
@@ -209,6 +209,7 @@ export class Engine {
   private async runScheduled(s: RepoState, app: AppConfig, gh: Client) {
     const now = this.deps.now();
     const setAt = s.scheduled?.setAt ?? now;
+    const auto = Boolean(s.scheduled?.auto);
     s.scheduled = undefined;
     const repo = await gh.getRepo(s.fullName);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
@@ -220,7 +221,7 @@ export class Engine {
       this.log("scheduled_skipped", "Your scheduled build was skipped: a build already reached TestFlight after you scheduled it.");
       return this.settle(s);
     }
-    await this.start(s, gh, wf, repo.default_branch, "scheduled by you", true);
+    await this.start(s, gh, wf, repo.default_branch, auto ? "another try, because the app expires soon" : "scheduled by you", true);
   }
 
   private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number, reason: "alarm" | "check_now" = "alarm") {
@@ -451,6 +452,15 @@ export class Engine {
         const delays = tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
         if (tracked.retries >= delays.length) {
           if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+          // Close to expiry, Sunday is too late: keep trying every few hours.
+          const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
+          if (left !== null && left <= EXPIRING_SOON_DAYS && left > -14 && s.autoBuilds !== false) {
+            const at = nextTryAt(now);
+            s.run = undefined;
+            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts. The app expires in about ${left} days, so Guardian will keep trying every few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
+            s.scheduled = { at, setAt: now, auto: true };
+            return this.settle(s);
+          }
           this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts.`, run.html_url);
           s.run = undefined;
           return this.settle(s);
@@ -724,6 +734,23 @@ export function publicStatus(s: RepoState): "protected" | "building" | "attentio
 
 // The next time this repo needs to wake: its weekly check, or a scheduled
 // build if that comes first.
+// How close to expiry an app has to be for Guardian to keep trying after its
+// retries run out, instead of waiting for the next weekly check.
+export const EXPIRING_SOON_DAYS = 7;
+
+// The next try: about 3 hours from now, moved out of GitHub's busiest hours
+// (weekdays 9 am to 6 pm US Eastern) to 6:30 pm Eastern.
+export function nextTryAt(now: number): number {
+  const at = now + 3 * HOUR;
+  const et = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23", weekday: "short", minute: "numeric" }).formatToParts(at);
+  const part = (t: string) => et.find((p) => p.type === t)?.value ?? "";
+  const hour = Number(part("hour"));
+  const minute = Number(part("minute"));
+  const weekday = !["Sat", "Sun"].includes(part("weekday"));
+  if (!weekday || hour < 9 || hour >= 18) return at;
+  return at + ((18 - hour) * 60 + 30 - minute) * MINUTE;
+}
+
 export function nextWake(s: RepoState, now: number): number {
   const weekly = nextWeekly(now, s.check, s.offsetMinutes);
   return s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
