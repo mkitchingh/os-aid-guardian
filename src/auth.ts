@@ -128,6 +128,15 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
     );
   }
 
+  // Bring their repos up to date with GitHub before the page loads. Read only,
+  // capped at a few seconds so a slow GitHub never holds up sign-in.
+  if (repos.length) {
+    const looks = Promise.all(
+      repos.slice(0, 10).map((id) => env.REPO_GUARDIAN.get(env.REPO_GUARDIAN.idFromName(String(id))).lookNow().catch(() => undefined)),
+    );
+    await Promise.race([looks, new Promise((r) => setTimeout(r, 5000))]);
+  }
+
   const session: Session = { uid: user.id, login: user.login, repos, waiting, exp: Date.now() + SESSION_HOURS * 3600_000 };
   const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);
   const headers = new Headers({ location: saved.w !== undefined ? `/apps?welcome=${saved.w}` : "/apps" });
