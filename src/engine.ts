@@ -26,6 +26,7 @@ export interface TrackedRun {
   retries: number;
   firstSeenAt: number;
   retryAt?: number;
+  othersRetry?: boolean; // another app or the person is restarting this run; Guardian only watches
   manual?: boolean; // a build the person scheduled: retried harder
   reason?: string; // why Guardian started it
   reenabled?: number; // how many times Guardian turned the workflow back on for it
@@ -164,7 +165,7 @@ export class Engine {
         // Woken early (for example by the sweep): keep the existing schedule.
       }
     } catch (e) {
-      this.handleError(s, e);
+      await this.handleError(s, e);
     }
     return s;
   }
@@ -175,9 +176,22 @@ export class Engine {
     this.log(kind, detail, runUrl);
   }
 
-  private handleError(s: RepoState, e: unknown) {
+  private async handleError(s: RepoState, e: unknown) {
     const now = this.deps.now();
     if (e instanceof GitHubError && [401, 403, 404].includes(e.status)) {
+      // GitHub also answers 403 when it won't do one thing, such as starting a run
+      // again that someone else already restarted. Only call access lost when the
+      // repo itself can't be read.
+      const canRead = await this.deps
+        .client(s.installationId)
+        .then((gh) => gh.getRepo(s.fullName))
+        .then(() => true)
+        .catch(() => false);
+      if (canRead) {
+        this.log("error", `GitHub refused one request (${e.status} on ${e.path}), but Guardian can still reach the repo. Trying again later.`);
+        s.nextAt = now + HOUR;
+        return;
+      }
       this.attention(s, "access_lost", `GitHub refused access (${e.status}). The App may have been removed from this repo.`);
       s.nextAt = now + 6 * HOUR;
       return;
@@ -424,6 +438,16 @@ export class Engine {
         this.log("not_due", "The fork's own run found nothing to build.", run.html_url);
         return this.settle(s);
       case "runner_start": {
+        if (tracked.othersRetry) {
+          // Someone else is restarting this run. Watch for their next attempt instead of adding one.
+          if (now - tracked.firstSeenAt < 3 * HOUR) {
+            s.nextAt = now + FOLLOW_EVERY;
+            return;
+          }
+          s.run = undefined;
+          this.log("left_to_others", "Someone else kept restarting this build, so Guardian stopped watching it. It will look again at the next check.", run.html_url);
+          return this.settle(s);
+        }
         const delays = tracked.manual ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
         if (tracked.retries >= delays.length) {
           if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
@@ -482,6 +506,7 @@ export class Engine {
   private async look(input: RepoState, clearFixed: boolean): Promise<RepoState> {
     const s: RepoState = structuredClone(input);
     const now = this.deps.now();
+    const knownUpload = input.lastUploadAt;
     s.lookedAt = now;
     const app = appByKey(s.appKey);
     if (!app || s.paused) return s;
@@ -506,7 +531,8 @@ export class Engine {
         const jobs = await gh.listJobs(s.fullName, last.id);
         await this.checkToken(s, jobs, gh);
         const verdict = classifyRun(last, jobs, app.buildJob);
-        if (verdict === "built" && clearFixed && s.phase === "attention" && FIXED_BY_A_BUILD.has(s.lastOutcome ?? "")) {
+        const newer = !knownUpload || Date.parse(last.updated_at ?? last.created_at) > knownUpload;
+        if (verdict === "built" && newer && clearFixed && s.phase === "attention" && FIXED_BY_A_BUILD.has(s.lastOutcome ?? "")) {
           s.phase = "idle";
           s.lastOutcome = "built";
           s.failure = undefined;
@@ -519,7 +545,7 @@ export class Engine {
       if (s.phase !== "attention") this.checkExpiry(s);
       if (!clearFixed) this.log("first_look", s.phase === "attention" ? "Looked at your recent builds and found something to fix." : "Looked at your recent builds. Nothing to fix right now.");
     } catch (e) {
-      this.handleError(s, e);
+      await this.handleError(s, e);
     }
     return s;
   }
@@ -590,6 +616,19 @@ export class Engine {
       return this.settle(s);
     }
     if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+    // Another app or the person may have started this run again already. Then
+    // Guardian only watches it, so the run isn't restarted twice.
+    const current = await gh.getRun(s.fullName, tracked.id);
+    if (current.status !== "completed" || (current.run_attempt ?? 1) > tracked.retries + 1) {
+      tracked.retries = Math.max(tracked.retries, (current.run_attempt ?? 1) - 1);
+      tracked.retryAt = undefined;
+      tracked.firstSeenAt = now;
+      tracked.othersRetry = true;
+      s.phase = "following";
+      s.nextAt = now + FOLLOW_EVERY;
+      this.log("restarted_by_someone_else", "Someone else already started this build again, so Guardian is only watching it.", tracked.url);
+      return;
+    }
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
     // The run being retried ran, so the workflow was on. Off by hand now means a person turned it off.
     if (wf.state === TURNED_OFF_BY_HAND) {
