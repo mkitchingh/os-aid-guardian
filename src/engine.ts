@@ -409,16 +409,60 @@ export class Engine {
       }
       case "failed": {
         await this.checkToken(s, jobs, gh);
-        const where = failedStep(jobs, app.buildJob);
-        let log: string | null = null;
-        if (where) log = await gh.jobLogTail(s.fullName, where.job.id).catch(() => null);
-        const f = explainFailure(where?.job.name ?? "", where?.step ?? null, log, where?.job.conclusion ?? run.conclusion ?? "failure");
-        s.failure = { ...f, runUrl: run.html_url };
-        this.attention(s, "build_failed", failureSummary(f), run.html_url);
+        await this.explainFailed(s, app, gh, run, jobs);
         s.run = undefined;
         return this.settle(s);
       }
     }
+  }
+
+  private async explainFailed(s: RepoState, app: AppConfig, gh: Client, run: Run, jobs: Job[]) {
+    const where = failedStep(jobs, app.buildJob);
+    let log: string | null = null;
+    if (where) log = await gh.jobLogTail(s.fullName, where.job.id).catch(() => null);
+    const f = explainFailure(where?.job.name ?? "", where?.step ?? null, log, where?.job.conclusion ?? run.conclusion ?? "failure");
+    s.failure = { ...f, runUrl: run.html_url };
+    this.attention(s, "build_failed", failureSummary(f), run.html_url);
+  }
+
+  // Right after a repo is added: look at what's already on GitHub so the person
+  // sees any problem now, not at the first weekly check. Read only: never starts,
+  // reruns or turns on anything. A run in progress is followed.
+  async firstLook(input: RepoState): Promise<RepoState> {
+    const s: RepoState = structuredClone(input);
+    const now = this.deps.now();
+    const app = appByKey(s.appKey);
+    if (!app || s.paused) return s;
+    try {
+      const gh = await this.deps.client(s.installationId);
+      const repo = await gh.getRepo(s.fullName);
+      const branch = repo.default_branch;
+      const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+      await this.detectSchedule(s, app, gh, branch, wf);
+      const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
+      s.lastUploadAt = await this.findLastUpload(s, app, gh, runs);
+      const running = runs.find((r) => r.status !== "completed" && r.head_branch === branch);
+      if (running) {
+        s.run = { id: running.id, url: running.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
+        s.phase = "following";
+        s.nextAt = now + FOLLOW_EVERY;
+        this.log("found_recent_run", "A build is running now. Guardian is following it.", running.html_url);
+        return s;
+      }
+      const last = runs.filter((r) => r.status === "completed" && r.head_branch === branch).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+      if (last) {
+        const jobs = await gh.listJobs(s.fullName, last.id);
+        await this.checkToken(s, jobs, gh);
+        const verdict = classifyRun(last, jobs, app.buildJob);
+        if (verdict === "failed") await this.explainFailed(s, app, gh, last, jobs);
+        else if (verdict === "runner_start") this.log("first_look_no_mac", "Your last build never got a Mac from GitHub. That's GitHub being busy, not a problem with your setup.", last.html_url);
+      }
+      if (s.phase !== "attention") this.checkExpiry(s);
+      this.log("first_look", s.phase === "attention" ? "Looked at your recent builds and found something to fix." : "Looked at your recent builds. Nothing to fix right now.");
+    } catch (e) {
+      this.handleError(s, e);
+    }
+    return s;
   }
 
   // Trio, Loop and LoopFollow all test GH_PAT in their "Check status" job and say so
