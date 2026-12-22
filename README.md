@@ -46,7 +46,7 @@ Every Sunday morning, a few minutes after the app's usual build time, Guardian c
    - it's the monthly build week (the 8th to the 14th), or
    - the main project has updates your fork doesn't have yet, or
    - your last successful build is more than 35 days old.
-3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you. If your app expires within a week, Guardian doesn't wait for the next Sunday: it keeps trying every few hours, aiming for the hours when builds have most often gotten a Mac lately, until one lands.
+3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you. If your app expires within 10 days, Guardian tries harder: up to 9 tries per build, and a new round within a few hours, aimed at the hours when builds have most often gotten a Mac lately, until one lands.
 4. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
 
 ### If your build workflow has no schedule
