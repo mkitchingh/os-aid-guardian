@@ -1,7 +1,7 @@
-import { renderEmail } from "../src/notify";
+import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, initialState, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
+import { Engine, initialState, nextTryAt, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, MINUTE } from "../src/time";
 import { job, run } from "./decide.test";
@@ -868,5 +868,51 @@ describe("living alongside other helpers", () => {
     const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "expiry_warning", lastUploadAt: Date.parse("2026-09-27T15:21:00Z"), nextAt: now + DAY }));
     expect(s.lastOutcome).toBe("expiry_warning");
     expect(kinds(e)).not.toContain("fixed_by_build");
+  });
+});
+
+describe("an app about to expire", () => {
+  function failNoRunner() {
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(gh.runs[0]!.id, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
+  }
+
+  it("keeps trying every few hours after the retries run out, with one email", async () => {
+    now = utc("2027-01-10T08:43:00"); // a Sunday
+    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-10-17T20:00:00"), nextAt: now }), "alarm");
+    for (let i = 0; i < 3; i++) {
+      now += 20 * MINUTE;
+      failNoRunner();
+      s = await engine().wake(s, "alarm");
+      now = s.nextAt;
+      s = await engine().wake(s, "alarm");
+    }
+    now += 20 * MINUTE;
+    failNoRunner();
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["expiring_retrying"]);
+    expect(s.scheduled?.auto).toBe(true);
+    expect(s.nextAt).toBe(s.scheduled!.at);
+    const first = planEmail(s, null, now);
+    expect(first.send?.kind).toBe("expiring_retrying");
+
+    // The next try starts a fresh build, and doesn't send a second email.
+    now = s.nextAt;
+    gh.runs.unshift(run({ id: 501, status: "queued", conclusion: null, created_at: new Date(now).toISOString() }));
+    const e2 = engine();
+    s = await e2.wake(s, "alarm");
+    expect(kinds(e2)).toContain("dispatched");
+    expect(e2.events.find((x) => x.kind === "dispatched")?.detail).toContain("another try, because the app expires soon");
+    expect(planEmail(s, first.emailed, now).send).toBeNull();
+  });
+
+  it("moves a try out of GitHub's busiest weekday hours", () => {
+    // Tuesday 10:00 Eastern + 3h = 13:00 Eastern, inside 9 to 6: moved to 6:30 pm Eastern.
+    expect(new Date(nextTryAt(utc("2026-12-22T15:00:00"))).toISOString()).toBe("2026-12-22T23:30:00.000Z");
+    // Tuesday 9 pm Eastern + 3h: left alone.
+    expect(nextTryAt(utc("2026-12-23T02:00:00"))).toBe(utc("2026-12-23T05:00:00"));
+    // Saturday afternoon: left alone.
+    expect(nextTryAt(utc("2026-12-26T17:00:00"))).toBe(utc("2026-12-26T20:00:00"));
   });
 });
