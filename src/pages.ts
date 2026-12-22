@@ -101,9 +101,11 @@ const t = (ms: number, f: "date" | "datetime" | "time") => {
 
 // ---------- Home ----------
 
+export const INSTALL_URL = "https://github.com/apps/os-aid-guardian/installations/new";
+
 export function homePage(opts: { signupOpen: boolean; signedIn: string | null; notice: string | null }): Response {
   const cta = opts.signupOpen
-    ? `<a class="cta" href="https://github.com/apps/os-aid-guardian/installations/new" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Set up with GitHub">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes. Already set up? <a href="/auth/login">Sign in</a>.</span>`
+    ? `<a class="cta" href="/start" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Set up with GitHub">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes. Already set up? <a href="/auth/login">Sign in</a>.</span>`
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
@@ -387,4 +389,43 @@ ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access immediately.</p>
 </main>`;
   return layout("Your apps · OS-AID Guardian", body, login);
+}
+
+// ---------- Email at signup ----------
+
+const WHY_EMAIL = "Guardian emails you when a build fails, when your app is about to expire, or when it had to start a build for you. Without an email address, the first sign of trouble could be your app not opening.";
+
+// Before the GitHub install: where alerts should go.
+export function startPage(error: string | null = null): Response {
+  const body = `<main class="wrap" style="padding-top:40px;max-width:640px">
+<h1 style="margin:0 0 12px;font-size:34px">Where should Guardian email you?</h1>
+<p style="margin:0 0 20px">${WHY_EMAIL}</p>
+${error ? `<p class="notice">${esc(error)}</p>` : ""}
+<section class="alerts">
+<form method="post" action="/start" data-busy="Continuing..." class="f">
+<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
+<button class="primary">Continue to GitHub</button></form>
+<p class="hint">Next, GitHub will ask you to pick your repo. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
+</section>
+<p class="muted" style="font-size:15px"><a href="${INSTALL_URL}">Skip for now and continue to GitHub</a></p>
+</main>`;
+  return layout("Set up · OS-AID Guardian", body, null);
+}
+
+// Right after the install, for someone who didn't give an address before it.
+export function emailStepPage(login: string, apps: number): Response {
+  const body = `<main class="wrap" style="padding-top:24px;max-width:640px">
+<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script>
+<h1 style="margin:0 0 12px;font-size:34px">One last step</h1>
+<p style="margin:0 0 8px">Guardian is now protecting ${apps === 1 ? "your app" : `your ${apps} apps`}. Where should it email you?</p>
+<p style="margin:0 0 20px">${WHY_EMAIL}</p>
+<section class="alerts">
+<form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
+<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
+<button class="primary">Save</button></form>
+<p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>
+</section>
+<p class="muted" style="font-size:15px"><a href="/apps">Skip for now</a></p>
+</main>`;
+  return layout("One last step · OS-AID Guardian", body, login);
 }
