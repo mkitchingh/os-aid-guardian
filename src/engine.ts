@@ -44,15 +44,8 @@ export function errorsFirst(log: string): string {
   return [...errors, ...lines.slice(-600)].join("\n");
 }
 
-// GitHub's state for a workflow turned off by hand. Forks often start with their
-// build workflow in this state without anyone touching it, so the state alone
-// doesn't mean a person turned it off. It does once Guardian has seen the
-// workflow on: then it went from on to off by hand. One GitHub turns off itself
-// for inactivity is "disabled_inactivity", and Guardian turns that back on.
 // Problems a later successful build makes moot.
 const FIXED_BY_A_BUILD = new Set(["build_failed", "runner_retries_exhausted", "expiry_warning", "stuck", "dispatch_unconfirmed"]);
-
-export const TURNED_OFF_BY_HAND = "disabled_manually";
 
 export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
 
@@ -90,7 +83,6 @@ export interface RepoState {
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
   tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
-  wfOnSeen?: boolean; // Guardian has seen the build workflow on (or turned it on) for this repo
   lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
   weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
   weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
@@ -220,7 +212,6 @@ export class Engine {
     s.scheduled = undefined;
     const repo = await gh.getRepo(s.fullName);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-    if (wf.state === "active") s.wfOnSeen = true;
     // A build may have landed since the last check, for example one the person started.
     const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).catch(() => null);
     if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
@@ -243,7 +234,6 @@ export class Engine {
     }
     const branch = repo.default_branch;
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-    if (wf.state === "active") s.wfOnSeen = true;
     await this.detectSchedule(s, app, gh, branch, wf);
     const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
 
@@ -362,13 +352,13 @@ export class Engine {
       s.lastOutcome = "would_dispatch";
       return this.settle(s);
     }
-    if (wf.state === TURNED_OFF_BY_HAND && s.wfOnSeen) return this.leftOff(s);
+    // A workflow that's off is always turned back on. GitHub turns build
+    // workflows off by itself, and its API can't say who did it.
     const reenabled = wf.state !== "active" ? 1 : 0;
     if (reenabled) {
       await gh.enableWorkflow(s.fullName, wf.id);
       this.log("enabled", `The build workflow was turned off on GitHub${wf.state === "disabled_inactivity" ? " for inactivity" : ""}. Turned it back on.`);
     }
-    s.wfOnSeen = true;
     let runId = await gh.dispatch(s.fullName, wf.id, branch);
     if (runId === null) runId = await this.findDispatchedRun(s, gh, wf.id, branch, now);
     if (runId === null) {
@@ -506,7 +496,7 @@ export class Engine {
 
   // When the person signs in: the same read-only look, so their page matches
   // GitHub. A problem that a later build has already fixed is cleared. Problems
-  // only the person can fix (access, a workflow they turned off) are left alone.
+  // only the person can fix (access to the repo) are left alone.
   async lookNow(input: RepoState): Promise<RepoState> {
     const now = this.deps.now();
     if (input.paused || (input.lookedAt && now - input.lookedAt < 10 * MINUTE)) return input;
@@ -617,13 +607,6 @@ export class Engine {
     return false;
   }
 
-  // The person (or someone with access to the repo) turned the build workflow off.
-  // Guardian leaves it off and says so.
-  private leftOff(s: RepoState) {
-    this.attention(s, "workflow_off", "You, or someone with access to this repository, turned off the build workflow on GitHub. Guardian left it off and won't start or retry builds until it's turned back on.");
-    return this.settle(s);
-  }
-
   private async retry(s: RepoState, app: AppConfig, gh: Client) {
     const now = this.deps.now();
     const tracked = s.run!;
@@ -648,18 +631,11 @@ export class Engine {
       return;
     }
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-    // The run being retried ran, so the workflow was on. Off by hand now means a person turned it off.
-    if (wf.state === TURNED_OFF_BY_HAND) {
-      s.run = undefined;
-      s.wfOnSeen = true;
-      return this.leftOff(s);
-    }
     if (wf.state !== "active") {
       await gh.enableWorkflow(s.fullName, wf.id);
-      this.log("enabled", "GitHub had turned off the build workflow for inactivity. Turned it back on before retrying.");
+      this.log("enabled", "The build workflow was turned off on GitHub. Turned it back on before retrying.");
       tracked.reenabled = (tracked.reenabled ?? 0) + 1;
     }
-    s.wfOnSeen = true;
     await gh.rerunFailedJobs(s.fullName, tracked.id);
     tracked.retries += 1;
     tracked.firstSeenAt = now;

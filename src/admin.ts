@@ -56,7 +56,6 @@ const PROBLEMS: Record<string, string> = {
   repo_changed: "the repo was renamed, archived or disabled",
   expiry_warning: "the TestFlight build expires soon with no new build",
   expiring_retrying: "the app expires soon and GitHub had no Mac, so Guardian keeps starting new rounds of tries",
-  workflow_off: "the build workflow was turned off by hand by someone with access to the repo, not by GitHub, so Guardian left it off",
 };
 
 const RESULTS: Record<string, string> = {
