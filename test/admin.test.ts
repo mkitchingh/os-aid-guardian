@@ -37,3 +37,18 @@ describe("sent emails", () => {
     expect(list).not.toContain("Old one");
   });
 });
+
+describe("installed, nothing protected", () => {
+  it("lists accounts that count as people but have no protected repo", async () => {
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at) VALUES (5, 'has-trio', 'User', 0, 0), (6, 'only-denied', 'User', 0, 0), (7, 'picked-nothing', 'User', 0, 0)`);
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (9, 'has-trio/Trio', 5, 'trio', 'protected', 'live', 0)`);
+    db.raw.exec(`INSERT INTO candidates (repo_id, full_name, installation_id, state, reason, created_at, updated_at) VALUES (10, 'only-denied/os-aid-guardian', 6, 'denied', 'A fork, but not of Trio, Loop or LoopFollow.', 0, 0)`);
+    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text();
+    const part = html.slice(html.indexOf("Installed, nothing protected"));
+    expect(part).toContain("only-denied/os-aid-guardian");
+    expect(part).toContain("you turned it down");
+    expect(part).toContain("picked-nothing");
+    expect(part).not.toContain("has-trio");
+  });
+});
