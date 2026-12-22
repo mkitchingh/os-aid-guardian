@@ -27,6 +27,8 @@ Nothing tells you when a build didn't happen. You find out when the app stops op
 3. GitHub sends you back to your Guardian page. Your fork is protected right away, and Guardian checks it once a week from then on.
 4. Add an alert email on that page. Cloudflare, which runs Guardian, will email you a link to confirm the address.
 
+Right after you add a repo, Guardian looks at its recent builds. If the last one failed, your page says why, and you get the failure email once your alert address is confirmed. If a build is running, Guardian follows it. This first look only reads your builds. It doesn't start anything.
+
 Forks of other apps have to be reviewed before Guardian does anything with them.
 
 You don't need a terminal or anything installed. It all happens on GitHub and the Guardian website.
@@ -92,6 +94,8 @@ You get **one** email per problem, saying what happened and what to do. There ar
 When Guardian had to start a build itself and it reached TestFlight, you also get one email saying what Guardian did. Builds your fork runs on its own don't send email.
 
 If Guardian started a build to pull in your app's updates and the build worked but your fork still doesn't have them, that email says so. This usually means your GH_PAT secret is missing the workflow permission. Until you fix it and press **Check now**, Guardian won't rebuild every week just for those updates.
+
+If a build's log shows your GH_PAT secret has the repo permission but not workflow, the success or failure email adds a short note on how to fix it, and your page shows it too. Without workflow, your fork won't pick up new versions of your app on its own.
 
 Emails come from `guardian@notify.mkitchin.com`.
 
