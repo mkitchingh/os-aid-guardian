@@ -140,6 +140,14 @@ interface PendingRow {
   account_login: string | null;
 }
 
+const CANDIDATE_LABEL: Record<string, string> = {
+  new: "not looked at yet",
+  pending: "waiting for you",
+  denied: "you turned it down",
+  ignored: "not one of the apps",
+  enrolled: "was protected",
+};
+
 export async function adminHome(env: Env, email: string, url: URL): Promise<Response> {
   const now = Date.now();
   const q = (url.searchParams.get("q") ?? "").trim().slice(0, 80);
@@ -230,6 +238,27 @@ ${rows
   .join("")}</table>`
     : `<p class="muted">${q || status ? "No repos match." : "No repos protected yet."}</p>`;
 
+  // Accounts that count toward People but have nothing protected, and what happened to each repo they gave Guardian.
+  const unprotected = (
+    await env.DB.prepare(
+      `SELECT i.installation_id, i.account_login, i.created_at, c.full_name, c.state, c.reason
+       FROM installations i LEFT JOIN candidates c ON c.installation_id = i.installation_id AND c.state != 'removed'
+       WHERE i.removed_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM repos r WHERE r.installation_id = i.installation_id AND r.status != 'removed')
+       ORDER BY i.created_at DESC, c.full_name`,
+    ).all<{ installation_id: number; account_login: string; created_at: number; full_name: string | null; state: string | null; reason: string | null }>()
+  ).results;
+  const byInstall = new Map<number, { login: string; at: number; repos: string[] }>();
+  for (const u of unprotected) {
+    const e = byInstall.get(u.installation_id) ?? { login: u.account_login, at: u.created_at, repos: [] };
+    if (u.full_name) e.repos.push(`${esc(u.full_name)} <span class="muted">(${esc(CANDIDATE_LABEL[u.state ?? ""] ?? u.state ?? "")}${u.reason ? `: ${esc(u.reason)}` : ""})</span>`);
+    byInstall.set(u.installation_id, e);
+  }
+  const unprotectedHtml = byInstall.size
+    ? `<h2>Installed, nothing protected</h2><p class="muted">These accounts count toward People but have no protected repo.</p><div class="box"><table><tr><th>Account</th><th>Installed</th><th>Repos they gave Guardian</th></tr>${[...byInstall.values()]
+        .map((e) => `<tr><td><a href="https://github.com/${esc(e.login)}" target="_blank" rel="noopener">${esc(e.login)}</a></td><td class="t">${esc(fmt(e.at))}</td><td>${e.repos.length ? e.repos.join("<br>") : '<span class="muted">None. They installed Guardian without picking a repo.</span>'}</td></tr>`)
+        .join("")}</table></div>`
+    : "";
   const body = `${tiles}${pendingHtml}${waiting ? `<p class="muted">${waiting} newly added repo${waiting === 1 ? " is" : "s are"} still being looked at. They appear here within the hour.</p>` : ""}
 <h2>Everyone</h2>
 <form class="filters" method="get" action="/admin">
@@ -241,7 +270,7 @@ ${rows
 <button>Show</button>${q || status ? ` <a href="/admin">Clear</a>` : ""}</form>
 <div class="box">${table}</div>
 <p class="muted">${matched} repo${matched === 1 ? "" : "s"}${pages > 1 ? `, page ${page} of ${pages}` : ""}.
-${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>`;
+${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>${unprotectedHtml}`;
   return shell("OS-AID Guardian admin", email, url.searchParams.get("notice"), body);
 }
 
