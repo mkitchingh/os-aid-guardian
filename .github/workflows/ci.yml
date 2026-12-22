@@ -18,6 +18,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Every package must carry a valid npm registry signature (and provenance, where published).
+      - run: npm audit signatures
       - run: npm run typecheck
       - run: npm test
       - run: npx wrangler deploy --dry-run --outdir dist
