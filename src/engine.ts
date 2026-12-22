@@ -47,6 +47,9 @@ export function errorsFirst(log: string): string {
 // doesn't mean a person turned it off. It does once Guardian has seen the
 // workflow on: then it went from on to off by hand. One GitHub turns off itself
 // for inactivity is "disabled_inactivity", and Guardian turns that back on.
+// Problems a later successful build makes moot.
+const FIXED_BY_A_BUILD = new Set(["build_failed", "runner_retries_exhausted", "expiry_warning", "stuck", "dispatch_unconfirmed"]);
+
 export const TURNED_OFF_BY_HAND = "disabled_manually";
 
 export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
@@ -85,6 +88,7 @@ export interface RepoState {
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
   tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
   wfOnSeen?: boolean; // Guardian has seen the build workflow on (or turned it on) for this repo
+  lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
 }
 
 export interface GuardianEvent {
@@ -455,8 +459,30 @@ export class Engine {
   // sees any problem now, not at the first weekly check. Read only: never starts,
   // reruns or turns on anything. A run in progress is followed.
   async firstLook(input: RepoState): Promise<RepoState> {
+    return this.look(input, false);
+  }
+
+  // When the person signs in: the same read-only look, so their page matches
+  // GitHub. A problem that a later build has already fixed is cleared. Problems
+  // only the person can fix (access, a workflow they turned off) are left alone.
+  async lookNow(input: RepoState): Promise<RepoState> {
+    const now = this.deps.now();
+    if (input.paused || (input.lookedAt && now - input.lookedAt < 10 * MINUTE)) return input;
+    if (input.phase === "following") return input;
+    if (input.phase === "retry_wait" && input.run) {
+      const s: RepoState = structuredClone(input);
+      s.lookedAt = now;
+      const app = appByKey(s.appKey);
+      if (app) await this.newerBuildLanded(s, app, await this.deps.client(s.installationId), s.run!.id).catch(() => false);
+      return s;
+    }
+    return this.look(input, true);
+  }
+
+  private async look(input: RepoState, clearFixed: boolean): Promise<RepoState> {
     const s: RepoState = structuredClone(input);
     const now = this.deps.now();
+    s.lookedAt = now;
     const app = appByKey(s.appKey);
     if (!app || s.paused) return s;
     try {
@@ -480,11 +506,18 @@ export class Engine {
         const jobs = await gh.listJobs(s.fullName, last.id);
         await this.checkToken(s, jobs, gh);
         const verdict = classifyRun(last, jobs, app.buildJob);
-        if (verdict === "failed") await this.explainFailed(s, app, gh, last, jobs);
+        if (verdict === "built" && clearFixed && s.phase === "attention" && FIXED_BY_A_BUILD.has(s.lastOutcome ?? "")) {
+          s.phase = "idle";
+          s.lastOutcome = "built";
+          s.failure = undefined;
+          this.log("fixed_by_build", "A build reached TestFlight since this problem was reported, so it's cleared.", last.html_url);
+        }
+        const keepProblem = s.phase === "attention" && !FIXED_BY_A_BUILD.has(s.lastOutcome ?? "");
+        if (verdict === "failed" && !keepProblem) await this.explainFailed(s, app, gh, last, jobs);
         else if (verdict === "runner_start") this.log("first_look_no_mac", "Your last build never got a Mac from GitHub. That's GitHub being busy, not a problem with your setup.", last.html_url);
       }
       if (s.phase !== "attention") this.checkExpiry(s);
-      this.log("first_look", s.phase === "attention" ? "Looked at your recent builds and found something to fix." : "Looked at your recent builds. Nothing to fix right now.");
+      if (!clearFixed) this.log("first_look", s.phase === "attention" ? "Looked at your recent builds and found something to fix." : "Looked at your recent builds. Nothing to fix right now.");
     } catch (e) {
       this.handleError(s, e);
     }

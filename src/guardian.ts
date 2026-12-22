@@ -221,6 +221,25 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
+  // A read-only look when the person signs in, so their page matches GitHub.
+  async lookNow(): Promise<void> {
+    await this.serial(async () => {
+      const s = await this.load();
+      if (!s) return;
+      s.mode = this.mode();
+      const engine = this.engine();
+      let next = s;
+      try {
+        next = await engine.lookNow(s);
+      } catch (err) {
+        engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
+      }
+      if (next === s) return;
+      await this.notify(next, engine.events);
+      await this.persist(next, engine.events);
+    });
+  }
+
   async checkNow(): Promise<RepoState | undefined> {
     return this.serial(() => this.run("check_now"));
   }

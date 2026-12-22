@@ -794,3 +794,30 @@ describe("a scheduled build after the person built on their own", () => {
     expect(s.lastUploadAt).toBe(Date.parse("2026-12-22T09:01:40Z"));
   });
 });
+
+describe("the look when someone signs in", () => {
+  it("clears a problem that a later build fixed, without touching GitHub", async () => {
+    now = utc("2026-12-22T14:00:00");
+    gh.workflow.state = "disabled_manually";
+    gh.runs = [run({ id: 900, status: "completed", conclusion: "success", created_at: "2026-12-22T08:29:23Z", updated_at: "2026-12-22T09:01:40Z" })];
+    gh.jobs.set(900, [job({ id: 9001, conclusion: "success" })]);
+    const e = engine();
+    const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "runner_retries_exhausted", lastUploadAt: utc("2026-09-22T14:30:00"), nextAt: now + 7 * DAY }));
+    expect(s.phase).toBe("idle");
+    expect(s.lastOutcome).toBe("built");
+    expect(s.lastUploadAt).toBe(Date.parse("2026-12-22T09:01:40Z"));
+    expect(kinds(e)).toContain("fixed_by_build");
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("leaves a turned-off workflow problem alone and doesn't look twice in 10 minutes", async () => {
+    now = utc("2026-12-22T14:00:00");
+    gh.runs = [run({ id: 901, status: "completed", conclusion: "failure", created_at: "2026-12-22T08:29:23Z" })];
+    gh.jobs.set(901, [job({ id: 9011, conclusion: "failure", steps: [{ name: "Build", conclusion: "failure" }] as any })]);
+    const e = engine();
+    const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "workflow_off", nextAt: now + 7 * DAY }));
+    expect(s.lastOutcome).toBe("workflow_off");
+    const again = await engine().lookNow(s);
+    expect(again).toBe(s);
+  });
+});
