@@ -31,6 +31,7 @@ export interface Enrollment {
   fullName: string;
   installationId: number;
   appKey: string;
+  copy?: boolean; // not a fork: a copy or import with the official workflows
 }
 
 // One instance per protected repo, named by the repo's numeric ID. It owns that
@@ -169,6 +170,7 @@ export class RepoGuardian extends DurableObject<Env> {
       s.fullName = e.fullName;
       s.installationId = e.installationId;
       s.mode = this.mode();
+      if (e.copy !== undefined) s.notFork = e.copy || undefined;
       if (existing) {
         await this.persist(s, []);
         return publicStatus(s);

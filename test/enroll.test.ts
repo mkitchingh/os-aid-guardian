@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { approve, deny, handleWebhook, judge, processNew, reconcile, type EnrollDeps } from "../src/enroll";
+import { approve, deny, handleWebhook, judge, judgeWorkflows, processNew, reconcile, type EnrollDeps } from "../src/enroll";
 import { GitHubError, type Installation, type Repo } from "../src/github";
 import { derivedSecretHex, hmacSha256Hex, safeEqual } from "../src/session";
 import { makeD1 } from "./d1-shim";
@@ -22,7 +22,10 @@ describe("who gets in", () => {
     expect(v).toMatchObject({ state: "pending", app: null, upstream: "Artificial-Pancreas/iAPS" });
   });
   it("ignores repos that are not forks, and archived ones", () => {
-    expect(judge(repo(3, "a/notes"), { signupOpen: true, allowlisted: false }).state).toBe("ignored");
+    // A non-fork waits on its workflows; with none of an app's, it's ignored.
+    const v = judge(repo(3, "a/notes"), { signupOpen: true, allowlisted: false });
+    expect(v).toMatchObject({ state: "pending", app: null, upstream: null });
+    expect(judgeWorkflows(repo(3, "a/notes"), v as never, [], { signupOpen: true, allowlisted: false }).state).toBe("ignored");
     expect(judge({ ...trio, archived: true }, { signupOpen: true, allowlisted: false }).state).toBe("ignored");
   });
 });
@@ -48,7 +51,7 @@ describe("enrollment flow", () => {
   let mail: string[];
   let installs: Installation[];
   let listed: Map<number, Repo[]>;
-  let workflows: Map<string, string[]>;
+  let workflows: Map<string, (string | { file: string; name: string })[]>;
   let now: number;
 
   beforeEach(() => {
@@ -71,7 +74,7 @@ describe("enrollment flow", () => {
             return r;
           },
           listRepos: async () => listed.get(id) ?? [],
-          listWorkflowFiles: async (full: string) => workflows.get(full) ?? [],
+          listWorkflows: async (full: string) => (workflows.get(full) ?? []).map((w) => (typeof w === "string" ? { file: w, name: "" } : w)),
         }),
       },
       guardian: (id) => ({
@@ -105,6 +108,47 @@ describe("enrollment flow", () => {
     const states = (await d.db.prepare("SELECT repo_id, state FROM candidates ORDER BY repo_id").all<{ repo_id: number; state: string }>()).results;
     expect(states).toEqual([{ repo_id: 1, state: "enrolled" }, { repo_id: 2, state: "ignored" }]);
     expect((await d.db.prepare("SELECT account_login FROM installations").first<{ account_login: string }>())?.account_login).toBe("a");
+  });
+
+  it("protects a copy with the full set of official workflows, and queues weaker matches", async () => {
+    const official = (build: string, name: string) => [
+      { file: "validate_secrets.yml", name: "1. Validate Secrets" },
+      { file: "add_identifiers.yml", name: "2. Add Identifiers" },
+      { file: "create_certs.yml", name: "3. Create Certificates" },
+      { file: build, name },
+      { file: "stale_issues.yml", name: "zzz [DO NOT RUN] Close Inactive Issues" },
+    ];
+    repos.set("a/my-trio", repo(10, "a/my-trio"));
+    repos.set("a/half-loop", repo(11, "a/half-loop"));
+    repos.set("a/builder", repo(12, "a/builder"));
+    repos.set("a/renamed", repo(13, "a/renamed"));
+    workflows.set("a/my-trio", official("build_trio.yml", "4. Build Trio"));
+    workflows.set("a/half-loop", [{ file: "build_loop.yml", name: "4. Build Loop" }]);
+    workflows.set("a/builder", [{ file: "build.yml", name: "Build Trio" }, { file: "trio-builder.yml", name: "Trio Builder" }]);
+    workflows.set("a/renamed", official("build_trio.yml", "Build my app"));
+    await install([10, 11, 12, 13].map((id) => ({ id, full_name: [...repos.values()].find((r) => r.id === id)!.full_name })));
+    expect(enrolled).toEqual([{ repoId: 10, appKey: "trio" }]);
+    expect(mail[0]).toBe("New Guardian signup: a/my-trio (Trio, a copy, not a fork)");
+    const rows = (await d.db.prepare("SELECT repo_id, state, app, reason FROM candidates ORDER BY repo_id").all<{ repo_id: number; state: string; app: string | null; reason: string }>()).results;
+    expect(rows.map((r) => [r.repo_id, r.state, r.app])).toEqual([
+      [10, "enrolled", "trio"],
+      [11, "pending", "loop"],
+      [12, "pending", null],
+      [13, "pending", "trio"],
+    ]);
+    expect(rows[2]!.reason).toContain("Trio Builder template");
+    expect(rows[3]!.reason).toContain("needs your review");
+  });
+
+  it("marks an approved non-fork as a copy", async () => {
+    repos.set("a/half-loop", repo(11, "a/half-loop"));
+    workflows.set("a/half-loop", [{ file: "build_loop.yml", name: "4. Build Loop" }]);
+    const seen: { copy?: boolean }[] = [];
+    const base = d.guardian;
+    d.guardian = (id) => ({ ...base(id), enroll: async (e) => (seen.push({ copy: e.copy }), base(id).enroll(e)) });
+    await install([{ id: 11, full_name: "a/half-loop" }]);
+    await approve(d, 11, "loop");
+    expect(seen).toEqual([{ copy: true }]);
   });
 
   it("queues another app for approval, emails, and lets the operator approve or deny", async () => {

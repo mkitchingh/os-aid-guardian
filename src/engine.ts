@@ -67,6 +67,7 @@ export interface JustBuilt {
 }
 
 export interface RepoState {
+  notFork?: boolean; // a copy, not a fork: GitHub can't compare it with upstream
   repoId: number;
   fullName: string;
   installationId: number;
@@ -273,7 +274,7 @@ export class Engine {
 
     const settings = await this.readSettings(s, gh);
     let ahead: number | null = null;
-    if (settings.scheduledSync !== "false") {
+    if (settings.scheduledSync !== "false" && !s.notFork) {
       try {
         ahead = await gh.upstreamAhead(s.fullName, branch, app.upstream.split("/")[0]!);
       } catch (e) {

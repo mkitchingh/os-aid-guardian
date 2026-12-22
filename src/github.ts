@@ -6,6 +6,11 @@
 const API = "https://api.github.com";
 const API_VERSION = "2022-11-28";
 
+export interface WorkflowEntry {
+  file: string;
+  name: string;
+}
+
 export class GitHubError extends Error {
   constructor(public status: number, public path: string, message: string) {
     super(`GitHub ${status} on ${path}: ${message}`);
@@ -213,9 +218,10 @@ export class RepoClient {
   }
 
   // File names of the repo's workflows, such as build_trio.yml.
-  async listWorkflowFiles(full: string): Promise<string[]> {
-    const res = await this.get<{ workflows: { path: string }[] }>(`/repos/${full}/actions/workflows?per_page=100`);
-    return res.workflows.map((w) => w.path.split("/").pop()!);
+  // Each workflow's file name and its display name (the name: line).
+  async listWorkflows(full: string): Promise<WorkflowEntry[]> {
+    const res = await this.get<{ workflows: { path: string; name: string }[] }>(`/repos/${full}/actions/workflows?per_page=100`);
+    return res.workflows.map((w) => ({ file: w.path.split("/").pop()!, name: w.name }));
   }
 
   getWorkflow(full: string, file: string): Promise<Workflow> {
