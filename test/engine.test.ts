@@ -194,6 +194,17 @@ describe("weekly check", () => {
     expect(s.phase).toBe("following");
   });
 
+  it("doesn't compare a copy with upstream, and still builds when one is due", async () => {
+    now = utc("2027-01-10T08:43:00");
+    gh.workflow.state = "active";
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-01T20:00:00"), nextAt: now, notFork: true }), "alarm");
+    expect(gh.calls).not.toContain("compare");
+    expect(kinds(e)).not.toContain("compare_failed");
+    expect(gh.mutations()).toEqual(["dispatch"]);
+    expect(s.phase).toBe("following");
+  });
+
   it("in dry-run mode only says what it would do", async () => {
     now = utc("2027-01-10T08:43:00");
     const e = engine();

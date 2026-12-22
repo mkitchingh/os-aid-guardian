@@ -1,5 +1,5 @@
 import { appByKey, recognize, APPS } from "./apps";
-import { GitHubError, type Installation, type Repo, type RepoClient } from "./github";
+import { GitHubError, type Installation, type Repo, type RepoClient, type WorkflowEntry } from "./github";
 
 // Who gets protected, and how repos arrive.
 //
@@ -8,8 +8,11 @@ import { GitHubError, type Installation, type Repo, type RepoClient } from "./gi
 // a few at a time, so one person installing on hundreds of repos never blows
 // the free plan's per-request limits:
 //   - a fork of Trio, Loop or LoopFollow is protected straight away,
-//   - any other fork waits for the operator to approve or deny it,
-//   - a repo that is not a fork is ignored.
+//   - a repo that is not a fork but has the full set of official workflows
+//     (a copy or an import) is protected straight away too,
+//   - any other fork, or a non-fork with only an app's build workflow, waits
+//     for the operator to approve or deny it,
+//   - anything else is ignored.
 // Until signup opens, recognized forks also wait for approval unless they are
 // on the allowlist. An hourly catch-up reads a few installations in turn, so a
 // missed webhook is caught within a day or so.
@@ -17,13 +20,13 @@ import { GitHubError, type Installation, type Repo, type RepoClient } from "./gi
 export type CandidateState = "new" | "enrolled" | "pending" | "denied" | "ignored" | "removed";
 
 export interface GuardianStub {
-  enroll(e: { repoId: number; fullName: string; installationId: number; appKey: string }): Promise<string>;
+  enroll(e: { repoId: number; fullName: string; installationId: number; appKey: string; copy?: boolean }): Promise<string>;
   remove(): Promise<void>;
 }
 
 export interface AppClient {
   listInstallations(page?: number): Promise<Installation[]>;
-  forInstallation(id: number): Promise<Pick<RepoClient, "getRepo" | "listRepos" | "listWorkflowFiles">>;
+  forInstallation(id: number): Promise<Pick<RepoClient, "getRepo" | "listRepos" | "listWorkflows">>;
 }
 
 export interface EnrollDeps {
@@ -97,7 +100,7 @@ async function setCandidate(db: D1Database, repoId: number, state: CandidateStat
 }
 
 export type Verdict =
-  | { state: "enrolled"; app: string }
+  | { state: "enrolled"; app: string; copy?: boolean }
   | { state: "pending"; app: string | null; upstream: string | null; reason: string }
   | { state: "ignored"; reason: string };
 
@@ -111,7 +114,38 @@ export function judge(repo: Repo, opts: { signupOpen: boolean; allowlisted: bool
     return { state: "pending", app: app.key, upstream, reason: `A ${app.name} fork. Signup is not open yet.` };
   }
   if (repo.fork) return { state: "pending", app: null, upstream, reason: "A fork, but not of Trio, Loop or LoopFollow." };
-  return { state: "ignored", reason: "Not a fork." };
+  return { state: "pending", app: null, upstream: null, reason: "Not a fork." };
+}
+
+// The setup workflows every official Trio, Loop and LoopFollow repo has.
+const SETUP: [string, string][] = [
+  ["validate_secrets.yml", "1. Validate Secrets"],
+  ["add_identifiers.yml", "2. Add Identifiers"],
+  ["create_certs.yml", "3. Create Certificates"],
+];
+
+// For a repo Guardian can't place by its fork link: look at its workflows.
+// A non-fork with the full official set, file names and display names both,
+// is a copy or an import of the app and is protected like a fork. Anything
+// with an app's build workflow but less than that waits for the operator.
+// null workflows means they couldn't be read.
+export function judgeWorkflows(repo: Repo, v: Verdict & { state: "pending" }, wfs: WorkflowEntry[] | null, opts: { signupOpen: boolean; allowlisted: boolean }): Verdict {
+  if (!wfs) {
+    return repo.fork
+      ? { ...v, app: APPS[0]!.key, reason: `A fork of ${v.upstream ?? "another repo"}. Guardian couldn't read its workflows.` }
+      : { ...v, reason: "Not a fork, and Guardian couldn't read its workflows." };
+  }
+  const has = (file: string, name?: string) => wfs.some((w) => w.file === file && (name === undefined || w.name === name));
+  if (!repo.fork && has("trio-builder.yml")) {
+    return { ...v, reason: "Made from the Trio Builder template. Guardian can't build these yet, so don't approve it." };
+  }
+  const app = APPS.find((a) => has(a.workflowFile));
+  if (!app) return { state: "ignored", reason: repo.fork ? "A fork with no Trio, Loop or LoopFollow build workflow." : "Not a fork." };
+  if (repo.fork) return { ...v, app: app.key, reason: `A fork of ${v.upstream ?? "another repo"} with a ${app.name} build workflow.` };
+  const full = SETUP.every(([f, n]) => has(f, n)) && has(app.workflowFile, `4. Build ${app.name}`);
+  if (full && (opts.signupOpen || opts.allowlisted)) return { state: "enrolled", app: app.key, copy: true };
+  if (full) return { ...v, app: app.key, reason: `A copy of ${app.name} (not a fork). Signup is not open yet.` };
+  return { ...v, app: app.key, reason: `Not a fork, but has a ${app.name} build workflow. It doesn't have the full set of ${app.name} setup workflows, so it needs your review.` };
 }
 
 // Look at up to `limit` new candidates.
@@ -122,7 +156,7 @@ export async function processNew(d: EnrollDeps, limit: number): Promise<number> 
       .bind(limit)
       .all<{ repo_id: number; full_name: string; installation_id: number }>()
   ).results;
-  const clients = new Map<number, Pick<RepoClient, "getRepo" | "listRepos" | "listWorkflowFiles">>();
+  const clients = new Map<number, Pick<RepoClient, "getRepo" | "listRepos" | "listWorkflows">>();
   for (const row of rows) {
     const now = d.now();
     let repo: Repo;
@@ -140,30 +174,26 @@ export async function processNew(d: EnrollDeps, limit: number): Promise<number> 
       }
       throw e;
     }
-    let v = judge(repo, { signupOpen: d.signupOpen, allowlisted: d.allowlist.has(repo.full_name.toLowerCase()) });
-    // A fork of something else only needs the operator if it builds one of
-    // the apps (a Trio variant, say). Anything else is skipped quietly.
+    const opts = { signupOpen: d.signupOpen, allowlisted: d.allowlist.has(repo.full_name.toLowerCase()) };
+    let v = judge(repo, opts);
+    // Not placed by its fork link: its workflows decide.
     if (v.state === "pending" && !v.app) {
-      let files: string[] = [];
+      let wfs: WorkflowEntry[] | null;
       try {
-        files = await clients.get(row.installation_id)!.listWorkflowFiles(repo.full_name);
+        wfs = await clients.get(row.installation_id)!.listWorkflows(repo.full_name);
       } catch {
-        // Can't tell: leave it for the operator.
-        files = APPS.map((a) => a.workflowFile);
+        wfs = null;
       }
-      const builds = APPS.find((a) => files.includes(a.workflowFile));
-      v = builds
-        ? { ...v, app: builds.key, reason: `A fork of ${v.upstream ?? "another repo"} with a ${builds.name} build workflow.` }
-        : { state: "ignored", reason: "A fork with no Trio, Loop or LoopFollow build workflow." };
+      v = judgeWorkflows(repo, v, wfs, opts);
     }
     if (v.state === "enrolled") {
-      await d.guardian(repo.id).enroll({ repoId: repo.id, fullName: repo.full_name, installationId: row.installation_id, appKey: v.app });
-      await setCandidate(d.db, row.repo_id, "enrolled", now, { app: v.app });
+      await d.guardian(repo.id).enroll({ repoId: repo.id, fullName: repo.full_name, installationId: row.installation_id, appKey: v.app, copy: Boolean(v.copy) });
+      await setCandidate(d.db, row.repo_id, "enrolled", now, { app: v.app, reason: v.copy ? "A copy, not a fork, with the full set of official workflows." : null });
       await d.db.prepare("UPDATE repos SET enrolled_at = COALESCE(enrolled_at, ?2) WHERE repo_id = ?1").bind(repo.id, now).run();
       const name = appByKey(v.app)!.name;
       await d.notifyAdmin(
-        `New Guardian signup: ${repo.full_name} (${name})`,
-        `${repo.full_name} is now protected by Guardian as ${name}.\n\nSee everyone: ${SITE}/admin`,
+        `New Guardian signup: ${repo.full_name} (${name}${v.copy ? ", a copy, not a fork" : ""})`,
+        `${repo.full_name} is now protected by Guardian as ${name}.${v.copy ? `\n\nIt isn't a fork. It has the full set of official ${name} workflows, so Guardian approved it on its own.` : ""}\n\nSee everyone: ${SITE}/admin`,
       );
     } else if (v.state === "pending") {
       await setCandidate(d.db, row.repo_id, "pending", now, { app: v.app, upstream: v.upstream, reason: v.reason });
@@ -184,12 +214,13 @@ export async function approve(d: EnrollDeps, repoId: number, appKey: string): Pr
   const app = appByKey(appKey);
   if (!app) return "Pick Trio, Loop or LoopFollow.";
   const row = await d.db
-    .prepare("SELECT full_name, installation_id, state FROM candidates WHERE repo_id = ?1")
+    .prepare("SELECT full_name, installation_id, state, upstream FROM candidates WHERE repo_id = ?1")
     .bind(repoId)
-    .first<{ full_name: string; installation_id: number; state: string }>();
+    .first<{ full_name: string; installation_id: number; state: string; upstream: string | null }>();
   if (!row || !["pending", "denied"].includes(row.state)) return "That repo is not waiting for approval.";
   const now = d.now();
-  await d.guardian(repoId).enroll({ repoId, fullName: row.full_name, installationId: row.installation_id, appKey: app.key });
+  // Forks always have an upstream on file; a repo without one is a copy.
+  await d.guardian(repoId).enroll({ repoId, fullName: row.full_name, installationId: row.installation_id, appKey: app.key, copy: row.upstream === null });
   await setCandidate(d.db, repoId, "enrolled", now, { app: app.key, reason: "Approved." });
   await d.db.prepare("UPDATE repos SET enrolled_at = COALESCE(enrolled_at, ?2) WHERE repo_id = ?1").bind(repoId, now).run();
   return `${row.full_name} is now protected as ${app.name}.`;
