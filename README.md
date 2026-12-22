@@ -29,6 +29,8 @@ Nothing tells you when a build didn't happen. You find out when the app stops op
 
 Right after you add a repo, Guardian looks at its recent builds. If the last one failed, your page says why, and you get the failure email once your alert address is confirmed. If a build is running, Guardian follows it. This first look only reads your builds. It doesn't start anything.
 
+Guardian looks again the same way each time you sign in, so your page shows your latest build, including one you started yourself, and a problem a later build already fixed is cleared.
+
 Forks of other apps have to be reviewed before Guardian does anything with them.
 
 You don't need a terminal or anything installed. It all happens on GitHub and the Guardian website.
