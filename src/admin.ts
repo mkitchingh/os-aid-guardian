@@ -255,7 +255,7 @@ ${pending
 ${rows
   .map((r) => {
     const expires = r.last_upload_at ? r.last_upload_at + 90 * 86_400_000 : null;
-    return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
+    return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
 <td>${esc(r.account_login ?? "")}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
 <td><span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span></td>
 <td class="t">${day(r.last_upload_at)}</td><td class="t">${day(expires)}</td><td>${esc(r.notify_email ?? "")}</td>

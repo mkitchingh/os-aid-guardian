@@ -852,6 +852,45 @@ describe("living alongside other helpers", () => {
     expect(s.run?.othersRetry).toBe(true);
   });
 
+  async function othersAttemptGotNoMac(lastUploadAt: number): Promise<RepoState> {
+    now = utc("2027-01-10T08:43:00");
+    let s = await engine().wake(state("live", { lastUploadAt, nextAt: now }), "alarm");
+    now += 20 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure", run_attempt: 1 });
+    gh.jobs.set(500, [job({ conclusion: "cancelled", runner_name: null, steps: [] })]);
+    s = await engine().wake(s, "alarm");
+    // Someone else restarts it before Guardian's retry, and their attempt gets no Mac either.
+    Object.assign(gh.runs[0]!, { status: "queued", conclusion: null, run_attempt: 2 });
+    now = s.nextAt;
+    s = await engine().wake(s, "alarm");
+    expect(s.run?.othersRetry).toBe(true);
+    now += 20 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure", run_attempt: 2, updated_at: new Date(now).toISOString() });
+    return s;
+  }
+
+  it("stops showing building soon after someone else's attempt ends with no new one", async () => {
+    let s = await othersAttemptGotNoMac(utc("2026-12-13T20:00:00"));
+    s = await engine().wake({ ...s, nextAt: now }, "alarm");
+    expect(s.phase).toBe("following"); // still waiting for their next attempt
+    now += 31 * MINUTE;
+    const e = engine();
+    s = await e.wake({ ...s, nextAt: now }, "alarm");
+    expect(kinds(e)).toContain("left_to_others");
+    expect(publicStatus(s)).toBe("protected");
+    expect(s.run).toBeUndefined();
+  });
+
+  it("takes over the retries when someone else stops and the app expires soon", async () => {
+    let s = await othersAttemptGotNoMac(utc("2026-10-15T20:00:00")); // about 2 days left
+    now += 31 * MINUTE;
+    const e = engine();
+    s = await e.wake({ ...s, nextAt: now }, "alarm");
+    expect(kinds(e)).toContain("expiring_retrying");
+    expect(s.scheduled?.auto).toBe(true);
+    expect(s.run).toBeUndefined();
+  });
+
   it("doesn't call a single refused request lost access when the repo is still readable", async () => {
     let s = await waiting();
     const original = gh.rerunFailedJobs.bind(gh);

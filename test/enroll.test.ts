@@ -232,3 +232,15 @@ describe("enrollment flow", () => {
     expect((await d.db.prepare("SELECT state FROM candidates WHERE repo_id = 9").first<{ state: string }>())?.state).toBe("removed");
   });
 });
+
+describe("sharing an alert address within an account", () => {
+  it("copies the address another repo on the same installation uses, and only then", async () => {
+    const { shareAlertAddress } = await import("../src/enroll");
+    const db = makeD1();
+    await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, notify_email) VALUES (1, 'o/LoopWorkspace', 7, 'loop', 'protected', 'live', 0, 'a@example.com'), (2, 'o/LoopFollow', 7, 'loopfollow', 'protected', 'live', 0, NULL), (3, 'x/Trio', 8, 'trio', 'protected', 'live', 0, NULL)").run();
+    expect(await shareAlertAddress(db, 2, 7)).toBe(true);
+    expect(await shareAlertAddress(db, 3, 8)).toBe(false);
+    const rows = (await db.prepare("SELECT repo_id, notify_email FROM repos ORDER BY repo_id").all<{ repo_id: number; notify_email: string | null }>()).results;
+    expect(rows).toEqual([{ repo_id: 1, notify_email: "a@example.com" }, { repo_id: 2, notify_email: "a@example.com" }, { repo_id: 3, notify_email: null }]);
+  });
+});
