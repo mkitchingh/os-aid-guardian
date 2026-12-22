@@ -1,4 +1,3 @@
-import { aidDoctorLink } from "./notify";
 import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
 import { defaultScheduleTime, type Progress } from "./engine";
@@ -129,7 +128,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </div></section>
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
-  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop or LoopFollow, built with GitHub Actions (Browser Build).</p><p style="margin:0 0 8px;color:#3C4450">To diagnose a failed Trio build, go to <a href="https://nocturne.run/aid-doctor">AID Doctor</a>.</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
+  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop or LoopFollow, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
 </section></main>`;
   return layout("OS-AID Guardian", body, opts.signedIn);
 }
@@ -213,10 +212,7 @@ export function cardModel(r: RepoRow, now: number) {
     headline = `${app} needs a look`;
     const cause = r.last_outcome === "build_failed" && r.failure_cause ? `The last build failed. Most likely: ${r.failure_cause} The alert email has the steps to fix it.` : null;
     sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.") +
-      (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "") +
-      (r.last_outcome === "build_failed" && r.app === "trio"
-        ? ` To diagnose it, try <a href="${esc(aidDoctorLink(r.full_name))}" target="_blank" rel="noopener">AID Doctor</a>.`
-        : "");
+      (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "");
   } else if (r.status === "paused") {
     tone = "paused";
     headline = `${app} protection is paused`;
