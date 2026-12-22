@@ -280,7 +280,7 @@ describe("runner recovery", () => {
     expect(s.phase).toBe("retry_wait");
     expect(s.nextAt).toBe(now + 30 * MINUTE);
 
-    gh.workflow.state = "disabled_manually"; // GitHub disabled it again meanwhile
+    gh.workflow.state = "disabled_inactivity"; // GitHub disabled it again meanwhile
     now = s.nextAt;
     e = engine();
     s = await e.wake(s, "alarm");
@@ -725,5 +725,72 @@ describe("the first look when a repo is added", () => {
     const s = await e.firstLook(state("live", { lastUploadAt: null }));
     expect(kinds(e)).toContain("first_look_no_mac");
     expect(s.phase).not.toBe("attention");
+  });
+});
+
+
+describe("overnight fixes", () => {
+  async function waitingToRetry(): Promise<RepoState> {
+    now = utc("2027-01-10T08:43:00");
+    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    now += 20 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ conclusion: "cancelled", runner_name: null, steps: [] })]);
+    s = await engine().wake(s, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    return s;
+  }
+
+  it("leaves a workflow off when a person turns it off during retries, and says so", async () => {
+    let s = await waitingToRetry();
+    gh.workflow.state = "disabled_manually";
+    now = s.nextAt;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(s.phase).toBe("attention");
+    expect(s.lastOutcome).toBe("workflow_off");
+    const mail = renderEmail("workflow_off", s, now);
+    expect(mail.text).toContain("turned off its build workflow on GitHub. It was turned off by hand: GitHub didn't do it");
+    // The next weekly check doesn't turn it back on either.
+    now = utc("2027-01-17T08:43:00");
+    s = await engine().wake({ ...s, phase: "idle", nextAt: now }, "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+  });
+
+  it("still turns on a fork's workflow Guardian has never seen on", async () => {
+    now = utc("2027-01-10T08:43:00");
+    await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+  });
+
+  it("stops retrying when a newer build already reached TestFlight, and drops the scheduled build", async () => {
+    let s = await waitingToRetry();
+    s.scheduled = { at: now + 600 * MINUTE, setAt: now - 60 * MINUTE };
+    const newer = run({ id: 777, status: "completed", conclusion: "success", created_at: new Date(now + 5 * MINUTE).toISOString(), updated_at: new Date(now + 40 * MINUTE).toISOString(), html_url: "https://gh/runs/777" });
+    gh.runs.unshift(newer);
+    gh.jobs.set(777, [job({ id: 7770, conclusion: "success" })]);
+    now = s.nextAt;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["newer_build", "scheduled_cancelled"]);
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(s.phase).toBe("idle");
+    expect(s.scheduled).toBeUndefined();
+    expect(s.lastUploadAt).toBe(Date.parse(newer.updated_at!));
+  });
+});
+
+describe("a scheduled build after the person built on their own", () => {
+  it("is skipped when a build reached TestFlight after it was scheduled", async () => {
+    now = utc("2026-12-23T00:07:00");
+    gh.workflow.state = "disabled_manually";
+    gh.runs = [run({ id: 900, status: "completed", conclusion: "success", created_at: "2026-12-22T08:29:23Z", updated_at: "2026-12-22T09:01:40Z" })];
+    gh.jobs.set(900, [job({ id: 9001, conclusion: "success" })]);
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-09-22T14:30:00"), nextAt: now + 7 * DAY, scheduled: { at: now, setAt: utc("2026-12-21T22:09:00") } }), "alarm");
+    expect(kinds(e)).toEqual(["scheduled_skipped"]);
+    expect(gh.mutations()).toEqual([]);
+    expect(s.lastUploadAt).toBe(Date.parse("2026-12-22T09:01:40Z"));
   });
 });

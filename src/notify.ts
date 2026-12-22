@@ -66,7 +66,13 @@ const TOKEN_NOTE = (app: string) => ({
 });
 
 function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
-  const expiryLine = expires ? ` Your current TestFlight build works until about ${expires}, That gives you some time, but it won't fix itself.` : "";
+  const expiryLine = !expires
+    ? ""
+    : days !== null && days <= 0
+      ? ` Your current TestFlight build expired around ${expires}, so the app may no longer open until a new build lands.`
+      : days !== null && days <= 10
+        ? ` Your current TestFlight build works until about ${expires}, so this needs fixing soon.`
+        : ` Your current TestFlight build works until about ${expires}. That gives you some time, but it won't fix itself.`;
   switch (kind) {
     case "build_failed": {
       const f = s?.failure;
@@ -134,6 +140,16 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
       };
     }
+    case "workflow_off":
+      return {
+        subject: `${app}: your build workflow is turned off`,
+        headline: `Your ${app} build workflow is turned off`,
+        what: `You, or someone you gave access to ${repo}, turned off its build workflow on GitHub. It was turned off by hand: GitHub didn't do it, and Guardian never turns workflows off. When GitHub turns a workflow off itself, for inactivity, it labels it differently, and Guardian turns it back on. Because a person turned this one off, Guardian has left it off and won't start or retry any builds until it's back on.${expiryLine}`,
+        todo: [
+          "If you turned it off on purpose, there's nothing to do. Guardian will still warn you before your app expires.",
+          "To turn it back on, open the Actions tab of your fork on GitHub, choose the build workflow on the left, and press Enable workflow. Then press Check now on your Guardian page.",
+        ],
+      };
     case "runner_retries_exhausted":
       return {
         subject: `${app}: GitHub couldn't find a Mac to build on`,

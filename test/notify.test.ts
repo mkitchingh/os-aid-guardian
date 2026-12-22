@@ -120,3 +120,17 @@ describe("a message from the admin page", () => {
     expect(m.html).toContain("Second paragraph.</p>");
   });
 });
+
+
+describe("the expiry sentence", () => {
+  it("reads correctly before, near and after expiry", () => {
+    const base = attention("build_failed");
+    const far = renderEmail("build_failed", { ...base, lastUploadAt: now - 30 * DAY }, now).text;
+    expect(far).toMatch(/works until about \w+ \d+\. That gives you some time/);
+    const near = renderEmail("build_failed", { ...base, lastUploadAt: now - 85 * DAY }, now).text;
+    expect(near).toContain("so this needs fixing soon.");
+    const past = renderEmail("build_failed", { ...base, lastUploadAt: now - 91 * DAY }, now).text;
+    expect(past).toContain("expired around");
+    expect(far + near + past).not.toContain(", That");
+  });
+});
