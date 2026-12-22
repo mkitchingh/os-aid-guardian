@@ -753,21 +753,15 @@ describe("overnight fixes", () => {
     return s;
   }
 
-  it("leaves a workflow off when a person turns it off during retries, and says so", async () => {
+  it("turns a workflow back on when it's off before a retry, and never blames a person", async () => {
     let s = await waitingToRetry();
     gh.workflow.state = "disabled_manually";
     now = s.nextAt;
     const e = engine();
     s = await e.wake(s, "alarm");
-    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
-    expect(s.phase).toBe("attention");
-    expect(s.lastOutcome).toBe("workflow_off");
-    const mail = renderEmail("workflow_off", s, now);
-    expect(mail.text).toContain("turned off its build workflow on GitHub. It was turned off by hand: GitHub didn't do it");
-    // The next weekly check doesn't turn it back on either.
-    now = utc("2027-01-17T08:43:00");
-    s = await engine().wake({ ...s, phase: "idle", nextAt: now }, "alarm");
-    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(gh.mutations()).toEqual(["enable", "dispatch", "enable", "rerun 500"]);
+    expect(s.phase).toBe("following");
+    expect(e.events.map((x) => x.detail).join(" ")).not.toMatch(/by hand|someone with access/);
   });
 
   it("still turns on a fork's workflow Guardian has never seen on", async () => {
@@ -822,13 +816,13 @@ describe("the look when someone signs in", () => {
     expect(gh.mutations()).toEqual([]);
   });
 
-  it("leaves a turned-off workflow problem alone and doesn't look twice in 10 minutes", async () => {
+  it("leaves an access problem alone and doesn't look twice in 10 minutes", async () => {
     now = utc("2026-12-22T14:00:00");
     gh.runs = [run({ id: 901, status: "completed", conclusion: "failure", created_at: "2026-12-22T08:29:23Z" })];
     gh.jobs.set(901, [job({ id: 9011, conclusion: "failure", steps: [{ name: "Build", conclusion: "failure" }] as any })]);
     const e = engine();
-    const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "workflow_off", nextAt: now + 7 * DAY }));
-    expect(s.lastOutcome).toBe("workflow_off");
+    const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "access_lost", nextAt: now + 7 * DAY }));
+    expect(s.lastOutcome).toBe("access_lost");
     const again = await engine().lookNow(s);
     expect(again).toBe(s);
   });

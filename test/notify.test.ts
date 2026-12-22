@@ -98,7 +98,7 @@ describe("email content", () => {
     expect(planEmail(s, null, at)).toEqual({ send: { key: `built:${at}`, kind: "built_by_guardian" }, emailed: null });
     const m = renderEmail("built_by_guardian", s, at);
     expect(m.subject).toBe("Trio: Guardian started your build and it reached TestFlight");
-    expect(m.text).toContain("GitHub had turned off your fork's build workflow, so Guardian turned it back on. Guardian started the build because it's the monthly build week.");
+    expect(m.text).toContain("Your build workflow was turned off on GitHub, so Guardian turned it back on. Guardian started the build because it's the monthly build week.");
     expect(m.text).toContain("It took 3 tries because GitHub had no Mac free at first.");
     expect(m.text).toContain("See the build on GitHub: https://github.com/x/Trio/actions/runs/29");
     expect(m.text).not.toContain("What to do");
