@@ -208,7 +208,7 @@ export class RepoGuardian extends DurableObject<Env> {
     await this.serial(async () => {
       const s = await this.load();
       // Only problems wait for an address; a held-back success email isn't worth sending late.
-      if (!s || s.phase !== "attention") return;
+      if (!s || (s.phase !== "attention" && !s.headsUp)) return;
       const events: Engine["events"] = [];
       await this.notify(s, events);
       if (events.length) await this.persist(s, events);

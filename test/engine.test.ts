@@ -716,6 +716,61 @@ describe("the first look when a repo is added", () => {
     expect(gh.mutations()).toEqual([]);
   });
 
+  const appGroupFailure = (id: number, at: string) => {
+    gh.jobs.set(id, [
+      job({ id: id * 10, name: "Build", conclusion: "failure", steps: [{ name: "Fastlane Build & Archive", conclusion: "success" }, { name: "Check certificates after a failed build", conclusion: "failure" }] as any }),
+    ]);
+    gh.logs.set(
+      id * 10,
+      `${at} ##[error]\u274C Assign the Trio App Group (group.org.nightscout.***.trio.trio-app-group) to these identifiers on developer.apple.com: Trio Watch Complication (org.nightscout.***.trio.watchkitapp.TrioWatchComplication). You only need to do this once.\n${at} ##[error]\u274C The build failed, and the Distribution certificate is valid. See the "Fastlane Build & Archive" step for details.`,
+    );
+    return run({ id, status: "completed", conclusion: "failure", created_at: at, html_url: `https://gh/runs/${id}` });
+  };
+  const noMac = (id: number, at: string) => {
+    gh.jobs.set(id, [job({ id: id * 10, conclusion: "cancelled", runner_name: null, steps: [] as any })]);
+    return run({ id, status: "completed", conclusion: "failure", created_at: at });
+  };
+
+  it("looks past builds that never got a Mac to the last one that failed for real", async () => {
+    now = utc("2026-12-22T22:30:00");
+    gh.runs = [noMac(701, "2026-12-22T21:28:00Z"), noMac(702, "2026-12-22T19:00:00Z"), appGroupFailure(703, "2026-12-20T00:45:00Z")];
+    const e = engine();
+    const s = await e.firstLook(state("live", { lastUploadAt: utc("2026-12-05T21:35:00") }));
+    expect(s.phase).toBe("attention");
+    expect(s.lastOutcome).toBe("build_failed");
+    expect(s.failure?.cause).toMatch(/App Group/);
+    expect(s.failure?.step).toBe("Fastlane Build & Archive");
+    expect(s.failure?.runUrl).toBe("https://gh/runs/703");
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("doesn't dig up a failure from before the last build that worked", async () => {
+    now = utc("2026-12-22T22:30:00");
+    gh.runs = [noMac(701, "2026-12-22T21:28:00Z"), run({ id: 702, status: "completed", conclusion: "success", created_at: "2026-12-05T21:00:00Z", updated_at: "2026-12-05T21:35:00Z" }), appGroupFailure(703, "2026-12-01T00:45:00Z")];
+    gh.jobs.set(702, [job({ id: 7020, name: "Build", conclusion: "success", steps: [{ name: "Fastlane upload to TestFlight", conclusion: "success" }] as any })]);
+    const s = await engine().firstLook(state("live", { lastUploadAt: null }));
+    expect(s.lastUploadAt).toBe(utc("2026-12-05T21:35:00"));
+    expect(s.phase).not.toBe("attention");
+  });
+
+  it("sends a heads-up when a build is running but the last real build failed", async () => {
+    now = utc("2026-12-22T22:30:00");
+    gh.runs = [run({ id: 700, status: "queued", conclusion: null, created_at: "2026-12-22T22:25:00Z" }), appGroupFailure(703, "2026-12-20T00:45:00Z")];
+    const e = engine();
+    const s = await e.firstLook(state("live", { lastUploadAt: utc("2026-12-05T21:35:00") }));
+    expect(s.phase).toBe("following");
+    expect(s.run?.id).toBe(700);
+    expect(s.headsUp).toBeDefined();
+    expect(s.failure?.cause).toMatch(/App Group/);
+    const plan = planEmail(s, null, now);
+    expect(plan.send?.kind).toBe("heads_up");
+    expect(planEmail(s, plan.emailed, now).send).toBeNull(); // only once
+    const mail = renderEmail("heads_up", s, now);
+    expect(mail.subject).toBe("Trio: fix this before your build finishes");
+    expect(mail.text).toContain("App Group");
+    expect(mail.text).not.toMatch(/\u2014/);
+  });
+
   it("follows a build that is running when the repo is added", async () => {
     now = utc("2026-12-21T23:10:00");
     gh.runs = [run({ id: 611, status: "queued", conclusion: null, created_at: "2026-12-21T23:05:00Z" })];

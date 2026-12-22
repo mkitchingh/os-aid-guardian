@@ -475,7 +475,7 @@ async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: 
 }
 
 const SENT_PAGE = 50;
-const KIND_LABEL: Record<string, string> = { message: "Message", test: "Test", operator: "Notice to you, not to the user" };
+const KIND_LABEL: Record<string, string> = { message: "Message", test: "Test", operator: "Notice to you, not to the user", heads_up: "Heads-up about an earlier failure" };
 
 // Every email Guardian sent in the last 90 days, newest first. ?repo= narrows it to one repo.
 export async function adminEmails(env: Env, email: string, url: URL): Promise<Response> {
@@ -581,6 +581,7 @@ const EVENT_LABEL: Record<string, string> = {
   runner_miss: "No Mac from GitHub",
   operator: "Notice to you",
   config: "Setup problem",
+  heads_up: "Found an earlier failure",
   paused: "Paused",
   resumed: "Resumed",
   internal_error: "Guardian error",

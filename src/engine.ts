@@ -78,6 +78,9 @@ export interface RepoState {
   warned?: { uploadAt: number; level: number };
   scheduled?: { at: number; setAt: number; auto?: boolean }; // a one-off build the person asked for, or (auto) another try Guardian set because the app expires soon
   justBuilt?: JustBuilt;
+  // Set by the first look when a build is already running but an earlier build
+  // that got a Mac failed for a real reason: one heads-up email with the fix.
+  headsUp?: { at: number };
   failure?: Failure & { runUrl: string }; // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
@@ -136,6 +139,7 @@ export class Engine {
     const s: RepoState = structuredClone(input);
     const now = this.deps.now();
     s.justBuilt = undefined;
+    s.headsUp = undefined;
     s.weeklyNoteDue = undefined;
     const app = appByKey(s.appKey);
     if (app) refreshSchedule(s, app, now);
@@ -537,13 +541,27 @@ export class Engine {
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       await this.detectSchedule(s, app, gh, branch, wf);
       const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
-      s.lastUploadAt = await this.findLastUpload(s, app, gh, runs);
+      // Keep a date Guardian already knows when the build that set it is too far back to see.
+      s.lastUploadAt = (await this.findLastUpload(s, app, gh, runs)) ?? s.lastUploadAt;
       const running = runs.find((r) => r.status !== "completed" && r.head_branch === branch);
       if (running) {
         s.run = { id: running.id, url: running.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
         s.phase = "following";
         s.nextAt = now + FOLLOW_EVERY;
         this.log("found_recent_run", "A build is running now. Guardian is following it.", running.html_url);
+        // The running build will likely stop on the same problem as the last
+        // build that got a Mac. Say so now, not after another wasted try.
+        if (!clearFixed) {
+          const earlier = await this.lastRealFailure(s, app, gh, runs, branch, running.id);
+          if (earlier) {
+            const where = failedStep(earlier.jobs, app.buildJob);
+            const log = where ? await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null) : null;
+            const f = explainFailure(where?.job.name ?? "", pointedStep(log) ?? where?.step ?? null, log, where?.job.conclusion ?? "failure");
+            s.failure = { ...f, runUrl: earlier.run.html_url };
+            s.headsUp = { at: now };
+            this.log("heads_up", `An earlier build got a Mac and failed: ${failureSummary(f)} The running build will likely stop on the same thing.`, earlier.run.html_url);
+          }
+        }
         return s;
       }
       const last = runs.filter((r) => r.status === "completed" && r.head_branch === branch).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
@@ -560,7 +578,15 @@ export class Engine {
         }
         const keepProblem = s.phase === "attention" && !FIXED_BY_A_BUILD.has(s.lastOutcome ?? "");
         if (verdict === "failed" && !keepProblem) await this.explainFailed(s, app, gh, last, jobs);
-        else if (verdict === "runner_start") this.log("first_look_no_mac", "Your last build never got a Mac from GitHub. That's GitHub being busy, not a problem with your setup.", last.html_url);
+        else if (verdict === "runner_start") {
+          this.log("first_look_no_mac", "Your last build never got a Mac from GitHub. That's GitHub being busy, not a problem with your setup.", last.html_url);
+          // Builds that never got a Mac say nothing about the setup. Look past
+          // them for the last one that did, in case it failed for a real reason.
+          if (!clearFixed && !keepProblem) {
+            const earlier = await this.lastRealFailure(s, app, gh, runs, branch, last.id);
+            if (earlier) await this.explainFailed(s, app, gh, earlier.run, earlier.jobs);
+          }
+        }
       }
       if (s.phase !== "attention") this.checkExpiry(s);
       if (!clearFixed) this.log("first_look", s.phase === "attention" ? "Looked at your recent builds and found something to fix." : "Looked at your recent builds. Nothing to fix right now.");
@@ -568,6 +594,23 @@ export class Engine {
       await this.handleError(s, e);
     }
     return s;
+  }
+
+  // The most recent finished build that got a Mac and failed for a real reason,
+  // newer than the last build that reached TestFlight. Builds that never got a
+  // Mac are skipped; a successful build ends the search.
+  private async lastRealFailure(s: RepoState, app: AppConfig, gh: Client, runs: Run[], branch: string, skipId: number): Promise<{ run: Run; jobs: Job[] } | null> {
+    const candidates = runs
+      .filter((r) => r.id !== skipId && r.status === "completed" && r.head_branch === branch && (s.lastUploadAt === null || Date.parse(r.created_at) > s.lastUploadAt))
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+      .slice(0, 8);
+    for (const r of candidates) {
+      const jobs = await gh.listJobs(s.fullName, r.id);
+      const verdict = classifyRun(r, jobs, app.buildJob);
+      if (verdict === "built") return null;
+      if (verdict === "failed") return { run: r, jobs };
+    }
+    return null;
   }
 
   // Trio, Loop and LoopFollow all test GH_PAT in their "Check status" job and say so

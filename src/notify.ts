@@ -28,6 +28,10 @@ function daysLeft(s: RepoState, now: number): number | null {
 export function planEmail(next: RepoState, emailed: string | null, now: number): { send: EmailPlan | null; emailed: string | null } {
   if (next.paused) return { send: null, emailed };
   if (next.justBuilt) return { send: { key: `built:${next.justBuilt.at}`, kind: "built_by_guardian" }, emailed: null };
+  if (next.headsUp && next.failure) {
+    const key = `headsup:${next.failure.runUrl ?? next.headsUp.at}`;
+    if (key !== emailed) return { send: { key, kind: "heads_up" }, emailed: key };
+  }
   if (next.phase === "attention" && next.lastOutcome) {
     let key = `problem:${next.lastOutcome}`;
     if (next.lastOutcome === "expiry_warning") {
@@ -83,6 +87,20 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         ? ` Your current TestFlight build works until about ${expires}, so this needs fixing soon.`
         : ` Your current TestFlight build works until about ${expires}. That gives you some time, but it won't fix itself.`;
   switch (kind) {
+    case "heads_up": {
+      const f = s?.failure;
+      const where = f?.step ? ` at the step "${f.step}"` : "";
+      return {
+        subject: `${app}: fix this before your build finishes`,
+        headline: `Your ${app} build will likely stop on this`,
+        what: `A build of ${repo} is running now, but your last build that got a Mac from GitHub failed${where}.${f?.cause ? ` Most likely: ${f.cause}` : ""} The running build will probably stop on the same thing, so it's worth fixing now. Guardian keeps watching the build either way.${expiryLine}`,
+        todo: f?.cause ? f.fix.filter((t) => t !== "Run the build action again.") : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`],
+        log: f?.excerpt ?? undefined,
+        runUrl: f?.runUrl,
+        runLabel: "See the build that failed",
+        also: f?.also,
+      };
+    }
     case "build_failed": {
       const f = s?.failure;
       if (f) {
