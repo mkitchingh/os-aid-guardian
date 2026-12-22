@@ -269,7 +269,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     });
   }
 
-  const a = url.pathname.match(/^\/apps\/alerts(?:\/(check|remove))?$/);
+  const a = url.pathname.match(/^\/apps\/alerts(?:\/(check|remove|weekly-on|weekly-off))?$/);
   if (req.method === "POST" && a) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
     if (!cf) return new Response("Not found", { status: 404 });
@@ -281,6 +281,10 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     if (a[1] === "check") {
       const n = await promoteVerified(env.DB, cf, mine, fetch, catchUp(env)).catch(() => -1);
       notice = n > 0 ? "Verified. Alerts will go to that address." : n === 0 ? "Cloudflare hasn't seen the click yet. Open the link in Cloudflare's email, then try again." : "Couldn't check just now. Please try again in a minute.";
+    } else if (a[1] === "weekly-on" || a[1] === "weekly-off") {
+      const on = a[1] === "weekly-on";
+      for (const id of mine) await guardian(env, id).setWeeklyNote(on);
+      notice = on ? "You'll get a short note every Sunday, even when nothing's wrong." : "Sunday notes are off. You'll still get an email when something needs you.";
     } else if (a[1] === "remove") {
       notice = (await removeAlertAddress(env.DB, cf, mine, (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).filter(Boolean))).notice;
     } else if (!(await allowAlertRequest(env.DB, session.uid))) {

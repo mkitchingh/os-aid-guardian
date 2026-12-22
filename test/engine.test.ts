@@ -97,7 +97,7 @@ const engine = () => {
 function state(mode: "dry" | "live" = "live", over: Partial<RepoState> = {}): RepoState {
   return { ...initialState({ repoId: 16, fullName: FULL, installationId: 1, app: trio, check: { weekday: 0, hour: 6, minute: 48 }, offsetMinutes: 0, mode, now: now - DAY }), ...over };
 }
-const kinds = (e: Engine) => e.events.map((x) => x.kind);
+const kinds = (e: Engine) => e.events.map((x) => x.kind).filter((k) => k !== "runner_miss");
 
 beforeEach(() => {
   gh = new FakeGitHub();
@@ -914,5 +914,32 @@ describe("an app about to expire", () => {
     expect(nextTryAt(utc("2026-12-23T02:00:00"))).toBe(utc("2026-12-23T05:00:00"));
     // Saturday afternoon: left alone.
     expect(nextTryAt(utc("2026-12-26T17:00:00"))).toBe(utc("2026-12-26T20:00:00"));
+  });
+});
+
+describe("learned Mac odds and the Sunday note", () => {
+  it("picks the earliest hour with close to the best odds", () => {
+    const odds = Array<number>(48).fill(0.2);
+    const now = utc("2026-12-22T15:00:00"); // Tuesday
+    odds[22] = 0.9; // weekdays 22:00 UTC
+    odds[23] = 0.88;
+    expect(new Date(nextTryAt(now, { odds, samples: 100 })).getUTCHours()).toBe(22);
+    // No data yet: the fixed rule.
+    expect(nextTryAt(now, null)).toBe(utc("2026-12-22T23:30:00"));
+  });
+
+  it("sends the Sunday note only after the weekly check, and only to people who asked", async () => {
+    now = utc("2026-12-20T08:43:00");
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, weeklyNote: true }), "alarm");
+    const plan = planEmail(s, null, now);
+    expect(plan.send?.kind).toBe("weekly_note");
+    expect(renderEmail("weekly_note", s, now).text).toContain("nothing needs you");
+    e = engine();
+    s = await e.wake(s, "check_now");
+    expect(planEmail(s, null, now).send).toBeNull();
+    e = engine();
+    const off = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(planEmail(off, null, now).send).toBeNull();
   });
 });
