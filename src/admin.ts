@@ -581,6 +581,8 @@ const EVENT_LABEL: Record<string, string> = {
   runner_miss: "No Mac from GitHub",
   operator: "Notice to you",
   config: "Setup problem",
+  paused: "Paused",
+  resumed: "Resumed",
   internal_error: "Guardian error",
   error: "Error",
 };
