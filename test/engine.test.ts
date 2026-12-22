@@ -1,10 +1,11 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, initialState, nextTryAt, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
+import { Engine, initialState, nextTryAt, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, MINUTE } from "../src/time";
 import { job, run } from "./decide.test";
+import { MANUAL_RETRY_DELAYS_MIN, RETRY_DELAYS_MIN } from "../src/decide";
 
 const utc = (s: string) => Date.parse(s + "Z");
 const trio = APPS.find((a) => a.key === "trio")!;
@@ -877,10 +878,11 @@ describe("an app about to expire", () => {
     gh.jobs.set(gh.runs[0]!.id, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
   }
 
-  it("keeps trying every few hours after the retries run out, with one email", async () => {
+  it("keeps trying after the retries run out, with one email", async () => {
     now = utc("2027-01-10T08:43:00"); // a Sunday
     let s = await engine().wake(state("live", { lastUploadAt: utc("2026-10-17T20:00:00"), nextAt: now }), "alarm");
-    for (let i = 0; i < 3; i++) {
+    // About 5 days left, so the longer ladder.
+    for (let i = 0; i < MANUAL_RETRY_DELAYS_MIN.length; i++) {
       now += 20 * MINUTE;
       failNoRunner();
       s = await engine().wake(s, "alarm");
@@ -907,13 +909,16 @@ describe("an app about to expire", () => {
     expect(planEmail(s, first.emailed, now).send).toBeNull();
   });
 
-  it("moves a try out of GitHub's busiest weekday hours", () => {
-    // Tuesday 10:00 Eastern + 3h = 13:00 Eastern, inside 9 to 6: moved to 6:30 pm Eastern.
-    expect(new Date(nextTryAt(utc("2026-12-22T15:00:00"))).toISOString()).toBe("2026-12-22T23:30:00.000Z");
-    // Tuesday 9 pm Eastern + 3h: left alone.
-    expect(nextTryAt(utc("2026-12-23T02:00:00"))).toBe(utc("2026-12-23T05:00:00"));
-    // Saturday afternoon: left alone.
-    expect(nextTryAt(utc("2026-12-26T17:00:00"))).toBe(utc("2026-12-26T20:00:00"));
+  it("starts the next round an hour later without data", () => {
+    expect(nextTryAt(utc("2026-12-22T15:00:00"))).toBe(utc("2026-12-22T16:00:00"));
+  });
+
+  it("uses the longer ladder for any build within 10 days of expiry", () => {
+    const base = state("live", { lastUploadAt: utc("2026-10-01T12:00:00") });
+    // Expires around Dec 30.
+    expect(retryDelays(base, {}, utc("2026-12-21T12:00:00"))).toEqual(MANUAL_RETRY_DELAYS_MIN);
+    expect(retryDelays(base, {}, utc("2026-12-15T12:00:00"))).toEqual(RETRY_DELAYS_MIN);
+    expect(retryDelays(base, { manual: true }, utc("2026-12-15T12:00:00"))).toEqual(MANUAL_RETRY_DELAYS_MIN);
   });
 });
 
@@ -921,11 +926,12 @@ describe("learned Mac odds and the Sunday note", () => {
   it("picks the earliest hour with close to the best odds", () => {
     const odds = Array<number>(48).fill(0.2);
     const now = utc("2026-12-22T15:00:00"); // Tuesday
-    odds[22] = 0.9; // weekdays 22:00 UTC
-    odds[23] = 0.88;
-    expect(new Date(nextTryAt(now, { odds, samples: 100 })).getUTCHours()).toBe(22);
-    // No data yet: the fixed rule.
-    expect(nextTryAt(now, null)).toBe(utc("2026-12-22T23:30:00"));
+    odds[17] = 0.6; // weekdays 17:00 UTC
+    odds[18] = 0.9;
+    odds[22] = 1; // too far out
+    expect(new Date(nextTryAt(now, { odds, samples: 100 })).getUTCHours()).toBe(18);
+    // No data yet: an hour from now.
+    expect(nextTryAt(now, null)).toBe(utc("2026-12-22T16:00:00"));
   });
 
   it("sends the Sunday note only after the weekly check, and only to people who asked", async () => {

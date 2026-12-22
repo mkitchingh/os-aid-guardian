@@ -181,7 +181,7 @@ export const PROBLEMS: Record<string, string> = {
   repo_changed: "The repo was renamed, archived or disabled.",
   expiry_warning: "Your TestFlight build expires soon and no new build has landed.",
   config: "Guardian does not recognize this app.",
-  expiring_retrying: "Your app expires soon and GitHub hasn't had a Mac free. Guardian is starting a new try every few hours until a build lands.",
+  expiring_retrying: "Your app expires soon and GitHub hasn't had a Mac free. Guardian keeps starting new tries, a round every few hours at most, until a build lands.",
   workflow_off: "You, or someone with access to this repo, turned off its build workflow on GitHub. GitHub didn't do this. Guardian has left it off and won't start builds until it's turned back on.",
 };
 
