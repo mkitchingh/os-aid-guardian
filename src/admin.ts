@@ -451,7 +451,7 @@ async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: 
 }
 
 const SENT_PAGE = 50;
-const KIND_LABEL: Record<string, string> = { message: "Message", test: "Test", operator: "To you" };
+const KIND_LABEL: Record<string, string> = { message: "Message", test: "Test", operator: "Notice to you, not to the user" };
 
 // Every email Guardian sent in the last 90 days, newest first. ?repo= narrows it to one repo.
 export async function adminEmails(env: Env, email: string, url: URL): Promise<Response> {

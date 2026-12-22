@@ -12,7 +12,7 @@ It works with your own fork of **Trio**, **Loop** or **LoopFollow** that you bui
 
 As of Trio 1.1.0, automatic builds have been removed, so the app only gets built when someone starts the build by hand.
 
-In older versions and in Loop, the build workflow is supposed to run every week, pull in updates, and build once a month so the app doesn't expire. But GitHub often:
+In older versions of Trio and in Loop and LoopFollow the build workflow is supposed to run every week, pull in updates, and build once a month so the app doesn't expire. But GitHub often:
 
 - turns the workflow off,
 - skips the scheduled run, or
@@ -46,7 +46,7 @@ Every Sunday morning, a few minutes after the app's usual build time, Guardian c
    - it's the monthly build week (the 8th to the 14th), or
    - the main project has updates your fork doesn't have yet, or
    - your last successful build is more than 35 days old.
-3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you.
+3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you. If your app expires within a week, Guardian doesn't wait for the next Sunday: it keeps trying every few hours, aiming for the hours when builds have most often gotten a Mac lately, until one lands.
 4. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
 
 ### If your build workflow has no schedule
@@ -93,6 +93,8 @@ Guardian emails you when you need to do something:
 - your TestFlight build is 30 days from expiring with no new build, and again at 20 and 10 days.
 
 You get **one** email per problem, saying what happened and what to do. There are no repeat reminders.
+
+If you'd like, you can also get a short note every Sunday saying all is well. It's off unless you turn it on from your apps page.
 
 When a build fails, the email gives the most likely cause and how to fix it, lists any other problems found in the same build, and names the secret to fix when the log points to one. Each email also explains the words it uses, with the full list at guardian.mkitchin.com/words.
 
