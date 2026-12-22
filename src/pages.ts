@@ -126,7 +126,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </section>
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's next screen, choose Only select repositories and pick your fork. Guardian only sees the repos you pick.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose Only select repositories and pick your fork. Guardian only sees the repos you pick.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Every Sunday morning it checks your fork. If there's an update, it's the monthly build week, or your last build is getting old, it starts a build.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>
@@ -368,7 +368,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
       ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Setting up your apps</h2><p class="muted" style="margin:0">Guardian is looking at the repos you picked. This usually takes under a minute, and this page refreshes on its own.</p></div>`
       : denied.length
         ? ""
-        : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p></div>`;
+        : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p><p class="muted" style="margin:8px 0 0">If your fork is in an organization, make sure you installed Guardian on that organization, not your own account. You can <a href="${INSTALL_URL}">add it on GitHub</a>.</p></div>`;
   const waitingHtml = waiting.length
     ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Waiting for review</h2><p class="muted" style="margin:0 0 8px">Guardian protects Trio, Loop and LoopFollow forks right away. These repos have to be reviewed first. They'll show up here once they're approved.</p><ul style="margin:0;padding-left:20px">${waiting.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
     : "";
@@ -386,7 +386,8 @@ ${welcome}
 ${alertsBlock(rows, Boolean(o.selfService))}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}${deniedHtml}</div>
-<p class="muted" style="margin:40px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access immediately.</p>
+${rows.length ? `<p class="muted" style="margin:40px 0 0;font-size:15px">Have a fork in another account or organization? <a href="${INSTALL_URL}">Add it on GitHub</a>.</p>` : ""}
+<p class="muted" style="margin:${rows.length ? 12 : 40}px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access immediately.</p>
 </main>`;
   return layout("Your apps · OS-AID Guardian", body, login);
 }
@@ -405,7 +406,7 @@ ${error ? `<p class="notice">${esc(error)}</p>` : ""}
 <form method="post" action="/start" data-busy="Continuing..." class="f">
 <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
 <button class="primary">Continue to GitHub</button></form>
-<p class="hint">Next, GitHub will ask you to pick your repo. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
+<p class="hint">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose Only select repositories and pick your fork. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
 </section>
 <p class="muted" style="font-size:15px"><a href="${INSTALL_URL}">Skip for now and continue to GitHub</a></p>
 </main>`;
