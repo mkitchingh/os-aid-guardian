@@ -166,7 +166,13 @@ export interface Installation {
 export class GitHubApp {
   private cache = new Map<number, { token: string; expires: number }>();
 
-  constructor(private appId: string, private pem: string, private fetcher: Fetcher = fetch) {}
+  private fetcher: Fetcher;
+
+  // fetch must be called as a plain function: on Cloudflare Workers, calling it
+  // as a method (this.fetcher(...)) throws "Illegal invocation".
+  constructor(private appId: string, private pem: string, fetcher: Fetcher = fetch) {
+    this.fetcher = (input, init) => fetcher(input, init);
+  }
 
   async jwt(): Promise<string> {
     return appJwt(this.appId, this.pem);
@@ -197,7 +203,12 @@ export class GitHubApp {
 // ---------- Installation-scoped calls ----------
 
 export class RepoClient {
-  constructor(private token: string, private fetcher: Fetcher = fetch) {}
+  private fetcher: Fetcher;
+
+  // See GitHubApp: wrapped so this.fetcher(...) never passes `this` to fetch.
+  constructor(private token: string, fetcher: Fetcher = fetch) {
+    this.fetcher = (input, init) => fetcher(input, init);
+  }
 
   private get<T>(path: string) {
     return json<T>(this.fetcher, this.token, "GET", path);

@@ -87,3 +87,23 @@ describe("RepoClient", () => {
     await expect(new RepoClient("t", f).getRepo("o/r")).rejects.toBeInstanceOf(GitHubError);
   });
 });
+
+describe("calling fetch the way Cloudflare Workers requires", () => {
+  // Like the Workers runtime: fetch throws if it's called as a method of another object.
+  function strictFetch(this: unknown, input: string, init?: RequestInit): Promise<Response> {
+    if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+    if (input.includes("/actions/jobs/")) return Promise.resolve(new Response(null, { status: 302, headers: { location: "https://blob.example/log" } }));
+    if (input === "https://blob.example/log") {
+      expect((init?.headers as Record<string, string>).Range).toMatch(/^bytes=-/);
+      return Promise.resolve(new Response("##[error]\u274C Assign the Trio App Group"));
+    }
+    if (input.startsWith("https://raw.githubusercontent.com/")) return Promise.resolve(new Response("on:\n  workflow_dispatch:\n"));
+    return Promise.resolve(new Response("{}"));
+  }
+
+  it("reads a job log and a workflow file without a bound this", async () => {
+    const c = new RepoClient("t", strictFetch as never);
+    expect(await c.jobLogTail("a/Trio", 1, 4 * 1024 * 1024)).toContain("Assign the Trio App Group");
+    expect(await c.workflowSource("a/Trio", "main", ".github/workflows/build_trio.yml")).toContain("workflow_dispatch");
+  });
+});
