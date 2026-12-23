@@ -546,6 +546,7 @@ const EVENT_LABEL: Record<string, string> = {
   scheduled_cancelled: "Scheduled build cancelled",
   scheduled_skipped: "Scheduled build skipped",
   first_look: "First look",
+  cause_found: "Found the cause",
   first_look_no_mac: "First look: no Mac",
   newer_build: "A newer build landed",
   fixed_by_build: "Fixed by a later build",

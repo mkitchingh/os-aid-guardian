@@ -81,7 +81,7 @@ export interface RepoState {
   // Set by the first look when a build is already running but an earlier build
   // that got a Mac failed for a real reason: one heads-up email with the fix.
   headsUp?: { at: number };
-  failure?: Failure & { runUrl: string }; // why the last build failed, for the alert email
+  failure?: Failure & { runUrl: string; reread?: boolean }; // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
@@ -154,6 +154,7 @@ export class Engine {
     }
     try {
       const gh = await this.deps.client(s.installationId);
+      await this.fillMissingCause(s, app, gh);
       if (s.phase === "following" && s.run) {
         await this.follow(s, app, gh);
       } else if (s.phase === "retry_wait" && s.run) {
@@ -491,6 +492,30 @@ export class Engine {
         s.run = undefined;
         return this.settle(s);
       }
+    }
+  }
+
+  // Failures recorded while build logs couldn't be read have no cause. Read the
+  // log once more so the person's page and any email that hasn't gone out yet
+  // say what went wrong.
+  private async fillMissingCause(s: RepoState, app: AppConfig, gh: Client) {
+    const f = s.failure;
+    if (s.phase !== "attention" || s.lastOutcome !== "build_failed" || !f || f.cause || f.excerpt || f.reread) return;
+    const id = Number(/\/runs\/(\d+)/.exec(f.runUrl)?.[1]);
+    f.reread = true;
+    if (!id) return;
+    try {
+      const run = await gh.getRun(s.fullName, id);
+      const jobs = await gh.listJobs(s.fullName, id);
+      const where = failedStep(jobs, app.buildJob);
+      if (!where) return;
+      const log = await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null);
+      if (!log) return;
+      const next = explainFailure(where.job.name, pointedStep(log) ?? where.step ?? null, log, where.job.conclusion ?? run.conclusion ?? "failure");
+      s.failure = { ...next, runUrl: f.runUrl, reread: true };
+      if (next.cause) this.log("cause_found", `Found why the last build failed: ${failureSummary(next)}`, f.runUrl);
+    } catch {
+      // Leave it as it was.
     }
   }
 
