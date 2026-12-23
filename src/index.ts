@@ -95,7 +95,8 @@ async function sweep(env: Env): Promise<void> {
 // 3: also fills in failure causes recorded while build logs couldn't be read.
 // 4: again, for failures newer rules can now explain.
 // 5: builds people scheduled for a time become builds as soon as possible.
-const SCHEDULE_VERSION = "5";
+// 6: reads failures again with the rules that ignore printed step scripts.
+const SCHEDULE_VERSION = "6";
 
 async function refreshSchedules(env: Env): Promise<void> {
   const v = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_version'").first<{ value: string }>();
