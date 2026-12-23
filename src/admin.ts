@@ -29,6 +29,7 @@ interface RepoRow {
   failure_cause?: string | null;
   failure_fix?: string | null;
   failure_excerpt?: string | null;
+  token_no_workflow?: number | null;
 }
 
 interface EventRow {
@@ -362,7 +363,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <a href="/admin/emails?repo=${r.repo_id}" style="align-self:center">Sent emails</a>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>
-${failureBox(r)}
+${failureBox(r)}${r.token_no_workflow ? `<p class="muted" style="margin:-8px 0 20px">Showing the person the GH_PAT warning (missing the workflow permission), from their last Check status log.</p>` : ""}
 <h2>Send a message</h2><div class="box">
 <p class="muted" style="margin-top:0">Goes to this repo's alert addresses, in the same look as Guardian's alerts. Leave a blank line between paragraphs. Put one step per line.</p>
 <form method="post" action="/admin/repos/${r.repo_id}/note" data-busy="Sending..." style="display:grid;gap:8px;max-width:640px">

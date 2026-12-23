@@ -133,7 +133,8 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop, LoopFollow or LoopCaregiver, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
-</section></main>`;
+</section>
+<section style="margin-top:56px"><div class="card"><h2 style="margin:0 0 12px;font-size:20px">Why I built this tool</h2><p style="margin:0;color:#3C4450;line-height:1.6">My daughter uses Trio. It is her second round with a DIY system, and I wanted her to own it this time. The one issue she couldn't really overcome was GitHub resources rarely being available. It got much worse when GitHub started aggressively disabling workflows for Trio (Loop too). I first built a one-off system to take care of this for her. It worked well. As I saw others in the community suffering the same issue, I wanted to give back.</p></div></section></main>`;
   return layout("OS-AID Guardian", body, opts.signedIn);
 }
 

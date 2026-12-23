@@ -136,3 +136,15 @@ describe("a repo's admin page", () => {
     expect(html).not.toContain("Why the last build failed");
   });
 });
+
+describe("GH_PAT warning on the admin page", () => {
+  it("says when the person is being shown it, and not otherwise", async () => {
+    const { adminRepo } = await import("../src/admin");
+    for (const [flag, shown] of [[1, true], [0, false]] as const) {
+      const db = makeD1();
+      db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, token_no_workflow) VALUES (9, 'someone/Trio', 5, 'trio', 'protected', 'live', 0, ${flag})`);
+      const html = await (await adminRepo({ DB: db } as unknown as Env, "me@example.com", 9, null))!.text();
+      expect(html.includes("Showing the person the GH_PAT warning")).toBe(shown);
+    }
+  });
+});
