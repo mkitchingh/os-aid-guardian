@@ -8,6 +8,7 @@ import {
   classifyRun,
   hasSchedule,
   daysLeft,
+  expiryWords,
   MANUAL_RETRY_DELAYS_MIN,
   RETRY_DELAYS_MIN,
   recentRun,
@@ -435,7 +436,7 @@ export class Engine {
     s.lastOutcome = "expiry_warning";
     if (already) return;
     s.warned = { uploadAt: s.lastUploadAt, level };
-    this.log("expiry_warning", `The TestFlight build expires in about ${left} days.`);
+    this.log("expiry_warning", `The TestFlight build ${expiryWords(left)}.`);
   }
 
   private async start(s: RepoState, gh: Client, wf: Workflow, branch: string, reason: string, manual = false) {
@@ -565,7 +566,7 @@ export class Engine {
           if (nearExpiry(s, now) && s.autoBuilds !== false) {
             const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
             const left = daysLeft(s.lastUploadAt!, now);
-            this.attention(s, "expiring_retrying", `Someone else was restarting this build, but it still didn't get a Mac and no new attempt started. The app expires in about ${left} days, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
+            this.attention(s, "expiring_retrying", `Someone else was restarting this build, but it still didn't get a Mac and no new attempt started. The app ${expiryWords(left!)}, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
             s.scheduled = { at, setAt: now, auto: true };
             return this.settle(s);
           }
@@ -581,7 +582,7 @@ export class Engine {
           if (nearExpiry(s, now) && s.autoBuilds !== false) {
             const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
             s.run = undefined;
-            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts. The app expires in about ${left} days, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
+            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts. The app ${expiryWords(left!)}, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
             s.scheduled = { at, setAt: now, auto: true };
             return this.settle(s);
           }

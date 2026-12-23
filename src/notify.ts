@@ -3,6 +3,7 @@ import { appByKey } from "./apps";
 import { ERRORS_PAGE } from "./failure";
 import type { GuardianEvent, RepoState } from "./engine";
 import { DAY } from "./time";
+import { expiryWords } from "./decide";
 
 // Alert emails. One email per problem, never a reminder for the same one,
 // except that an expiring app gets a second note when it gets closer.
@@ -193,16 +194,18 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         footer: "You get this every Sunday because you asked for it. You can turn it off on your Guardian page.",
       };
     }
-    case "expiring_retrying":
+    case "expiring_retrying": {
+      const gone = days !== null && days < 0;
       return {
-        subject: `${app} expires soon and GitHub has no Mac free`,
+        subject: gone ? `${app} has expired and GitHub has no Mac free` : `${app} expires soon and GitHub has no Mac free`,
         headline: `Guardian is still trying to build ${app}`,
-        what: `Your ${app} TestFlight build expires around ${expires ?? "soon"}, and GitHub hasn't given the build a Mac after several tries. This is a GitHub problem, not a problem with your setup. Because your app expires soon, Guardian won't wait for the weekly check. It will keep starting new tries, a round every few hours at most, aiming for the hours when GitHub has most often had a Mac free lately, until a build reaches TestFlight.`,
+        what: `${gone ? `Your ${app} TestFlight build expired around ${expires ?? "a few days ago"}` : `Your ${app} TestFlight build expires around ${expires ?? "soon"}`}, and GitHub hasn't given the build a Mac after several tries. This is a GitHub problem, not a problem with your setup. Because your app ${gone ? "has expired" : "expires soon"}, Guardian won't wait for the weekly check. It will keep starting new tries, a round every few hours at most, aiming for the hours when GitHub has most often had a Mac free lately, until a build reaches TestFlight.`,
         todo: [
           "Nothing, unless you'd like to start a build yourself. If you do, try late at night or early morning US time.",
           "You'll get an email when a build reaches TestFlight. You won't get one for each try.",
         ],
       };
+    }
     case "asap_morning": {
       const m = s?.asapMorning;
       const tries = m ? `${m.tries} ${m.tries === 1 ? "time" : "times"}` : "all night";
@@ -257,9 +260,16 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         todo: ["If this was on purpose, you can ignore this.", "Otherwise, check the repo on GitHub."],
       };
     case "expiry_warning":
+      if (days !== null && days < 0)
+        return {
+          subject: `${app} has expired`,
+          headline: `Your ${app} TestFlight build has expired`,
+          what: `No new build of ${repo} has reached TestFlight recently. Your last build stopped working around ${expires ?? "a few days ago"}, so the app may not open until a new build lands.`,
+          todo: ["Open your Guardian page and press Check now.", "If the build fails, the page will say why."],
+        };
       return {
-        subject: `${app} expires in ${days ?? "a few"} days`,
-        headline: `Your ${app} TestFlight build expires in ${days ?? "a few"} days`,
+        subject: `${app} ${days === null ? "expires in a few days" : expiryWords(days)}`,
+        headline: `Your ${app} TestFlight build ${days === null ? "expires in a few days" : expiryWords(days)}`,
         what: `No new build of ${repo} has reached TestFlight recently. Your current build works until about ${expires ?? "soon"}. After that the app stops opening.`,
         todo: ["Open your Guardian page and press Check now.", "If the build fails, the page will say why."],
       };

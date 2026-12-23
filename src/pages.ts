@@ -201,6 +201,14 @@ export function nextMonthlySunday(now: number): number {
   return d.getTime();
 }
 
+// When the app stops opening. Once that has passed, say it stopped.
+function worksUntil(expires: number | null, now: number, unknown: string): string {
+  if (!expires) return `<div><div class="k">App works until about</div><div class="v">${unknown}</div></div>`;
+  const days = Math.floor((expires - now) / DAY);
+  if (days < 0) return `<div><div class="k">App stopped working about</div><div class="v">${t(expires, "date")} (${-days === 1 ? "1 day" : `${-days} days`} ago)</div></div>`;
+  return `<div><div class="k">App works until about</div><div class="v">${t(expires, "date")} (${days === 1 ? "1 day" : `${days} days`})</div></div>`;
+}
+
 export function cardModel(r: RepoRow, now: number) {
   const app = appByKey(r.app)?.name ?? r.app;
   const expires = r.last_upload_at ? r.last_upload_at + 90 * DAY : null;
@@ -290,7 +298,6 @@ function linkify(escaped: string): string {
 export function checkCard(r: RepoRow, now: number): string {
   const app = appByKey(r.app)?.name ?? r.app;
   const expires = r.last_upload_at ? r.last_upload_at + 90 * DAY : null;
-  const daysLeft = expires ? Math.max(0, Math.floor((expires - now) / DAY)) : null;
   let fix: string[] = [];
   try {
     fix = r.failure_fix ? (JSON.parse(r.failure_fix) as string[]) : [];
@@ -332,7 +339,7 @@ export function checkCard(r: RepoRow, now: number): string {
   <p style="margin:12px 0 16px;font-size:17px;color:#3C4450">${text}${run}</p>${steps}${log}${token}
   <div class="facts">
     <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not found"}</div></div>
-    <div><div class="k">App works until about</div><div class="v">${expires ? `${t(expires, "date")} (${daysLeft} days)` : "Not known"}</div></div>
+    ${worksUntil(expires, now, "Not known")}
   </div>
   <div class="protect" style="margin-top:20px;padding:16px;border-radius:12px;background:#EEF4FC">
     <h3 style="margin:0 0 6px;font-size:18px">Want Guardian to keep ${esc(app)} building?</h3>
@@ -364,7 +371,7 @@ function card(r: RepoRow, now: number): string {
   <p style="margin:12px 0 20px;font-size:17px;color:#3C4450">${m.sentence}</p>${noScheduleNote(r, m.app, m.tone)}${r.sync_blocked ? `<p class="note" style="margin:-8px 0 20px;font-size:15px;color:#8A4B00">Your last build didn't pull in ${esc(m.app)}'s updates. Your fork's GH_PAT secret probably needs the workflow permission (at github.com/settings/tokens). After fixing it, press Check now.</p>` : r.token_no_workflow ? `<p class="note" style="margin:-8px 0 20px;font-size:15px;color:#8A4B00">Your fork's GH_PAT secret is missing the workflow permission, so it won't pick up new ${esc(m.app)} versions on its own. At github.com/settings/tokens, open that token, tick workflow and press Update token.</p>` : ""}${activityList(r)}
   <div class="facts">
     <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not known yet"}</div></div>
-    <div><div class="k">App works until about</div><div class="v">${m.expires ? `${t(m.expires, "date")} (${m.daysLeft} days)` : "Not known yet"}</div></div>
+    ${worksUntil(m.expires, now, "Not known yet")}
     <div><div class="k">Next monthly build</div><div class="v">${t(nextMonthlySunday(now), "date")}</div></div>
   </div>
   <div class="btns">${buttons}</div>

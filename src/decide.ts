@@ -87,6 +87,15 @@ export function daysLeft(lastUploadAt: number, now: number): number {
   return Math.floor((lastUploadAt + TESTFLIGHT_DAYS * DAY - now) / DAY);
 }
 
+// "expires in 5 days", "expires tomorrow", "expires today", "expired 4 days ago".
+export function expiryWords(days: number): string {
+  if (days < -1) return `expired ${-days} days ago`;
+  if (days === -1) return "expired yesterday";
+  if (days === 0) return "expires today";
+  if (days === 1) return "expires tomorrow";
+  return `expires in ${days} days`;
+}
+
 // Whether a workflow file starts itself on a schedule. Comments are ignored,
 // so a schedule that has been commented out counts as none.
 export function hasSchedule(source: string): boolean {

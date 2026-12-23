@@ -138,3 +138,14 @@ describe("check page details", () => {
     expect(both).toContain('class="alerts nomail"');
   });
 });
+
+describe("an app that has already expired", () => {
+  it("says when it stopped working, not 0 days", async () => {
+    const now = Date.parse("2026-12-23T15:00:00Z");
+    const row = { repo_id: 1, full_name: "a/LoopWorkspace", app: "loop", status: "attention", mode: "live", last_upload_at: now - 94 * 86400_000, notify_email: "x@example.com", notify_pending: null, auto_builds: 1 } as never;
+    const html = await appsPage("a", [row], null, now, { selfService: true }).text();
+    expect(html).toContain("App stopped working about");
+    expect(html).toContain("4 days ago");
+    expect(html).not.toMatch(/\(0 days\)|-\d+ days/);
+  });
+});
