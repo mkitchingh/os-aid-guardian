@@ -90,7 +90,8 @@ async function sweep(env: Env): Promise<void> {
 // When the rules for check times change, bump this. The sweep then walks every
 // repo once, 100 per run, so each one's timer moves to the new time.
 // 3: also fills in failure causes recorded while build logs couldn't be read.
-const SCHEDULE_VERSION = "3";
+// 4: again, for failures newer rules can now explain.
+const SCHEDULE_VERSION = "4";
 
 async function refreshSchedules(env: Env): Promise<void> {
   const v = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_version'").first<{ value: string }>();

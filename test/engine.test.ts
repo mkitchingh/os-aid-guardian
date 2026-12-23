@@ -6,6 +6,7 @@ import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../sr
 import { DAY, MINUTE } from "../src/time";
 import { job, run } from "./decide.test";
 import { MANUAL_RETRY_DELAYS_MIN, RETRY_DELAYS_MIN } from "../src/decide";
+import { RULES_VERSION } from "../src/failure";
 
 const utc = (s: string) => Date.parse(s + "Z");
 const trio = APPS.find((a) => a.key === "trio")!;
@@ -791,7 +792,7 @@ describe("the first look when a repo is added", () => {
 
     // Only tried once, even if the log can't be read.
     gh.logs.clear();
-    const again = { ...before, failure: { ...before.failure!, reread: true } };
+    const again = { ...before, failure: { ...before.failure!, reread: RULES_VERSION } };
     e = engine();
     s = await e.wake(again, "alarm");
     expect(s.failure?.cause).toBeNull();
@@ -807,6 +808,27 @@ describe("the first look when a repo is added", () => {
     expect(s.phase).toBe("following");
     expect(s.tokenNoWorkflow).toBe(true);
     expect(gh.mutations()).toEqual([]);
+  });
+
+  it("reads a failure again when newer rules might explain it, but only once per rules version", async () => {
+    now = utc("2026-12-23T05:00:00");
+    gh.runs = [appGroupFailure(703, "2026-12-20T00:45:00Z")];
+    const old = state("live", {
+      phase: "attention",
+      lastOutcome: "build_failed",
+      nextAt: now + 3 * DAY,
+      // Read tonight under the earlier rules: an excerpt but no cause.
+      failure: { job: "Build", step: "Fastlane Build & Archive", cause: null, fix: [], excerpt: "ERROR:  exit 1", runUrl: "https://gh/runs/703", reread: true },
+    });
+    let e = engine();
+    const s = await e.fillCause(old);
+    expect(s.failure?.cause).toMatch(/App Group/);
+    expect(s.failure?.reread).toBe(RULES_VERSION);
+    // Already read under the current rules: left alone.
+    const current = { ...old, failure: { ...old.failure!, reread: RULES_VERSION } };
+    e = engine();
+    expect(await e.fillCause(current)).toEqual(current);
+    expect(e.events).toEqual([]);
   });
 
   it("fills in a missing cause without running a check or changing anything on GitHub", async () => {

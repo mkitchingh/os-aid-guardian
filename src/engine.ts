@@ -14,7 +14,7 @@ import {
   type ForkSettings,
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
-import { explainFailure, failedStep, failureSummary, type Failure } from "./failure";
+import { explainFailure, failedStep, failureSummary, RULES_VERSION, type Failure } from "./failure";
 import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, lastWeekly, MINUTE, nextWeekly, repoOffsetMinutes, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
@@ -40,7 +40,7 @@ export interface TrackedRun {
 // Error lines from the whole log come first, then the last part of the log.
 export function errorsFirst(log: string): string {
   const lines = log.split("\n");
-  const errors = lines.filter((l) => /##\[error\]|::error|\u274C|\[!\]/.test(l));
+  const errors = lines.filter((l) => /##\[error\]|::error|\u274C|\[!\]|CONFLICT \(content\)/.test(l));
   return [...errors, ...lines.slice(-600)].join("\n");
 }
 
@@ -81,7 +81,7 @@ export interface RepoState {
   // Set by the first look when a build is already running but an earlier build
   // that got a Mac failed for a real reason: one heads-up email with the fix.
   headsUp?: { at: number };
-  failure?: Failure & { runUrl: string; reread?: boolean }; // why the last build failed, for the alert email
+  failure?: Failure & { runUrl: string; reread?: number | boolean }; // reread: the RULES_VERSION that last read the log // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
@@ -513,9 +513,9 @@ export class Engine {
   // say what went wrong.
   private async fillMissingCause(s: RepoState, app: AppConfig, gh: Client) {
     const f = s.failure;
-    if (s.phase !== "attention" || s.lastOutcome !== "build_failed" || !f || f.cause || f.excerpt || f.reread) return;
+    if (s.phase !== "attention" || s.lastOutcome !== "build_failed" || !f || f.cause || f.reread === RULES_VERSION) return;
     const id = Number(/\/runs\/(\d+)/.exec(f.runUrl)?.[1]);
-    f.reread = true;
+    f.reread = RULES_VERSION;
     if (!id) return;
     try {
       const run = await gh.getRun(s.fullName, id);
@@ -525,7 +525,7 @@ export class Engine {
       const log = await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null);
       if (!log) return;
       const next = explainFailure(where.job.name, pointedStep(log) ?? where.step ?? null, log, where.job.conclusion ?? run.conclusion ?? "failure");
-      s.failure = { ...next, runUrl: f.runUrl, reread: true };
+      s.failure = { ...next, runUrl: f.runUrl, reread: RULES_VERSION };
       if (next.cause) this.log("cause_found", `Found why the last build failed: ${failureSummary(next)}`, f.runUrl);
     } catch {
       // Leave it as it was.
