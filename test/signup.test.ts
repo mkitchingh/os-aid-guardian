@@ -90,6 +90,37 @@ describe("email at signup", () => {
     expect(later).toContain("No alert email set.");
   });
 
+  it("after the install: the public GitHub email becomes the alert address by default, and the page says so", async () => {
+    const withEmail = `${SESSION_COOKIE}=${await seal(await sessionKey(pem), { uid: 1, login: "a", email: "kid@example.com", repos: [5], exp: Date.now() + 3600_000 })}`;
+    const page = await (await call("/apps?welcome=0", { headers: { cookie: withEmail } })).text();
+    expect(page).toContain("Alerts will go to <strong>kid@example.com</strong>");
+    expect(page).toContain("Cloudflare, which runs Guardian, just sent that address a one-time link");
+    expect(page).toContain("Don't email me");
+    expect(cfPosts).toEqual(["kid@example.com"]);
+    expect((await notify()).notify_pending).toBe("kid@example.com");
+    // A second visit doesn't add it again, and shows the normal page.
+    const again = await (await call("/apps?welcome=1", { headers: { cookie: withEmail } })).text();
+    expect(again).not.toContain("You're set up</h1>");
+    expect(cfPosts).toEqual(["kid@example.com"]);
+    // Opting out clears it.
+    await call("/apps/alerts/remove", { method: "POST", headers: { origin: ORIGIN, cookie: withEmail } });
+    expect(await notify()).toEqual({ notify_email: null, notify_pending: null });
+  });
+
+  it("after the install with no public GitHub email: asks, as before", async () => {
+    const page = await (await call("/apps?welcome=0", { headers: { cookie: await session() } })).text();
+    expect(page).toContain("One last step");
+    expect(cfPosts).toEqual([]);
+  });
+
+  it("after the install: unticked saves nothing and sends nothing", async () => {
+    const res = await call("/apps/alerts", { method: "POST", headers: { origin: ORIGIN, cookie: await session() }, body: new URLSearchParams({ step: "1", email: "kid@example.com" }) });
+    expect(res.status).toBe(303);
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("No alert email for now");
+    expect(cfPosts).toEqual([]);
+    expect(await notify()).toEqual({ notify_email: null, notify_pending: null });
+  });
+
   it("skips the step when the repo already has an address", async () => {
     await db.prepare("UPDATE repos SET notify_email = 'old@example.com' WHERE repo_id = 5").run();
     const page = await (await call("/apps?welcome=1", { headers: { cookie: await session() } })).text();

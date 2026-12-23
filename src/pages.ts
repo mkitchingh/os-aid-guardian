@@ -400,8 +400,19 @@ function weeklyNoteForm(rows: RepoRow[]): string {
     : `<form method="post" action="/apps/alerts/weekly-on" class="note" style="margin:12px 0 0;font-size:15px;color:#3C4450">Want a short note every Sunday saying all is well, even when nothing's wrong? <button class="link">Turn on</button></form>`;
 }
 
+// The alert email field. With prefill, the public email from their GitHub profile
+// is filled in: they can change it, or not save it.
+function emailField(prefill?: string): string {
+  return `<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email"${prefill ? ` value="${esc(prefill)}"` : ""}>`;
+}
+function emailHint(prefill?: string): string {
+  return prefill
+    ? `<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else, or leave this step if you don't want alert emails. After you press Save, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>`
+    : `<p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>`;
+}
+
 // Where alerts go, and a way to change it. Applies to all of this person's apps.
-function alertsBlock(rows: RepoRow[], selfService: boolean): string {
+function alertsBlock(rows: RepoRow[], selfService: boolean, prefill?: string): string {
   // Only checking: nothing to alert about yet. They're asked when they turn on protection.
   if (!rows.length || rows.every((r) => r.check_only)) return "";
   if (!selfService) return `<p class="muted" style="margin:0 0 28px">${alertLine(rows)}</p>`;
@@ -420,10 +431,10 @@ function alertsBlock(rows: RepoRow[], selfService: boolean): string {
   return `<section class="alerts${noEmail ? " nomail" : ""}"${noEmail ? ' role="alert"' : ""}><p style="margin:0">${current}</p>${wait}
 <details${emails.length || pending.length ? "" : " open"} class="sched" style="margin-top:12px"><summary>${emails.length || pending.length ? "Use a different email" : "Add alert email"}</summary>
 <form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
-<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
+${emailField(noEmail ? prefill : undefined)}
 <button class="primary">Save</button></form>
-<p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>
-${emails.length ? `<form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f"><button>Turn off alert emails</button></form>` : ""}
+${emailHint(noEmail ? prefill : undefined)}
+${emails.length || pending.length ? `<form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f"><button>Turn off alert emails</button></form>` : ""}
 </details>${emails.length ? weeklyNoteForm(rows) : ""}</section>`;
 }
 
@@ -448,6 +459,7 @@ export interface AppsOptions {
   welcome?: number | null; // just installed: how many times the page has refreshed waiting for repos
   waiting?: WaitingRow[]; // repos still being looked at, or waiting for the operator
   denied?: WaitingRow[]; // repos the operator turned down
+  prefill?: string; // public GitHub email to fill in when no alert address is set
 }
 
 export function appsPage(login: string, rows: RepoRow[], notice: string | null, now = Date.now(), o: AppsOptions = {}): Response {
@@ -475,7 +487,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
   const body = `${refresh}<main class="wrap" style="padding-top:24px">
 <h1 style="margin:0 0 8px;font-size:34px">Your apps</h1>
 ${welcome}
-${alertsBlock(rows, Boolean(o.selfService))}
+${alertsBlock(rows, Boolean(o.selfService), o.prefill)}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}${deniedHtml}</div>
 ${rows.length ? `<p class="muted" style="margin:40px 0 0;font-size:15px">Have a fork in another account or organization? <a href="${INSTALL_URL}">Add it on GitHub</a>.</p>` : ""}
@@ -505,20 +517,53 @@ ${error ? `<p class="notice">${esc(error)}</p>` : ""}
   return layout("Set up · OS-AID Guardian", body, null);
 }
 
+// Right after the install, when their public GitHub email was set as the alert
+// address by default. They can turn it off or use another address.
+export function alertsDefaultedPage(login: string, apps: number, email: string): Response {
+  const body = `<main class="wrap" style="padding-top:24px;max-width:640px">
+<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script>
+<h1 style="margin:0 0 12px;font-size:34px">You're set up</h1>
+<p style="margin:0 0 20px">Guardian is now protecting ${apps === 1 ? "your app" : `your ${apps} apps`}.</p>
+<section class="alerts">
+<p style="margin:0">Alerts will go to <strong>${esc(email)}</strong>, the public email on your GitHub profile. Guardian emails you when a build fails, when your app is about to expire, or when it had to start a build for you.</p>
+<p style="margin:12px 0 0"><strong>Cloudflare, which runs Guardian, just sent that address a one-time link to confirm it.</strong> Click the link to turn on alerts (check spam too). Until you do, Guardian can't email you.</p>
+<form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f" style="margin-top:16px"><button>Don't email me</button></form>
+<details class="sched" style="margin-top:12px"><summary>Use a different email</summary>
+<form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
+${emailField()}
+<button class="primary">Save</button></form>
+${emailHint()}
+</details>
+</section>
+<p style="margin:20px 0 0"><a class="btn primary" href="/apps">Continue to my apps</a></p>
+</main>`;
+  return layout("You're set up · OS-AID Guardian", body, login);
+}
+
 // Right after the install, for someone who didn't give an address before it.
-export function emailStepPage(login: string, apps: number): Response {
+export function emailStepPage(login: string, apps: number, prefill?: string): Response {
   const body = `<main class="wrap" style="padding-top:24px;max-width:640px">
 <script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script>
 <h1 style="margin:0 0 12px;font-size:34px">One last step</h1>
 <p style="margin:0 0 8px">Guardian is now protecting ${apps === 1 ? "your app" : `your ${apps} apps`}. Where should it email you?</p>
 <p style="margin:0 0 20px">${WHY_EMAIL}</p>
 <section class="alerts">
-<form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
-<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
+${
+  prefill
+    ? `<form method="post" action="/apps/alerts" data-busy="Saving...">
+<input type="hidden" name="step" value="1">
+<input type="email" name="email" autocomplete="email" placeholder="you@example.com" aria-label="Alert email" value="${esc(prefill)}" style="width:100%">
+<label style="display:flex;gap:10px;align-items:flex-start;margin:14px 0 0;font-size:16px"><input type="checkbox" name="alerts" checked style="margin-top:4px;width:18px;height:18px"> <span>Email me at this address when something needs me</span></label>
+<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. Untick the box if you don't want alert emails. When you press Continue with the box ticked, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>
+<button class="primary" style="margin-top:12px">Continue</button></form>
+</section>`
+    : `<form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
+${emailField()}
 <button class="primary">Save</button></form>
-<p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>
+${emailHint()}
 </section>
-<p class="muted" style="font-size:15px"><a href="/apps">Skip for now</a></p>
+<p class="muted" style="font-size:15px"><a href="/apps">Skip for now</a></p>`
+}
 </main>`;
   return layout("One last step · OS-AID Guardian", body, login);
 }
