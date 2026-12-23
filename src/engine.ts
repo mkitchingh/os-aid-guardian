@@ -51,6 +51,8 @@ export function errorsFirst(log: string): string {
 const FIXED_BY_A_BUILD = new Set(["build_failed", "runner_retries_exhausted", "expiry_warning", "stuck", "dispatch_unconfirmed"]);
 
 export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
+// 2: the warning only counts when the job printed it, not its script.
+export const TOKEN_RULES = 2;
 
 export interface JustBuilt {
   at: number;
@@ -100,6 +102,7 @@ export interface RepoState {
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
   tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
+  tokenReread?: number; // TOKEN_RULES the GH_PAT warning was last re-checked with
   lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
   weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
   weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
@@ -617,7 +620,9 @@ export class Engine {
     const app = appByKey(s.appKey);
     if (!app || s.paused) return s;
     try {
-      await this.fillMissingCause(s, app, await this.deps.client(s.installationId));
+      const gh = await this.deps.client(s.installationId);
+      await this.fillMissingCause(s, app, gh);
+      await this.recheckToken(s, app, gh);
     } catch {
       return input;
     }
@@ -644,6 +649,26 @@ export class Engine {
       const next = explainFailure(where.job.name, pointedStep(log) ?? where.step ?? null, log, where.job.conclusion ?? run.conclusion ?? "failure");
       s.failure = { ...next, runUrl: f.runUrl, reread: RULES_VERSION };
       if (next.cause && next.cause !== f.cause) this.log("cause_found", `Found why the last build failed: ${failureSummary(next)}`, f.runUrl);
+    } catch {
+      // Leave it as it was.
+    }
+  }
+
+  // A GH_PAT warning set by older rules may be wrong. Read the newest build's
+  // Check status log once more. Nothing is sent from here.
+  private async recheckToken(s: RepoState, app: AppConfig, gh: Client) {
+    if (!s.tokenNoWorkflow || s.tokenReread === TOKEN_RULES) return;
+    s.tokenReread = TOKEN_RULES;
+    try {
+      const repo = await gh.getRepo(s.fullName);
+      const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+      for (const run of await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)) {
+        const jobs = await gh.listJobs(s.fullName, run.id);
+        if (jobs.some((j) => /^check status/i.test(j.name.trim()) && j.conclusion === "success")) {
+          await this.checkToken(s, jobs, gh);
+          return;
+        }
+      }
     } catch {
       // Leave it as it was.
     }
@@ -790,7 +815,9 @@ export class Engine {
     try {
       const log = await gh.jobLogTail(s.fullName, job.id);
       const before = Boolean(s.tokenNoWorkflow);
-      s.tokenNoWorkflow = TOKEN_NO_WORKFLOW.test(log);
+      // The job prints its own script first, and that script contains this
+      // sentence as one of its messages. Only what the job printed counts.
+      s.tokenNoWorkflow = TOKEN_NO_WORKFLOW.test(withoutScripts(log));
       if (s.tokenNoWorkflow && !before) this.log("token_no_workflow", "The build log says your GH_PAT secret has the repo permission but not workflow, so your fork won't pick up updates on its own.");
     } catch {
       // Can't tell; leave it as it was.

@@ -310,7 +310,7 @@ export class RepoGuardian extends DurableObject<Env> {
       // Also fill in a failure cause that couldn't be read when it was recorded.
       const engine = this.engine();
       const next = await engine.fillCause(s);
-      if (moved || engine.events.length || next.failure?.reread !== s.failure?.reread) await this.persist(next, engine.events);
+      if (moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread) await this.persist(next, engine.events);
     });
   }
 
