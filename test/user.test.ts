@@ -108,3 +108,27 @@ describe("app cards", () => {
     expect(DAY).toBe(86_400_000);
   });
 });
+
+describe("sign-in keeps the public profile email", () => {
+  const signIn = async (email: string | null) => {
+    const { makeD1 } = await import("./d1-shim");
+    const env = { GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", DB: makeD1() } as unknown as Env;
+    const state = await seal(await sessionKey(pem, "guardian-oauth-v1"), { n: "good", exp: Date.now() + 60_000 });
+    const req = new Request("https://g.example/auth/callback?code=c&state=good", { headers: { cookie: `${STATE_COOKIE}=${state}` } });
+    const f = (async (url: string) => {
+      if (url.includes("/login/oauth/access_token")) return Response.json({ access_token: "t" });
+      if (url.endsWith("/user")) return Response.json({ id: 7, login: "a", email });
+      if (url.includes("/user/installations")) return Response.json({ installations: [] });
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const res = await finishSignIn(env, req, new URL(req.url), f);
+    const set = res.headers.getSetCookie().find((c) => c.startsWith(`${SESSION_COOKIE}=`))!;
+    return unseal<{ email?: string }>(await sessionKey(pem), (set.split(";")[0] ?? "").slice(SESSION_COOKIE.length + 1));
+  };
+  it("keeps it, tidied, when the profile shows one", async () => {
+    expect((await signIn(" Kid@Example.com "))?.email).toBe("kid@example.com");
+  });
+  it("keeps nothing when the profile shows none", async () => {
+    expect((await signIn(null))?.email).toBeUndefined();
+  });
+});

@@ -175,3 +175,24 @@ describe("why I built this tool", () => {
     expect(h).toContain("I wanted to give back.");
   });
 });
+
+describe("alert email filled in from the GitHub profile", () => {
+  const row = (extra: object = {}) => ({ repo_id: 1, full_name: "a/Trio", app: "trio", status: "protected", mode: "live", last_upload_at: null, auto_builds: 1, ...extra }) as never;
+  it("fills it in on the apps page and says Cloudflare will send a link", async () => {
+    const html = await appsPage("a", [row()], null, Date.now(), { selfService: true, prefill: "kid@example.com" }).text();
+    expect(html).toContain('value="kid@example.com"');
+    expect(html).toContain("public email from your GitHub profile");
+    expect(html).toContain("Cloudflare, which runs Guardian, will email that address a one-time link");
+  });
+  it("leaves it out once they have an address", async () => {
+    const html = await appsPage("a", [row({ notify_email: "me@example.com" })], null, Date.now(), { selfService: true, prefill: "kid@example.com" }).text();
+    expect(html).not.toContain('value="kid@example.com"');
+  });
+  it("fills it in on the step right after installing, with Skip still there", async () => {
+    const { emailStepPage } = await import("../src/pages");
+    const html = await emailStepPage("a", 1, "kid@example.com").text();
+    expect(html).toContain('value="kid@example.com"');
+    expect(html).toContain("Skip for now");
+    expect(await emailStepPage("a", 1).text()).not.toContain("value=");
+  });
+});

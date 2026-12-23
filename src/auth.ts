@@ -1,3 +1,4 @@
+import { normalizeEmail } from "./alerts";
 import type { Env } from "./guardian";
 import { cookie, readCookie, seal, sessionKey, SESSION_COOKIE, SESSION_HOURS, STATE_COOKIE, unseal, type Session } from "./session";
 
@@ -85,7 +86,8 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
 
   const userRes = await fetcher(`${GH_API}/user`, { headers: ghHeaders(tok.access_token) });
   if (!userRes.ok) return fail("github");
-  const user = (await userRes.json()) as { id: number; login: string };
+  // email is only the address they chose to show on their public GitHub profile.
+  const user = (await userRes.json()) as { id: number; login: string; email?: string | null };
   const reachable = await accessibleRepoIds(tok.access_token, fetcher);
   // Keep only repos Guardian protects, so the cookie stays small.
   const enrolled = new Set(
@@ -137,7 +139,8 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
     await Promise.race([looks, new Promise((r) => setTimeout(r, 5000))]);
   }
 
-  const session: Session = { uid: user.id, login: user.login, repos, waiting, exp: Date.now() + SESSION_HOURS * 3600_000 };
+  const email = user.email ? normalizeEmail(user.email) : null;
+  const session: Session = { uid: user.id, login: user.login, ...(email ? { email } : {}), repos, waiting, exp: Date.now() + SESSION_HOURS * 3600_000 };
   const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);
   const headers = new Headers({ location: saved.w !== undefined ? `/apps?welcome=${saved.w}` : "/apps" });
   headers.append("set-cookie", cookie(SESSION_COOKIE, await seal(key, session), SESSION_HOURS * 3600));

@@ -5,6 +5,7 @@
 export interface Session {
   uid: number; // GitHub user id
   login: string;
+  email?: string; // the public email on their GitHub profile, if they show one
   repos: number[]; // repo ids this user can see through the App, checked at sign-in
   waiting?: number[]; // their repos still being looked at, waiting for approval, or turned down
   exp: number; // epoch ms

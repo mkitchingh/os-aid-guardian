@@ -317,12 +317,13 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     }
     // Just installed and no address yet: ask for one before anything else.
     // Someone who only came to check is asked when they turn on protection.
-    if (cf && w !== null && rows.length && noAddress && !given && !checking) return emailStepPage(session.login, rows.length);
+    if (cf && w !== null && rows.length && noAddress && !given && !checking) return emailStepPage(session.login, rows.length, session.email);
     const page = appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
       selfService: Boolean(cf),
       welcome: w !== null && /^\d$/.test(w) ? Number(w) : null,
       waiting,
       denied,
+      prefill: session.email,
     });
     if (checking && rows.length) page.headers.append("set-cookie", cookie(CHECK_COOKIE, "", 0));
     return page;
