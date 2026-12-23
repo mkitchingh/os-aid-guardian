@@ -117,3 +117,24 @@ describe("the home page", () => {
     expect(h).not.toContain("\u2014");
   });
 });
+
+describe("check page details", () => {
+  const now = Date.parse("2026-12-23T15:00:00Z");
+  const row = { repo_id: 3, full_name: "v/Trio", app: "trio", mode: "live", check_only: 1, notify_email: null, notify_pending: null, last_upload_at: now - 28 * 86400_000, status: "attention", last_outcome: "build_failed", failure_cause: "x", failure_fix: JSON.stringify(["Read https://github.com/nightscout/Trio/blob/main/fastlane/testflight.md#app-group, then save.", "Run the build action again."]), failure_excerpt: "Assign the Trio App Group to these identifiers: Trio Watch Complication" };
+
+  it("shows the error line the steps refer to, and makes links clickable", async () => {
+    const h = await appsPage("v", [row as never], null, now, { selfService: true }).text();
+    expect(h).toContain("From the build log:");
+    expect(h).toContain("Assign the Trio App Group to these identifiers: Trio Watch Complication");
+    expect(h).toContain('<a href="https://github.com/nightscout/Trio/blob/main/fastlane/testflight.md#app-group" target="_blank" rel="noopener">');
+    expect(h).toContain("#app-group</a>, then save."); // the comma stays outside the link
+  });
+
+  it("no alert-email warning while everything is only being checked", async () => {
+    const h = await appsPage("v", [row as never], null, now, { selfService: true }).text();
+    expect(h).not.toContain('class="alerts nomail"');
+    // Once one of their apps is protected, the warning is back.
+    const both = await appsPage("v", [row as never, { ...row, repo_id: 4, full_name: "v/Loop", app: "loop", check_only: 0, status: "protected", last_outcome: "built" } as never], null, now, { selfService: true }).text();
+    expect(both).toContain('class="alerts nomail"');
+  });
+});

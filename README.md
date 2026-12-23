@@ -35,7 +35,7 @@ Forks of other apps have to be reviewed before Guardian does anything with them.
 
 You don't need a terminal or anything installed. It all happens on GitHub and the Guardian website.
 
-<p align="center"><img src="docs/images/home.png" alt="The Guardian home page with a Set up with GitHub button." width="800"></p>
+<p align="center"><img src="docs/images/home.png" alt="The Guardian home page with Check why my build failed and Protect my app buttons." width="800"></p>
 
 ## What Guardian does every week
 

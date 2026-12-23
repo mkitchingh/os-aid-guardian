@@ -171,6 +171,7 @@ export interface RepoRow {
   asap_nights?: number | null; // nights that ended without a Mac
   check_only?: number | null; // 1: signed up to check; Guardian changes nothing until they turn on protection
   failure_fix?: string | null; // JSON: steps to fix the last failed build
+  failure_excerpt?: string | null; // the error line from that build's log
   enrolled_at?: number | null;
   last_no_mac?: number | null; // the latest finished build never got a Mac
   activity?: { at: number; detail: string; run_url: string | null }[];
@@ -279,6 +280,11 @@ function noScheduleNote(r: RepoRow, app: string, tone: string): string {
   return `<form method="post" action="/apps/${r.repo_id}/${path}" class="note" style="margin:-8px 0 20px;font-size:15px;color:#3C4450">${text} <button class="link">${label}</button></form>`;
 }
 
+// Makes the https links in already-escaped text clickable.
+function linkify(escaped: string): string {
+  return escaped.replace(/https:\/\/[^\s<]+[^\s<.,;:)]/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+}
+
 // A repo signed up through "Check why my build failed": what Guardian found,
 // then the offer to turn on protection. Nothing here changes anything on GitHub.
 export function checkCard(r: RepoRow, now: number): string {
@@ -315,14 +321,15 @@ export function checkCard(r: RepoRow, now: number): string {
     text = expires ? `Nothing looks wrong. The build on TestFlight works until about ${t(expires, "date")}.` : "Nothing looks wrong.";
     warn = false;
   }
-  const steps = fix.length ? `<ol style="margin:0 0 16px;padding-left:22px;font-size:16px;line-height:1.6">${fix.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
+  const steps = fix.length ? `<ol style="margin:0 0 16px;padding-left:22px;font-size:16px;line-height:1.6">${fix.map((x) => `<li>${linkify(esc(x))}</li>`).join("")}</ol>` : "";
+  const log = r.failure_excerpt && fix.length ? `<p class="muted" style="margin:0 0 6px;font-size:14px">From the build log:</p><pre style="margin:0 0 16px;white-space:pre-wrap;word-break:break-word;font-size:13px;background:#F3F5F8;border-radius:8px;padding:10px 12px">${esc(r.failure_excerpt)}</pre>` : "";
   const token = r.token_no_workflow
     ? `<p class="note" style="margin:0 0 16px;font-size:15px;color:#8A4B00">Also: your fork's GH_PAT secret is missing the workflow permission, so it won't pick up new ${esc(app)} versions on its own. At github.com/settings/tokens, open that token, tick workflow and press Update token.</p>`
     : "";
   const run = r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "";
   return `<article class="card${warn ? " warn" : ""}">
   <div class="row"><h2 style="margin:0;font-size:22px">${esc(headline)}</h2><span class="muted" style="font-size:14px">${esc(r.full_name)}</span></div>
-  <p style="margin:12px 0 16px;font-size:17px;color:#3C4450">${text}${run}</p>${steps}${token}
+  <p style="margin:12px 0 16px;font-size:17px;color:#3C4450">${text}${run}</p>${steps}${log}${token}
   <div class="facts">
     <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not found"}</div></div>
     <div><div class="k">App works until about</div><div class="v">${expires ? `${t(expires, "date")} (${daysLeft} days)` : "Not known"}</div></div>
@@ -382,7 +389,8 @@ function weeklyNoteForm(rows: RepoRow[]): string {
 
 // Where alerts go, and a way to change it. Applies to all of this person's apps.
 function alertsBlock(rows: RepoRow[], selfService: boolean): string {
-  if (!rows.length) return "";
+  // Only checking: nothing to alert about yet. They're asked when they turn on protection.
+  if (!rows.length || rows.every((r) => r.check_only)) return "";
   if (!selfService) return `<p class="muted" style="margin:0 0 28px">${alertLine(rows)}</p>`;
   const emails = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
   const pending = [...new Set(rows.map((r) => r.notify_pending).filter((e): e is string => Boolean(e)))];
