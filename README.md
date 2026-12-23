@@ -6,7 +6,7 @@ It works with your own fork of **Trio**, **Loop** or **LoopFollow** that you bui
 
 **Website:** [guardian.mkitchin.com](https://guardian.mkitchin.com)
 
-<p align="center"><img src="docs/images/apps.png" alt="The Your apps page, with a card for each app showing its status, the last TestFlight build, when the app expires, and buttons to check now, pause, or schedule a build." width="800"></p>
+<p align="center"><img src="docs/images/apps.png" alt="The Your apps page, with a card for each app showing its status, the last TestFlight build, when the app expires, and buttons to check now, pause, or build as soon as possible." width="800"></p>
 
 ## Why it exists
 
@@ -67,16 +67,16 @@ Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to
 - **Three dates**: your last TestFlight build, about when that build expires (TestFlight builds last 90 days), and your next monthly build.
 - **Check now**, which runs Guardian's check immediately. After a failed build, this button says **I fixed it, try again**.
 - **Pause**, which stops Guardian for that app until you press **Resume**.
-- **Schedule a build**, which starts a build at a time you choose (see below).
+- **Build as soon as possible**, for when you need a build (see below).
 
-### Schedule a build
+### Build as soon as possible
 
-Manual builds often fail because GitHub can't find a free Mac. With **Schedule a build** you pick a time, Guardian starts the build then, and it keeps retrying if no Mac is free:
+Manual builds often fail because GitHub can't find a free Mac. Press **Build as soon as possible** and Guardian takes it from there:
 
-- The time is filled in with the next quiet period. GitHub's Macs are usually least busy early in the morning UTC (about 10 PM to 6 AM US Eastern) and on weekends.
-- If no Mac picks up the build, Guardian retries 8 times over about 4 hours (after 10, 15, 20, 30, 30, 45, 60 and 60 minutes). That's more retries than the weekly check gets.
-- Times on the hour or half hour are moved 7 minutes later, when fewer other scheduled jobs start.
-- You can schedule one build per app, up to two weeks ahead, and cancel it. If a build reached TestFlight in the 6 hours before, Guardian skips it.
+- Guardian tries when GitHub is most likely to have a Mac free: overnight US time, from about 10 PM to 7 AM US Central. If you press it during those hours, the first try starts right away. Otherwise it starts that night.
+- Tries run one after another. When a try doesn't get a Mac, the next one starts 5 minutes later, all night.
+- If the build doesn't land by morning, you get one email saying so, and Guardian tries again the next night, every night, until it lands.
+- It stops when a build reaches TestFlight (even one you started yourself), when a build gets a Mac and fails for a real reason (the alert email tells you what to fix), when you press **Stop trying**, or after 14 nights.
 
 Guardian also records how long each build waited for a Mac. It keeps only the hour, the weekday and the wait time, not which repo it was.
 
@@ -153,7 +153,7 @@ If you've turned off automatic updates or monthly builds in your fork, Guardian 
 | `SCHEDULED_BUILD` | `false` | Does not start the monthly build. |
 | `SCHEDULED_SYNC` | `false` | Does not build just because the main project has updates. |
 
-If they aren't set (the normal setup), Guardian works as described above. A build you start yourself, on GitHub or with **Schedule a build**, always runs regardless of these.
+If they aren't set (the normal setup), Guardian works as described above. A build you start yourself, on GitHub or with **Build as soon as possible**, always runs regardless of these.
 
 ## Privacy and access
 
@@ -196,7 +196,7 @@ The rest of this page covers how Guardian works and how to run your own copy. No
 
 Guardian runs entirely on the Cloudflare Workers free plan.
 
-- **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm for its weekly check, a scheduled build, or a follow-up while a build runs. There's no central loop that can fall behind.
+- **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm for its weekly check, the next try of a build someone asked for, or a follow-up while a build runs. There's no central loop that can fall behind.
 - **D1** keeps a directory of repos, an event log, and the runner wait times.
 - **Enrollment follows GitHub's install events.** The App's webhook tells Guardian when someone installs it or adds or removes a repo. Each new repo is checked once: a Trio, Loop or LoopFollow fork is protected right away, a fork of something else that has a Trio, Loop or LoopFollow build workflow (a variant of one of the apps) waits for the operator to approve it, and anything else is ignored. Large installs are processed a few repos at a time so no single request runs long. The operator gets an email for each new protected repo and each repo waiting for approval.
 - **An hourly cron sweep** is a backup. It finishes any repos still waiting to be checked, goes through a couple of installations each hour to catch missed webhooks or removed repos, and wakes any repo whose alarm is overdue. Normally each repo runs on its own timer.
@@ -219,7 +219,7 @@ Each repo's check is offset by 0 to 10 minutes (always the same for that repo) s
 - For a fork with no schedule, the monthly build is skipped if a build reached TestFlight in the last 6 days.
 - A run counts as built only when its `Build` job succeeded.
 - When a build fails, Guardian downloads only the last 256 KB of the failed job's log to find the reason. Nothing from the log is stored except the one error line.
-- "Never got a runner" means every failed job is a macOS job with no runner and no steps. The "Explain a missing runner" job in newer Trio and Loop versions is ignored here, since it fails on purpose when the build gets no Mac. Only that is retried, with `rerun-failed-jobs`: 3 times for the weekly check, 8 times for a scheduled build.
+- "Never got a runner" means every failed job is a macOS job with no runner and no steps. The "Explain a missing runner" job in newer Trio and Loop versions is ignored here, since it fails on purpose when the build gets no Mac. Only that is retried, with `rerun-failed-jobs`: 3 times for the weekly check, 8 times for an app close to expiring, and all night for a build someone asked for.
 - A dispatch is sent once. If the new run cannot be found afterwards, Guardian raises an alert instead of sending a second one.
 - A run still going after 10 hours is flagged as stuck.
 - Lost access (401, 403, 404) is flagged and rechecked every 6 hours.
@@ -245,7 +245,7 @@ Every action is logged as an event with a link to the run.
 
 | Path | What it is |
 |---|---|
-| `src/engine.ts` | The per-repo decision engine: weekly check, scheduled builds, following runs, retries. No I/O of its own. |
+| `src/engine.ts` | The per-repo decision engine: weekly check, builds someone asked for, following runs, retries. No I/O of its own. |
 | `src/decide.ts` | Pure rules: classifying a run, whether a build is due, retry timings. |
 | `src/guardian.ts` | The `RepoGuardian` Durable Object: timers, storage, alert emails. |
 | `src/index.ts` | The Worker: pages, sign-in, admin, status, the webhook and the hourly sweep. |
