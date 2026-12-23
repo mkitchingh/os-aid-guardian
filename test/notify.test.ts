@@ -95,7 +95,9 @@ describe("email content", () => {
       lastUploadAt: at,
       justBuilt: { at, runUrl: "https://github.com/x/Trio/actions/runs/29", reason: "monthly", attempts: 3, reenabled: 2, manual: false },
     });
-    expect(planEmail(s, null, at)).toEqual({ send: { key: `built:${at}`, kind: "built_by_guardian" }, emailed: null });
+    expect(planEmail(s, null, at)).toEqual({ send: { key: `built:${at}`, kind: "built_by_guardian" }, emailed: `built:${at}` });
+    // Asked again, as when a sign-in look ran days later with the flag still set: no second email.
+    expect(planEmail(s, `built:${at}`, at + 3 * 86400_000).send).toBeNull();
     const m = renderEmail("built_by_guardian", s, at);
     expect(m.subject).toBe("Trio: Guardian started your build and it reached TestFlight");
     expect(m.text).toContain("Your build workflow was turned off on GitHub, so Guardian turned it back on. Guardian started the build because it's the monthly build week.");

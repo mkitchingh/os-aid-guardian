@@ -14,6 +14,9 @@ export const FROM = { email: "guardian@notify.mkitchin.com", name: "OS-AID Guard
 
 const HEALTHY = new Set(["not_due", "built", "building", "would_dispatch", "enrolled"]);
 
+// How long a note about something that just happened stays worth sending.
+export const STALE_NOTE = 12 * 60 * 60_000;
+
 export interface EmailPlan {
   key: string; // what this email is about; the same key is never sent twice in a row
   kind: string;
@@ -27,9 +30,14 @@ function daysLeft(s: RepoState, now: number): number | null {
 // email sent for this repo, or null.
 export function planEmail(next: RepoState, emailed: string | null, now: number): { send: EmailPlan | null; emailed: string | null } {
   if (next.paused) return { send: null, emailed };
-  if (next.justBuilt) return { send: { key: `built:${next.justBuilt.at}`, kind: "built_by_guardian" }, emailed: null };
+  // Never the same success note twice, whatever woke the repo, and never a
+  // stale one: a note more than 12 hours old is news nobody needs.
+  if (next.justBuilt && now - next.justBuilt.at < STALE_NOTE) {
+    const key = `built:${next.justBuilt.at}`;
+    if (key !== emailed) return { send: { key, kind: "built_by_guardian" }, emailed: key };
+  }
   // A night of tries for the build the person asked for ended without a Mac: one note that morning.
-  if (next.asapMorning) {
+  if (next.asapMorning && now - next.asapMorning.at < STALE_NOTE) {
     const key = `asap_morning:${new Date(next.asapMorning.at).toISOString().slice(0, 10)}`;
     if (key !== emailed) return { send: { key, kind: "asap_morning" }, emailed: key };
   }

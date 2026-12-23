@@ -145,6 +145,71 @@ describe("sending an alert email", () => {
     expect(sent).toEqual([]); // refresh never sends email
   });
 
+  it("sends the success note once, even if a sign-in look comes days later", async () => {
+    // What happened on Dec 23: the build landed Sunday, the flag was never
+    // cleared, and a sign-in look sent the note again.
+    const st = failedState();
+    st.phase = "idle";
+    st.lastOutcome = "built";
+    st.failure = undefined;
+    st.justBuilt = { at: T0 - 3600_000, runUrl: "https://gh/runs/9", reason: "upstream_updates", attempts: 1, reenabled: 1, manual: false };
+    await storage.put("state", st);
+    const quietGitHub = {
+      getRepo: async () => ({ id: 7, full_name: "v/Trio", default_branch: "main", fork: true }),
+      getWorkflow: async () => ({ id: 9, path: ".github/workflows/build_trio.yml", state: "active" }),
+      listRuns: async () => [],
+      workflowSource: async () => "on:\n  workflow_dispatch:\n",
+    };
+    (g as unknown as { app: unknown }).app = { forInstallation: async () => quietGitHub };
+    await g.lookNow(); // the sign-in look
+    expect(sent).toEqual([ADDR]);
+    expect(((await storage.get("state")) as RepoState).justBuilt).toBeUndefined();
+    vi.setSystemTime(T0 + 3 * 86400_000);
+    await g.lookNow();
+    expect(sent).toEqual([ADDR]); // not again
+  });
+
+  it("an old flag left from before this fix still goes out only once", async () => {
+    const st = failedState();
+    st.phase = "idle";
+    st.lastOutcome = "built";
+    st.failure = undefined;
+    st.justBuilt = { at: T0 - 3 * 86400_000, runUrl: "https://gh/runs/9", reason: "upstream_updates", attempts: 1, reenabled: 1, manual: false };
+    await storage.put("state", st);
+    await storage.put("emailed", `built:${T0 - 3 * 86400_000}`); // already sent
+    (g as unknown as { app: unknown }).app = {
+      forInstallation: async () => ({
+        getRepo: async () => ({ id: 7, full_name: "v/Trio", default_branch: "main", fork: true }),
+        getWorkflow: async () => ({ id: 9, path: ".github/workflows/build_trio.yml", state: "active" }),
+        listRuns: async () => [],
+        workflowSource: async () => "on:\n  workflow_dispatch:\n",
+      }),
+    };
+    await g.lookNow();
+    expect(sent).toEqual([]);
+  });
+
+  it("a flag left from before the fix, never marked sent, is dropped instead of sent days late", async () => {
+    // AnnieF-org's state after the repeat email on Dec 23: flag still set, nothing recorded as sent.
+    const st = failedState();
+    st.phase = "idle";
+    st.lastOutcome = "built";
+    st.failure = undefined;
+    st.justBuilt = { at: T0 - 3 * 86400_000, runUrl: "https://gh/runs/9", reason: "upstream_updates", attempts: 1, reenabled: 1, manual: false };
+    await storage.put("state", st);
+    (g as unknown as { app: unknown }).app = {
+      forInstallation: async () => ({
+        getRepo: async () => ({ id: 7, full_name: "v/Trio", default_branch: "main", fork: true }),
+        getWorkflow: async () => ({ id: 9, path: ".github/workflows/build_trio.yml", state: "active" }),
+        listRuns: async () => [],
+        workflowSource: async () => "on:\n  workflow_dispatch:\n",
+      }),
+    };
+    await g.lookNow();
+    expect(sent).toEqual([]);
+    expect(((await storage.get("state")) as RepoState).justBuilt).toBeUndefined();
+  });
+
   it("doesn't email an address that isn't verified, and says so once", async () => {
     verifiedAt = null;
     await g.catchUpEmail();
