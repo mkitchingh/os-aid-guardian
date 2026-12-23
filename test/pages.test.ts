@@ -155,3 +155,13 @@ describe("an app that has already expired", () => {
     expect(html).not.toMatch(/\(0 days\)|-\d+ days/);
   });
 });
+
+describe("help links", () => {
+  it("every page says where to ask, with links", async () => {
+    const { homePage } = await import("../src/pages");
+    const h = await homePage({ signupOpen: true, signedIn: null, notice: null }).text();
+    expect(h).toContain('<a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a>');
+    expect(h).toContain('<a href="https://discord.com/users/294478657194295298">@mk_3000_</a>');
+    expect(h).not.toContain("\u2014");
+  });
+});

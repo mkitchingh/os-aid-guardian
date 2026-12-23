@@ -183,6 +183,7 @@ Signing in only tells Guardian who you are and which repos you have access to th
 
 Guardian is a free community project.
 
+- **For questions or help,** tag [Matthew Kitchin](https://www.facebook.com/matthewkitchin) in any OS-AID Facebook group (Trio, Loop and others), or tag [@mk_3000_](https://discord.com/users/294478657194295298) in the app's Discord.
 - **If something looks wrong with Guardian,** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues).
 - **To stop using Guardian,** uninstall the app on GitHub. It loses access immediately.
 
