@@ -618,7 +618,9 @@ export class Engine {
   async fillCause(input: RepoState): Promise<RepoState> {
     const s: RepoState = structuredClone(input);
     const app = appByKey(s.appKey);
-    if (!app || s.paused) return s;
+    // Reading logs again changes nothing on GitHub, so paused repos get it too:
+    // their page still shows what was found.
+    if (!app) return s;
     try {
       const gh = await this.deps.client(s.installationId);
       await this.fillMissingCause(s, app, gh);
@@ -722,7 +724,9 @@ export class Engine {
     const knownUpload = input.lastUploadAt;
     s.lookedAt = now;
     const app = appByKey(s.appKey);
-    if (!app || s.paused) return s;
+    // Reading logs again changes nothing on GitHub, so paused repos get it too:
+    // their page still shows what was found.
+    if (!app) return s;
     try {
       const gh = await this.deps.client(s.installationId);
       const repo = await gh.getRepo(s.fullName);

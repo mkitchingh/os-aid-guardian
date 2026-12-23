@@ -895,6 +895,17 @@ describe("a GH_PAT without the workflow permission", () => {
     expect(await e.fillCause(s)).toEqual(s);
   });
 
+  it("clears it for a paused repo too, without touching GitHub", async () => {
+    now = utc("2026-12-23T21:00:00");
+    gh.runs = [run({ id: 710, status: "completed", conclusion: "success", created_at: "2026-12-23T14:18:00Z" })];
+    gh.jobs.set(710, [job({ id: 711, name: "Check status to decide whether to build", conclusion: "success", labels: ["ubuntu-latest"] })]);
+    gh.logs.set(711, FINE_WITH_SCRIPT);
+    const s = await engine().fillCause(state("live", { tokenNoWorkflow: true, paused: true, nextAt: now + DAY }));
+    expect(s.tokenNoWorkflow).toBe(false);
+    expect(s.paused).toBe(true);
+    expect(gh.mutations()).toEqual([]);
+  });
+
   it("leaves it out when the token is fine", async () => {
     const { s } = await guardianBuild("The GH_PAT secret has repo and workflow permissions.", "success");
     expect(s.tokenNoWorkflow).toBe(false);

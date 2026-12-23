@@ -97,7 +97,8 @@ async function sweep(env: Env): Promise<void> {
 // 5: builds people scheduled for a time become builds as soon as possible.
 // 6: reads failures again with the rules that ignore printed step scripts.
 // 7: checks GH_PAT warnings again with the same fix.
-const SCHEDULE_VERSION = "7";
+// 8: does the same for paused repos.
+const SCHEDULE_VERSION = "8";
 
 async function refreshSchedules(env: Env): Promise<void> {
   const v = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_version'").first<{ value: string }>();
