@@ -229,3 +229,45 @@ describe("the step scripts GitHub prints into every log", () => {
     expect(withoutScripts(log).split("\n")).toEqual(["a", "b", t("##[group]Installing gems"), "c", t("##[endgroup]")]);
   });
 });
+
+describe("a real Validate Fastlane Secrets log with an unsigned Apple agreement", () => {
+  // Trimmed from a real log (Dec 2026 email). The step's script names every
+  // secret and every error it can print; only the agreement really happened.
+  const C = "\u001b[36;1m";
+  const E = "\u001b[0m";
+  const t = (l: string) => `2026-10-11T13:33:33.9414040Z ${l}`;
+  const log = [
+    t("##[group]Run actions/checkout@v5"),
+    t("env:"),
+    t("  FASTLANE_ISSUER_ID: ***"),
+    t("  FASTLANE_KEY_ID: ***"),
+    t("  MATCH_PASSWORD: ***"),
+    t("  TEAMID: ***"),
+    t("##[endgroup]"),
+    t("##[group]Run # Validate Fastlane Secrets"),
+    t(`${C}  echo "::error::The TEAMID secret is set but invalid. Verify that it is set correctly (only uppercase letters and numbers) and try again."${E}`),
+    t(`${C}  echo "::error::The FASTLANE_KEY_ID secret is set but has wrong length."${E}`),
+    t(`${C}    echo "::error::Unable to decrypt the Match-Secrets repository using the MATCH_PASSWORD secret. Verify that it is set correctly and try again."${E}`),
+    t(`${C}    echo "::error::\u2757\ufe0f Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account (review and accept any updated agreement), then wait a few minutes for changes to take effect and try again."${E}`),
+    t("shell: /bin/bash -e {0}"),
+    t("env:"),
+    t("  FASTLANE_KEY: ***"),
+    t("##[endgroup]"),
+    t("[13:33:35]: \u001b[31mA required agreement is missing or has expired. - This request requires an in-effect agreement that has not been signed or has expired.\u001b[0m"),
+    t("[!] The request could not be completed because:"),
+    t("\tA required agreement is missing or has expired. - This request requires an in-effect agreement that has not been signed or has expired.\u001b[0m"),
+    t("##[error]\u2757\ufe0f Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account (review and accept any updated agreement), then wait a few minutes for changes to take effect and try again."),
+    t("##[error]Process completed with exit code 2."),
+  ].join("\n");
+
+  it("says the agreement and nothing else: no secret blamed, no script line quoted", () => {
+    for (const l of [log, errorsFirst(log)]) {
+      const f = explainFailure("Check certificates / Validate / Fastlane", "Validate Fastlane Secrets", l);
+      expect(f.cause).toMatch(/License Agreement/);
+      expect(f.also).toBeUndefined();
+      expect(f.secret).toBeNull();
+      expect(f.excerpt).not.toMatch(/echo/);
+      expect(JSON.stringify(f)).not.toMatch(/MATCH_PASSWORD|FASTLANE_|TEAMID/);
+    }
+  });
+});
