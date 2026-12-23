@@ -586,6 +586,9 @@ export class Engine {
             s.headsUp = { at: now };
             this.log("heads_up", `An earlier build got a Mac and failed: ${failureSummary(f)} The running build will likely stop on the same thing.`, earlier.run.html_url);
           }
+          // Still check the GH_PAT permission from the last finished build.
+          const done = runs.find((r) => r.status === "completed" && r.head_branch === branch);
+          if (done) await this.checkToken(s, await gh.listJobs(s.fullName, done.id), gh).catch(() => undefined);
         }
         return s;
       }

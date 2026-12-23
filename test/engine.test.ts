@@ -798,6 +798,17 @@ describe("the first look when a repo is added", () => {
     expect(e.events).toEqual([]);
   });
 
+  it("checks the GH_PAT permission even when a build is running at sign-up", async () => {
+    now = utc("2026-12-22T22:30:00");
+    gh.runs = [run({ id: 700, status: "queued", conclusion: null, created_at: "2026-12-22T22:25:00Z" }), appGroupFailure(703, "2026-12-20T00:45:00Z")];
+    gh.jobs.set(703, [job({ id: 7031, name: "Check status to decide whether to build", conclusion: "success", labels: ["ubuntu-latest"] }), ...gh.jobs.get(703)!]);
+    gh.logs.set(7031, "The GH_PAT secret has repo (but not workflow) permissions.");
+    const s = await engine().firstLook(state("live", { lastUploadAt: utc("2026-12-05T21:35:00") }));
+    expect(s.phase).toBe("following");
+    expect(s.tokenNoWorkflow).toBe(true);
+    expect(gh.mutations()).toEqual([]);
+  });
+
   it("follows a build that is running when the repo is added", async () => {
     now = utc("2026-12-21T23:10:00");
     gh.runs = [run({ id: 611, status: "queued", conclusion: null, created_at: "2026-12-21T23:05:00Z" })];
