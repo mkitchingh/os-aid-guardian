@@ -152,4 +152,34 @@ describe("check why my build failed", () => {
     ];
     expect(freshForCheck(rows, NOW).map((r) => r.id)).toEqual(["new"]);
   });
+
+  it("only repos added after the person pressed Check, not ones they protected just before", () => {
+    const rows = [
+      { id: "protected-earlier", check_only: 0, enrolled_at: NOW - 30 * 60_000 },
+      { id: "added-in-this-check", check_only: 0, enrolled_at: NOW - 2 * 60_000 },
+    ];
+    expect(freshForCheck(rows, NOW, NOW - 5 * 60_000).map((r) => r.id)).toEqual(["added-in-this-check"]);
+  });
+
+  it("once the person turns on protection, a later check never turns it back to check only", async () => {
+    // What happened Dec 23: protected at 9:58, back through Check at 10:29.
+    await g.enroll({ repoId: 7, fullName: "v/Trio", installationId: 1, appKey: "trio" });
+    expect(await g.setCheckOnly()).toBe(true);
+    expect(await g.protect()).toBe(true);
+    expect(await g.setCheckOnly()).toBe(false);
+    const s = await state();
+    expect(s.checkOnly).toBeUndefined();
+    expect(s.protectionChosen).toBe(true);
+    expect((await row())?.check_only).toBe(0);
+  });
+
+  it("turned on from the admin page: protected, and nothing is emailed", async () => {
+    await g.enroll({ repoId: 7, fullName: "v/Trio", installationId: 1, appKey: "trio" });
+    await g.setCheckOnly();
+    sent.length = 0;
+    expect(await g.protect(true)).toBe(true);
+    expect((await state()).checkOnly).toBeUndefined();
+    expect(sent).toEqual([]);
+    expect(await g.setCheckOnly()).toBe(false);
+  });
 });

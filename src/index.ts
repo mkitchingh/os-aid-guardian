@@ -9,7 +9,7 @@ import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
 import { cfConfig, normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress } from "./alerts";
-import { freshForCheck } from "./check";
+import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
 
@@ -176,11 +176,12 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   const back = (path: string, notice: string) => Response.redirect(`${url.origin}${path}?notice=${encodeURIComponent(notice)}`, 303);
 
-  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note)$/);
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note|protect)$/);
   if (m) {
     const repoId = Number(m[1]);
     let notice: string;
     if (m[2] === "check") notice = await checkNow(env, repoId);
+    else if (m[2] === "protect") notice = (await guardian(env, repoId).protect(true)) ? "Protection is on. No email was sent." : "Protection was already on.";
     else if (m[2] === "email") {
       notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
       await guardian(env, repoId).catchUpEmail().catch(() => undefined);
@@ -252,9 +253,12 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     rows = await loadRows();
     // Came through "Check why my build failed": the repos they just added are
     // only checked until they turn on protection. Repos they already had stay as they are.
-    const checking = readCookie(req, CHECK_COOKIE) === "1";
+    const checkCookie = readCookie(req, CHECK_COOKIE);
+    const checking = Boolean(checkCookie);
     if (checking && rows.length) {
-      const fresh = freshForCheck(rows, Date.now());
+      // The cookie holds when the check started. An older page set "1": treat it as two hours ago.
+      const since = /^\d{13}$/.test(checkCookie ?? "") ? Number(checkCookie) : Date.now() - CHECK_FRESH;
+      const fresh = freshForCheck(rows, Date.now(), since);
       let changed = false;
       for (const r of fresh) changed = (await guardian(env, r.repo_id).setCheckOnly()) || changed;
       if (changed) rows = await loadRows();
@@ -416,7 +420,7 @@ const CHECK_COOKIE = "guardian_check";
 
 async function check(env: Env, url: URL): Promise<Response> {
   if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
-  return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(CHECK_COOKIE, "1", 86400) } });
+  return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(CHECK_COOKIE, String(Date.now()), 86400) } });
 }
 
 async function start(req: Request, env: Env, url: URL): Promise<Response> {

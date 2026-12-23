@@ -420,7 +420,7 @@ export class RepoGuardian extends DurableObject<Env> {
   async setCheckOnly(): Promise<boolean> {
     return this.serial(async () => {
       const s = await this.load();
-      if (!s || s.checkOnly) return false;
+      if (!s || s.checkOnly || s.protectionChosen) return false;
       const now = Date.now();
       holdForCheck(s, now);
       await this.persist(s, [{ kind: "check_only", detail: "Checking only. Guardian won't change anything on GitHub or send alerts until you turn on protection." }]);
@@ -430,11 +430,14 @@ export class RepoGuardian extends DurableObject<Env> {
 
   // The person turned on protection after a check. From here on it's a
   // protected repo like any other, starting with a fresh look.
-  async protect(): Promise<boolean> {
+  // quiet: turned on from the admin page for someone who asked. Sends nothing
+  // now; any alert goes out through the normal checks at the next wake.
+  async protect(quiet = false): Promise<boolean> {
     return this.serial(async () => {
       const s = await this.load();
       if (!s?.checkOnly) return false;
       s.checkOnly = undefined;
+      s.protectionChosen = true;
       s.mode = this.mode();
       await this.ctx.storage.delete("graceUntil"); // they've decided: no more waiting
       const engine = this.engine();
@@ -444,8 +447,8 @@ export class RepoGuardian extends DurableObject<Env> {
       } catch (err) {
         engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
       }
-      const events = [{ kind: "protection_on", detail: "You turned on protection." }, ...engine.events];
-      await this.notify(next, events);
+      const events = [{ kind: "protection_on", detail: quiet ? "Protection turned on for you." : "You turned on protection." }, ...engine.events];
+      if (!quiet) await this.notify(next, events);
       await this.persist(next, events);
       return true;
     });
