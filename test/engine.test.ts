@@ -809,6 +809,29 @@ describe("the first look when a repo is added", () => {
     expect(gh.mutations()).toEqual([]);
   });
 
+  it("fills in a missing cause without running a check or changing anything on GitHub", async () => {
+    now = utc("2026-12-23T04:00:00");
+    gh.runs = [appGroupFailure(703, "2026-12-20T00:45:00Z")];
+    const before = state("live", {
+      phase: "attention",
+      lastOutcome: "build_failed",
+      nextAt: now + 3 * DAY,
+      failure: { job: "Build", step: "Check certificates after a failed build", cause: null, fix: [], excerpt: null, runUrl: "https://gh/runs/703" },
+    });
+    const e = engine();
+    const s = await e.fillCause(before);
+    expect(s.failure?.cause).toMatch(/App Group/);
+    expect(s.phase).toBe("attention");
+    expect(s.nextAt).toBe(before.nextAt);
+    expect(kinds(e)).toEqual(["cause_found"]);
+    expect(gh.mutations()).toEqual([]);
+    expect(gh.calls.filter((c) => c === "getRepo" || c === "listRuns")).toEqual([]); // not a check
+    // A repo with nothing missing is left alone.
+    const e2 = engine();
+    expect(await e2.fillCause(s)).toEqual(s);
+    expect(e2.events).toEqual([]);
+  });
+
   it("follows a build that is running when the repo is added", async () => {
     now = utc("2026-12-21T23:10:00");
     gh.runs = [run({ id: 611, status: "queued", conclusion: null, created_at: "2026-12-21T23:05:00Z" })];

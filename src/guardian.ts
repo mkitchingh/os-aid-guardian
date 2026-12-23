@@ -260,7 +260,11 @@ export class RepoGuardian extends DurableObject<Env> {
       const s = await this.load();
       if (!s) return;
       const app = appByKey(s.appKey);
-      if (app && refreshSchedule(s, app, Date.now())) await this.persist(s, []);
+      const moved = Boolean(app && refreshSchedule(s, app, Date.now()));
+      // Also fill in a failure cause that couldn't be read when it was recorded.
+      const engine = this.engine();
+      const next = await engine.fillCause(s);
+      if (moved || engine.events.length || next.failure?.reread !== s.failure?.reread) await this.persist(next, engine.events);
     });
   }
 
