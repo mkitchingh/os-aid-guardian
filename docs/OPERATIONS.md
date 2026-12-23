@@ -25,7 +25,7 @@ How to operate Guardian at [guardian.mkitchin.com](https://guardian.mkitchin.com
 
 ### Approve or deny a fork of another app
 
-Forks of anything other than Trio, Loop or LoopFollow wait at the top of the admin page. Pick which app it should be treated as and press **Approve**, or press **Deny**. Only approve a fork whose build workflow works like one of those three.
+Forks of anything other than Trio, Loop, LoopFollow or LoopCaregiver wait at the top of the admin page. Pick which app it should be treated as and press **Approve**, or press **Deny**. Only approve a fork whose build workflow works like one of those four.
 
 ### Stop all action at once (dry run)
 
@@ -71,7 +71,7 @@ SELECT hour_utc, COUNT(*) AS builds, ROUND(AVG(wait_s)/60.0, 1) AS avg_wait_min 
 
 ## Signup
 
-Signup is open: the home page shows **Set up with GitHub**, Trio, Loop and LoopFollow forks are protected as soon as they're installed. Forks of something else wait in the approval queue only if they have a Trio, Loop or LoopFollow build workflow. Other repos are skipped. To close signup, set `SIGNUP_OPEN = "false"` in `wrangler.toml` and merge. The button then reads "Signup opening soon", people already set up keep their protection, and new recognized forks wait for approval unless they're on `ENROLL_ALLOWLIST`.
+Signup is open: the home page shows **Check why my build failed** and **Protect my app**. Trio, Loop, LoopFollow and LoopCaregiver forks are protected as soon as they're installed (or only checked, for someone who came through Check why my build failed). Forks of something else wait in the approval queue only if they have one of those apps' build workflows. Other repos are skipped. To close signup, set `SIGNUP_OPEN = "false"` in `wrangler.toml` and merge. The button then reads "Signup opening soon", people already set up keep their protection, and new recognized forks wait for approval unless they're on `ENROLL_ALLOWLIST`.
 
 What signup depends on, all in place now (for reference if any is ever reset):
 

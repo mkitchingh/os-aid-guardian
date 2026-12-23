@@ -2,7 +2,7 @@
 
 OS-AID Guardian builds your DIY diabetes app every week when a build is due, so you get a new TestFlight build before the old one expires.
 
-It works with your own fork of **Trio**, **Loop** or **LoopFollow** that you build with GitHub Actions (Browser Build). It's free.
+It works with your own fork of **Trio**, **Loop**, **LoopFollow** or **LoopCaregiver** that you build with GitHub Actions (Browser Build). It's free.
 
 **Website:** [guardian.mkitchin.com](https://guardian.mkitchin.com)
 
@@ -12,7 +12,7 @@ It works with your own fork of **Trio**, **Loop** or **LoopFollow** that you bui
 
 As of Trio 1.1.0, automatic builds have been removed, so the app only gets built when someone starts the build by hand.
 
-In older versions of Trio and in Loop and LoopFollow the build workflow is supposed to run every week, pull in updates, and build once a month so the app doesn't expire. But GitHub often:
+In older versions of Trio and in Loop, LoopFollow and LoopCaregiver the build workflow is supposed to run every week, pull in updates, and build once a month so the app doesn't expire. But GitHub often:
 
 - turns the workflow off,
 - skips the scheduled run, or
@@ -22,8 +22,8 @@ Nothing tells you when a build didn't happen. You find out when the app stops op
 
 ## Getting started
 
-1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Set up with GitHub**.
-2. On GitHub, choose **Only select repositories** and pick your Trio, Loop or LoopFollow fork. Guardian only sees the repos you pick.
+1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Protect my app**. (To only see why a build failed first, press **Check why my build failed**. Guardian changes nothing until you turn on protection.)
+2. On GitHub, choose **Only select repositories** and pick your Trio, Loop, LoopFollow or LoopCaregiver fork. Guardian only sees the repos you pick.
 3. GitHub sends you back to your Guardian page. Your fork is protected right away, and Guardian checks it once a week from then on.
 4. Add an alert email on that page. Cloudflare, which runs Guardian, will email you a link to confirm the address.
 
@@ -55,7 +55,7 @@ As of Trio 1.1.0, the build workflow has no schedule. Guardian reads your build 
 
 ### If your fork still has its own schedule
 
-Older versions of Trio, and Loop and LoopFollow for now, have a weekly schedule in their build workflow. If that workflow is on and its run hasn't started yet, Guardian waits up to two hours for it, because GitHub sometimes starts scheduled runs late, and only steps in if it doesn't run.
+Older versions of Trio, and Loop, LoopFollow and LoopCaregiver for now, have a weekly schedule in their build workflow. If that workflow is on and its run hasn't started yet, Guardian waits up to two hours for it, because GitHub sometimes starts scheduled runs late, and only steps in if it doesn't run.
 
 Your apps page says when this applies, with a **Turn off** link. With it off, Guardian doesn't start builds for that app but still emails you before the app expires.
 
@@ -173,7 +173,7 @@ Guardian is a GitHub App. You choose which repos it can see, and you can remove 
 | Variables: read | Read `SCHEDULED_BUILD` and `SCHEDULED_SYNC` so Guardian follows your choices. |
 | Metadata: read | Required by GitHub for every App. Lets Guardian see the repo's name and that it is a fork. |
 
-Guardian works with forks of Trio, Loop and LoopFollow. Forks of other apps have to be reviewed first, and repos that aren't forks are ignored.
+Guardian works with forks of Trio, Loop, LoopFollow and LoopCaregiver. LoopCaregiver builds from its dev branch, which is the default branch of its forks. Forks of other apps have to be reviewed first, and repos that aren't forks are ignored.
 
 ### Signing in
 
@@ -198,7 +198,7 @@ Guardian runs entirely on the Cloudflare Workers free plan.
 
 - **One Durable Object per repo** (`RepoGuardian`, named by GitHub repo ID) holds that repo's state and wakes itself with an alarm for its weekly check, the next try of a build someone asked for, or a follow-up while a build runs. There's no central loop that can fall behind.
 - **D1** keeps a directory of repos, an event log, and the runner wait times.
-- **Enrollment follows GitHub's install events.** The App's webhook tells Guardian when someone installs it or adds or removes a repo. Each new repo is checked once: a Trio, Loop or LoopFollow fork is protected right away, a fork of something else that has a Trio, Loop or LoopFollow build workflow (a variant of one of the apps) waits for the operator to approve it, and anything else is ignored. Large installs are processed a few repos at a time so no single request runs long. The operator gets an email for each new protected repo and each repo waiting for approval.
+- **Enrollment follows GitHub's install events.** The App's webhook tells Guardian when someone installs it or adds or removes a repo. Each new repo is checked once: a Trio, Loop, LoopFollow or LoopCaregiver fork is protected right away, a fork of something else that has one of their build workflows (a variant of one of the apps) waits for the operator to approve it, and anything else is ignored. Large installs are processed a few repos at a time so no single request runs long. The operator gets an email for each new protected repo and each repo waiting for approval.
 - **An hourly cron sweep** is a backup. It finishes any repos still waiting to be checked, goes through a couple of installations each hour to catch missed webhooks or removed repos, and wakes any repo whose alarm is overdue. Normally each repo runs on its own timer.
 - **Email** goes out through the Workers `send_email` binding from a Cloudflare sending domain.
 - **A GitHub Actions watchdog** checks `/status` every hour from outside Cloudflare. It fails, and GitHub emails the repo owner, if the sweep stops or falls behind, or if sign-in or email isn't configured. Repos that need attention are only noted, because their owners get their own email.
@@ -229,7 +229,7 @@ Every action is logged as an event with a link to the run.
 
 ### Pages and endpoints
 
-- `/` is the home page. The **Set up with GitHub** button appears only when `SIGNUP_OPEN` is `true`.
+- `/` is the home page. The **Check why my build failed** and **Protect my app** buttons appear only when `SIGNUP_OPEN` is `true`. `/check` and `/start` are where they lead.
 - `/apps` is the signed-in **Your apps** page. Sign-in uses the GitHub App's own user sign-in. The session is an HMAC-signed cookie whose key is derived from the App private key, and it lists only enrolled repos the person can reach through the App. GitHub's user token is revoked right after sign-in. Every form post checks the request's origin.
 - `/admin` is the operator page, behind Cloudflare Access, with the Access token verified again in the Worker. It shows totals, the approval queue, and a searchable, paged table of every repo. Each repo has its own page with its events, where the operator can set its alert address, send a test email or a one-off message, and run a check. `/admin/setup` shows the webhook URL and secret, the Setup URL, and how many of Cloudflare's 200 alert addresses are used.
 - `/setup` is the GitHub App's Setup URL. After installing, people are signed in and land on a welcome screen that waits for their repos to appear.
