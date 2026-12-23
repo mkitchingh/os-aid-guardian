@@ -59,3 +59,31 @@ export function inMonthlyWindow(at: number): boolean {
   const day = new Date(at).getUTCDate();
   return day >= 8 && day <= 14;
 }
+
+// The overnight window for builds a person asked for: GitHub's Macs are
+// least busy overnight US time. The core is about 1 to 5 AM Central; Guardian
+// starts 3 hours before and keeps going 2 hours after. Fixed in UTC, so it
+// moves an hour against US clocks with daylight saving time.
+export const NIGHT_START_UTC = 4; // about 10 PM Central
+export const NIGHT_END_UTC = 13; // about 7 AM Central
+
+export function inNight(t: number): boolean {
+  const h = new Date(t).getUTCHours();
+  return h >= NIGHT_START_UTC && h < NIGHT_END_UTC;
+}
+
+// When tonight's window starts, or the next one if it's already running or over.
+export function nextNightStart(t: number): number {
+  const d = new Date(t);
+  d.setUTCHours(NIGHT_START_UTC, 0, 0, 0);
+  let s = d.getTime();
+  while (s <= t) s += DAY;
+  return s;
+}
+
+// When the window that t falls in ends (t must be inside one).
+export function nightEnd(t: number): number {
+  const d = new Date(t);
+  d.setUTCHours(NIGHT_END_UTC, 0, 0, 0);
+  return d.getTime();
+}

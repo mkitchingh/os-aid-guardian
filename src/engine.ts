@@ -15,7 +15,7 @@ import {
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
 import { explainFailure, failedStep, failureSummary, RULES_VERSION, type Failure } from "./failure";
-import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, lastWeekly, MINUTE, nextWeekly, repoOffsetMinutes, type WeeklyTime } from "./time";
+import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
 export type Phase = "idle" | "following" | "retry_wait" | "attention";
@@ -29,6 +29,8 @@ export interface TrackedRun {
   retryAt?: number;
   othersRetry?: boolean; // another app or the person is restarting this run; Guardian only watches
   manual?: boolean; // a build the person scheduled: retried harder
+  asap?: boolean; // part of a build the person asked for as soon as possible
+  stop?: boolean; // the person stopped it: watched to the end, not tried again
   reason?: string; // why Guardian started it
   reenabled?: number; // how many times Guardian turned the workflow back on for it
 }
@@ -57,6 +59,7 @@ export interface JustBuilt {
   reenabled: number;
   manual: boolean;
   syncBlocked?: boolean; // built, but the fork still didn't have the app's updates
+  asap?: boolean; // the build the person asked for as soon as possible
 }
 
 export interface RepoState {
@@ -77,6 +80,11 @@ export interface RepoState {
   lastOutcome: string;
   warned?: { uploadAt: number; level: number };
   scheduled?: { at: number; setAt: number; auto?: boolean }; // a one-off build the person asked for, or (auto) another try Guardian set because the app expires soon
+  // The person asked for a build as soon as possible. Guardian tries back to
+  // back overnight, US time, night after night, until one lands.
+  asap?: Asap;
+  // Set for one wake when a night of tries ended without a Mac: the morning email.
+  asapMorning?: { at: number; tries: number; nextAt: number };
   justBuilt?: JustBuilt;
   // Set by the first look when a build is already running but an earlier build
   // that got a Mac failed for a real reason: one heads-up email with the fix.
@@ -90,6 +98,22 @@ export interface RepoState {
   weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
   weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
 }
+
+export interface Asap {
+  setAt: number; // when the person asked
+  nextAt: number; // when to start the next try
+  nights: number; // nights that ended without a Mac
+  tries: number; // tries in all
+  tonight: number; // tries in the current night
+}
+
+// Builds a person asks for: the next try after a no-Mac result, and how many
+// nights to keep going before asking them.
+export const ASAP_RETRY_MIN = 5;
+export const ASAP_MAX_NIGHTS = 14;
+// GitHub gives up on a run that gets no Mac after about 15 minutes. A try that
+// can't finish before the window ends waits for the next night.
+const ASAP_TRY_LENGTH = 20 * MINUTE;
 
 export interface GuardianEvent {
   kind: string;
@@ -139,10 +163,12 @@ export class Engine {
     const s: RepoState = structuredClone(input);
     const now = this.deps.now();
     s.justBuilt = undefined;
+    s.asapMorning = undefined;
     s.headsUp = undefined;
     s.weeklyNoteDue = undefined;
     const app = appByKey(s.appKey);
     if (app) refreshSchedule(s, app, now);
+    migrateScheduled(s, now);
     if (!app) {
       this.attention(s, "config", `Unknown app ${s.appKey}.`);
       s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
@@ -160,6 +186,8 @@ export class Engine {
       } else if (s.phase === "retry_wait" && s.run) {
         if (now >= (s.run.retryAt ?? 0)) await this.retry(s, app, gh);
         else s.nextAt = s.run.retryAt ?? now + FOLLOW_EVERY;
+      } else if (s.asap && now >= s.asap.nextAt - MINUTE && reason !== "check_now") {
+        await this.runAsap(s, app, gh);
       } else if (s.scheduled && now >= s.scheduled.at - MINUTE && reason !== "check_now") {
         await this.runScheduled(s, app, gh);
       } else if (reason === "check_now" || now >= s.nextAt - MINUTE) {
@@ -208,6 +236,60 @@ export class Engine {
     s.nextAt = nextWake(s, this.deps.now());
   }
 
+  // The next try of a build the person asked for. Outside the overnight
+  // window it waits for tonight's.
+  private async runAsap(s: RepoState, app: AppConfig, gh: Client) {
+    const now = this.deps.now();
+    const a = s.asap!;
+    const repo = await gh.getRepo(s.fullName);
+    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).catch(() => null);
+    if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
+    if (s.lastUploadAt && s.lastUploadAt > a.setAt) {
+      s.asap = undefined;
+      this.log("asap_done", "A build reached TestFlight since you asked, so Guardian stopped trying.");
+      return this.settle(s);
+    }
+    if (!inNight(now) || now + ASAP_TRY_LENGTH > nightEnd(now)) {
+      a.nextAt = nextNightStart(now);
+      return this.settle(s);
+    }
+    if (a.tonight === 0 && a.tries > 0) this.log("asap_night", `Starting tonight's tries for the build you asked for (night ${a.nights + 1}).`);
+    a.tries += 1;
+    a.tonight += 1;
+    await this.start(s, gh, wf, repo.default_branch, "you asked for a build", true);
+    if (s.run) s.run.asap = true;
+  }
+
+  // A no-Mac result on a build the person asked for: try again in a few
+  // minutes while the window lasts, otherwise wrap up the night.
+  private asapNoMac(s: RepoState, tracked: TrackedRun, runUrl: string) {
+    const now = this.deps.now();
+    const a = s.asap!;
+    if (inNight(now) && now + ASAP_RETRY_MIN * MINUTE + ASAP_TRY_LENGTH <= nightEnd(now)) {
+      tracked.retryAt = now + ASAP_RETRY_MIN * MINUTE;
+      s.phase = "retry_wait";
+      s.nextAt = tracked.retryAt;
+      this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in ${ASAP_RETRY_MIN} minutes.`, runUrl);
+      return;
+    }
+    s.run = undefined;
+    const tries = a.tonight;
+    a.nights += 1;
+    a.tonight = 0;
+    if (a.nights >= ASAP_MAX_NIGHTS) {
+      s.asap = undefined;
+      this.attention(s, "asap_gave_up", `GitHub didn't give the build a Mac on any of ${ASAP_MAX_NIGHTS} nights (${a.tries} tries). Guardian stopped trying.`, runUrl);
+      return this.settle(s);
+    }
+    a.nextAt = nextNightStart(now);
+    s.phase = "idle";
+    s.lastOutcome = "asap_waiting";
+    s.asapMorning = { at: now, tries, nextAt: a.nextAt };
+    this.log("asap_night_over", `No Mac all night (${tries} ${tries === 1 ? "try" : "tries"}). Guardian tries again tonight from ${new Date(a.nextAt).toISOString()}.`, runUrl);
+    return this.settle(s);
+  }
+
   // A build the person scheduled. Skipped only if a build already landed in
   // the last 6 hours, so nobody gets two builds for one need.
   private async runScheduled(s: RepoState, app: AppConfig, gh: Client) {
@@ -221,7 +303,7 @@ export class Engine {
     const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).catch(() => null);
     if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
     if (s.lastUploadAt && (now - s.lastUploadAt < 6 * HOUR || s.lastUploadAt > setAt)) {
-      this.log("scheduled_skipped", "Your scheduled build was skipped: a build already reached TestFlight after you scheduled it.");
+      this.log("scheduled_skipped", auto ? "Guardian's extra try was skipped: a build already reached TestFlight." : "Your scheduled build was skipped: a build already reached TestFlight after you scheduled it.");
       return this.settle(s);
     }
     await this.start(s, gh, wf, repo.default_branch, auto ? "another try, because the app expires soon" : "scheduled by you", true);
@@ -399,6 +481,7 @@ export class Engine {
         if (now - tracked.firstSeenAt > STUCK_AFTER) {
           this.attention(s, "stuck", "The build has been queued or running for over 10 hours.", tracked.url);
           s.run = undefined;
+          if (s.asap) s.asap.nextAt = nextNightStart(now);
           return this.settle(s);
         }
         s.nextAt = now + FOLLOW_EVERY;
@@ -426,11 +509,13 @@ export class Engine {
             at: now,
             runUrl: run.html_url,
             reason: tracked.reason ?? null,
-            attempts: tracked.retries + 1,
+            attempts: tracked.asap && s.asap ? s.asap.tries : tracked.retries + 1,
             reenabled: tracked.reenabled ?? 0,
             manual: Boolean(tracked.manual),
+            ...(tracked.asap ? { asap: true } : {}),
           };
         }
+        if (tracked.asap) s.asap = undefined;
         s.run = undefined;
         this.log("built", "Build and TestFlight upload succeeded.", run.html_url);
         return this.settle(s);
@@ -442,6 +527,16 @@ export class Engine {
         return this.settle(s);
       case "runner_start": {
         this.recordRunnerMiss(run);
+        if (tracked.stop) {
+          s.run = undefined;
+          s.phase = "idle";
+          this.log("asap_cancelled", "This try didn't get a Mac. You stopped the build you asked for, so Guardian isn't trying again.", run.html_url);
+          return this.settle(s);
+        }
+        if (tracked.asap && s.asap && !tracked.othersRetry) {
+          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+          return this.asapNoMac(s, tracked, run.html_url);
+        }
         if (tracked.othersRetry) {
           // Someone else is restarting this run. Give them a little while to start
           // their next attempt; after that it isn't running, so stop showing it as building.
@@ -452,6 +547,13 @@ export class Engine {
           }
           s.run = undefined;
           if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+          if (tracked.asap && s.asap) {
+            // Nobody is restarting it any more: Guardian carries on with the build the person asked for.
+            s.asap.nextAt = inNight(now) ? now + ASAP_RETRY_MIN * MINUTE : nextNightStart(now);
+            s.phase = "idle";
+            this.log("asap_resumed", "Someone else stopped restarting this build. Guardian carries on with the build you asked for.", run.html_url);
+            return this.settle(s);
+          }
           // Close to expiry and nobody is trying any more: Guardian takes over.
           if (nearExpiry(s, now) && s.autoBuilds !== false) {
             const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
@@ -488,6 +590,11 @@ export class Engine {
       }
       case "failed": {
         await this.checkToken(s, jobs, gh);
+        if (tracked.asap && s.asap) {
+          // A real problem: more tries won't help until it's fixed. The failure email says what to do.
+          s.asap = undefined;
+          this.log("asap_stopped", "Stopped trying the build you asked for: it got a Mac and failed, so it needs a fix first.", run.html_url);
+        }
         await this.explainFailed(s, app, gh, run, jobs);
         s.run = undefined;
         return this.settle(s);
@@ -694,6 +801,10 @@ export class Engine {
           s.scheduled = undefined;
           this.log("scheduled_cancelled", "Cancelled your scheduled build, because a newer build already reached TestFlight.");
         }
+        if (s.asap && s.asap.setAt < at) {
+          s.asap = undefined;
+          this.log("asap_done", "A build reached TestFlight since you asked, so Guardian stopped trying.");
+        }
         this.settle(s);
         return true;
       }
@@ -738,6 +849,12 @@ export class Engine {
     tracked.retryAt = undefined;
     s.phase = "following";
     s.nextAt = now + FOLLOW_EVERY;
+    if (tracked.asap && s.asap) {
+      s.asap.tries += 1;
+      s.asap.tonight += 1;
+      this.log("rerun", `Started try ${s.asap.tonight} tonight.`, tracked.url);
+      return;
+    }
     const total = retryDelays(s, tracked, now).length;
     this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
@@ -804,6 +921,7 @@ export interface Progress {
 export function progressOf(s: RepoState, now = Date.now()): Progress | null {
   const r = s.run;
   if (!r || (s.phase !== "following" && s.phase !== "retry_wait")) return null;
+  if (r.asap) return null; // no fixed number of tries; the page explains the overnight tries instead
   const delays = retryDelays(s, r, now);
   const attempts = delays.length + 1;
   if (s.phase === "retry_wait" && r.retryAt) {
@@ -867,7 +985,27 @@ export function nextTryAt(now: number, mac?: MacOdds | null): number {
 
 export function nextWake(s: RepoState, now: number): number {
   const weekly = nextWeekly(now, s.check, s.offsetMinutes);
-  return s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
+  let at = s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
+  if (s.asap) at = Math.min(at, Math.max(s.asap.nextAt, now));
+  return at;
+}
+
+// A build the person asked for. Starts tonight's tries now if the window is
+// open, otherwise waits for it.
+export function requestAsap(s: RepoState, now: number): boolean {
+  if (s.asap) return false;
+  s.asap = { setAt: now, nextAt: now, nights: 0, tries: 0, tonight: 0 };
+  return true;
+}
+
+// Builds people scheduled for a time of their choosing become builds as soon
+// as possible: Guardian now picks the hours that have a chance.
+export function migrateScheduled(s: RepoState, now: number): boolean {
+  if (!s.scheduled || s.scheduled.auto) return false;
+  if (!s.asap) s.asap = { setAt: s.scheduled.setAt, nextAt: now, nights: 0, tries: 0, tonight: 0 };
+  s.scheduled = undefined;
+  if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, now);
+  return true;
 }
 
 // Keeps a repo's weekly check time in step with the current rules, so a
@@ -884,25 +1022,3 @@ export function refreshSchedule(s: RepoState, app: AppConfig, now: number): bool
   return true;
 }
 
-export const SCHEDULE_MAX_AHEAD = 14 * 24 * HOUR;
-
-// GitHub's Mac runners are usually least busy early morning UTC. Default a
-// scheduled build to the start of that window, off the round minute.
-export function defaultScheduleTime(now: number): number {
-  const d = new Date(now);
-  d.setUTCHours(3, 7, 0, 0);
-  let t = d.getTime();
-  while (t < now + 10 * MINUTE) t += 24 * HOUR;
-  return t;
-}
-
-// Round minutes are when everyone's scheduled jobs pile up: nudge off them.
-export function scheduleTime(requested: number, now: number): { at: number } | { error: string } {
-  if (!Number.isFinite(requested)) return { error: "Pick a date and time." };
-  if (requested < now + 2 * MINUTE) return { error: "Pick a time at least a few minutes from now." };
-  if (requested > now + SCHEDULE_MAX_AHEAD) return { error: "Pick a time within the next two weeks." };
-  const d = new Date(requested);
-  d.setUTCSeconds(0, 0);
-  if (d.getUTCMinutes() % 30 === 0) d.setUTCMinutes(d.getUTCMinutes() + 7);
-  return { at: d.getTime() };
-}

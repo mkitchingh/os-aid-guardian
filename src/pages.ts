@@ -1,7 +1,7 @@
 import { WORDS } from "./words";
 import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
-import { defaultScheduleTime, type Progress } from "./engine";
+import { type Progress } from "./engine";
 import { DAY } from "./time";
 
 // Public and signed-in pages, in the look of the approved mockup. Server
@@ -43,7 +43,6 @@ button.link{display:inline;border:0;padding:0;min-height:0;background:none;color
 details.sched{margin-top:16px;border-top:1px solid #EDF0F4;padding-top:14px}.warn details.sched{border-color:#F3DDC2}
 details.sched summary{cursor:pointer;font-weight:600;font-size:15px;color:#1F5FBF;min-height:32px}
 .sched .f{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
-.sched input[type=datetime-local]{font:inherit;font-size:16px;padding:9px 12px;border:1px solid #C5CCD6;border-radius:10px;min-height:44px}
 .hint{font-size:14px;color:#4A5361;margin:10px 0 0}
 .alerts{background:#fff;border:1px solid #DDE1E7;border-radius:14px;padding:18px 20px;margin:0 0 24px}
 .alerts.nomail{background:#FFF8EF;border-color:#F1C99A}.alerts.nomail details.sched{border-color:#F3DDC2}
@@ -61,11 +60,6 @@ document.querySelectorAll("time[datetime]").forEach(function(t){
   var d=new Date(t.getAttribute("datetime"));if(isNaN(d))return;
   var o=t.dataset.f==="date"?{weekday:"short",month:"short",day:"numeric"}:t.dataset.f==="time"?{hour:"numeric",minute:"2-digit"}:{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"};
   t.textContent=d.toLocaleString(undefined,o);
-});
-document.querySelectorAll("input[data-default]").forEach(function(i){
-  var d=new Date(i.dataset.default);var p=function(n){return String(n).padStart(2,"0")};
-  i.value=d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate())+"T"+p(d.getHours())+":"+p(d.getMinutes());
-  i.form.addEventListener("submit",function(){i.form.elements.at.value=new Date(i.value).toISOString();});
 });
 document.querySelectorAll("form[data-busy]").forEach(function(f){
   f.addEventListener("submit",function(){var b=f.querySelector("button");b.disabled=true;b.textContent=f.dataset.busy;});
@@ -171,12 +165,16 @@ export interface RepoRow {
   sync_blocked?: number | null; // 1: the last update build didn't bring the fork up to date
   token_no_workflow?: number | null; // 1: the last build log said GH_PAT lacks the workflow permission
   weekly_note?: number | null; // 1: the person asked for the Sunday note
+  asap_since?: number | null; // the person asked for a build as soon as possible, at this time
+  asap_next?: number | null; // when its next try starts
+  asap_nights?: number | null; // nights that ended without a Mac
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
 export const PROBLEMS: Record<string, string> = {
   build_failed: "The last build failed. This usually means your Apple certificates or secrets need fixing.",
-  runner_retries_exhausted: "GitHub could not find a Mac to build on, even after several tries. Guardian will try again at the next check, or you can schedule a build for a quiet time.",
+  runner_retries_exhausted: "GitHub could not find a Mac to build on, even after several tries. Guardian will try again at the next check. If you need a build sooner, press Build as soon as possible and Guardian will keep trying overnight until it lands.",
+  asap_gave_up: "GitHub didn't have a Mac free on any night for two weeks, so Guardian stopped trying the build you asked for. Press Build as soon as possible to start again.",
   stuck: "A build has been running for more than 10 hours. It may need to be cancelled on GitHub.",
   dispatch_unconfirmed: "Guardian asked GitHub to start a build but could not confirm it began. Check the Actions tab on GitHub.",
   access_lost: "Guardian lost access to this repo. Make sure the GitHub App is still installed on it.",
@@ -219,6 +217,9 @@ export function cardModel(r: RepoRow, now: number) {
         `Guardian tries again at ${t(p.retryAt, "time")} (attempt ${p.attempt + 1} of ${p.attempts})` +
         (p.giveUpBy ? ` and keeps trying until about ${t(p.giveUpBy, "time")}.` : ".") +
         (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See the last attempt</a>` : "");
+    } else if (r.asap_since) {
+      headline = `${app} is building now`;
+      sentence = `Guardian is working on the build you asked for. Each try waits for GitHub to free up a Mac. When one doesn't get a Mac, Guardian starts the next a few minutes later, through the night.${r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : ""}`;
     } else {
       headline = `${app} is building now`;
       const which = p && p.attempt > 1 ? `Attempt ${p.attempt} of ${p.attempts} is running` : "A build is running";
@@ -240,7 +241,14 @@ export function cardModel(r: RepoRow, now: number) {
     headline = `${app} protection is paused`;
     sentence = "Guardian is not checking this app until you resume it.";
   }
-  if (r.scheduled_at && tone !== "paused") sentence += ` A build you scheduled starts ${t(r.scheduled_at, "datetime")}.`;
+  if (r.asap_since && r.asap_next && tone !== "paused" && r.status !== "building") {
+    if (tone === "ok") {
+      tone = "busy";
+      headline = `${app} build is coming up`;
+      sentence = "";
+    } else sentence += " ";
+    sentence += `Guardian starts the build you asked for ${t(r.asap_next, "datetime")}${r.asap_nights ? ", after no Mac came free last night" : ""}. It keeps trying through the night, and every night after, until the build lands.`;
+  }
   return { app, headline, sentence, tone, expires, daysLeft };
 }
 
@@ -291,7 +299,7 @@ function card(r: RepoRow, now: number): string {
     <div><div class="k">Next monthly build</div><div class="v">${t(nextMonthlySunday(now), "date")}</div></div>
   </div>
   <div class="btns">${buttons}</div>
-  ${m.tone === "paused" ? "" : scheduleBlock(r, now)}
+  ${m.tone === "paused" ? "" : buildBlock(r)}
 </article>`;
 }
 
@@ -336,18 +344,15 @@ ${emails.length ? `<form method="post" action="/apps/alerts/remove" data-busy="T
 </details>${emails.length ? weeklyNoteForm(rows) : ""}</section>`;
 }
 
-function scheduleBlock(r: RepoRow, now: number): string {
-  if (r.scheduled_at) {
-    return `<details class="sched" open><summary>Scheduled build</summary>
-<p class="hint" style="margin-top:8px">Starts ${t(r.scheduled_at, "datetime")}. If no Mac is free, Guardian keeps retrying for about 4 hours.</p>
-<form method="post" action="/apps/${r.repo_id}/unschedule" data-busy="Cancelling..." class="f"><button>Cancel scheduled build</button></form></details>`;
+function buildBlock(r: RepoRow): string {
+  if (r.asap_since) {
+    return `<details class="sched" open><summary>Build as soon as possible</summary>
+<p class="hint" style="margin-top:8px">Guardian is on it. It tries hardest overnight US time, from about 10 PM to 7 AM Central, starting one try after another. If the build doesn't land by morning, you'll get an email and Guardian keeps going the next night. You don't need to do anything.</p>
+<form method="post" action="/apps/${r.repo_id}/stop" data-busy="Stopping..." class="f"><button>Stop trying</button></form></details>`;
   }
-  return `<details class="sched"><summary>Schedule a build</summary>
-<form method="post" action="/apps/${r.repo_id}/schedule" data-busy="Scheduling..." class="f">
-<label for="when${r.repo_id}" style="font-size:15px">Start at</label>
-<input id="when${r.repo_id}" type="datetime-local" required data-default="${new Date(defaultScheduleTime(now)).toISOString()}">
-<input type="hidden" name="at"><button class="primary">Schedule</button></form>
-<p class="hint">GitHub's Macs are usually least busy early morning UTC (about 10 PM to 6 AM US Eastern) and on weekends, so the time is set to the next quiet period. You can change it. If no Mac is free, Guardian keeps retrying for about 4 hours.</p></details>`;
+  return `<details class="sched"><summary>Need a build?</summary>
+<p class="hint" style="margin-top:8px">Press the button and Guardian takes it from there. GitHub's Macs are least busy overnight US time, so Guardian tries hardest from about 10 PM to 7 AM Central, one try after another. If the build doesn't land by morning, you'll get an email and Guardian tries again the next night, until it does.</p>
+<form method="post" action="/apps/${r.repo_id}/build" data-busy="Starting..." class="f"><button class="primary">Build as soon as possible</button></form></details>`;
 }
 
 export interface WaitingRow {
