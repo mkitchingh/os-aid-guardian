@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
+import { Engine, holdForCheck, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
@@ -417,6 +417,55 @@ describe("safety", () => {
   });
 });
 
+
+describe("check only", () => {
+  const appGroupFailure = (id: number, at: string) => {
+    gh.jobs.set(id, [
+      job({ id: id * 10, name: "Build", conclusion: "failure", steps: [{ name: "Fastlane Build & Archive", conclusion: "success" }, { name: "Check certificates after a failed build", conclusion: "failure" }] as never }),
+    ]);
+    gh.logs.set(id * 10, `${at} ##[error]\u274C Assign the Trio App Group (group.org.nightscout.x.trio.trio-app-group) to these identifiers on developer.apple.com: Trio Watch Complication (org.nightscout.x.trio.watchkitapp.TrioWatchComplication). You only need to do this once.\n${at} ##[error]\u274C The build failed. See the "Fastlane Build & Archive" step for details.`);
+    return run({ id, status: "completed", conclusion: "failure", created_at: at, html_url: `https://gh/runs/${id}` });
+  };
+  it("looks but never touches GitHub: a running build isn't followed, a due build isn't started", async () => {
+    now = utc("2027-01-10T06:48:00"); // monthly Sunday: a protected repo would build now
+    gh.workflow.state = "disabled_inactivity";
+    gh.runs = [run({ id: 610, status: "queued", conclusion: null, created_at: "2027-01-10T06:40:00Z" })];
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now, checkOnly: true }), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(s.run).toBeUndefined();
+    expect(s.phase).toBe("idle");
+    expect(s.checkOnly).toBe(true);
+    expect(s.nextAt).toBe(utc("2027-01-17T06:48:00")); // just next week's look
+  });
+
+  it("finds why the last build failed, with the fix", async () => {
+    now = utc("2026-12-23T15:00:00");
+    gh.runs = [appGroupFailure(703, "2026-12-22T00:45:00Z")];
+    const s = await engine().wake(state("live", { lastUploadAt: utc("2026-11-25T20:00:00"), nextAt: now, checkOnly: true }), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(s.lastOutcome).toBe("build_failed");
+    expect(s.failure?.cause).toMatch(/App Group/);
+    expect(s.failure?.fix.length).toBeGreaterThan(0);
+  });
+
+  it("notes when the last build just didn't get a Mac", async () => {
+    now = utc("2026-12-23T15:00:00");
+    gh.runs = [run({ id: 620, status: "completed", conclusion: "failure", created_at: "2026-12-23T14:00:00Z" })];
+    gh.jobs.set(620, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
+    const s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-01T20:00:00"), nextAt: now, checkOnly: true }), "alarm");
+    expect(s.lastNoMac).toBe(utc("2026-12-23T14:00:00"));
+    expect(gh.mutations()).toEqual([]);
+  });
+
+  it("holdForCheck leaves nothing for the timer to act on", () => {
+    now = utc("2026-12-23T15:00:00");
+    const s = state("live", { phase: "retry_wait", run: { id: 1, url: "u", startedBy: "guardian", retries: 1, firstSeenAt: now, retryAt: now + 60_000 }, asap: { setAt: now, nextAt: now, nights: 0, tries: 0, tonight: 0 } });
+    holdForCheck(s, now);
+    expect(s).toMatchObject({ checkOnly: true, phase: "idle", run: undefined, asap: undefined });
+    expect(s.nextAt).toBe(utc("2026-12-27T06:48:00"));
+  });
+});
 
 describe("LoopCaregiver", () => {
   it("on its monthly Sunday, after its own 13:33 UTC slot, turns the workflow back on and builds from dev", async () => {

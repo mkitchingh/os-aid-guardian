@@ -61,3 +61,59 @@ describe("Build as soon as possible", () => {
     expect(html).not.toMatch(/Attempt \d+ of/);
   });
 });
+
+describe("check why my build failed: the page", () => {
+  const now = Date.parse("2026-12-23T15:00:00Z");
+  const base = { repo_id: 3, full_name: "v/Trio", app: "trio", mode: "live", check_only: 1, notify_email: null, notify_pending: null, last_upload_at: now - 28 * 86400_000, run_url: "https://gh/runs/703" };
+  const html = async (over: Record<string, unknown>) => (await appsPage("v", [{ ...base, ...over } as never], null, now, { selfService: true }).text());
+
+  it("a failed build: the cause, the steps, and the offer to protect", async () => {
+    const h = await html({ status: "attention", last_outcome: "build_failed", failure_cause: "Trio 1.1.0's Apple Watch app needs the Trio App Group.", failure_fix: JSON.stringify(["Add the App Group to the Trio Watch App identifier.", "Run the build action again."]) });
+    expect(h).toContain("Why your last Trio build failed");
+    expect(h).toContain("Most likely: Trio 1.1.0&#39;s Apple Watch app needs the Trio App Group.");
+    expect(h).toContain("<li>Add the App Group to the Trio Watch App identifier.</li>");
+    expect(h).toContain('action="/apps/3/protect"');
+    expect(h).toContain('action="/apps/3/recheck"');
+    expect(h).toContain("Right now Guardian is only checking.");
+    // None of the protected card's buttons.
+    expect(h).not.toContain('action="/apps/3/check"');
+    expect(h).not.toContain('action="/apps/3/build"');
+    expect(h).not.toContain('action="/apps/3/pause"');
+  });
+
+  it("no Mac: says the setup looks fine", async () => {
+    const h = await html({ status: "protected", last_outcome: "not_due", last_no_mac: now - 3600_000 });
+    expect(h).toContain("Your setup looks fine");
+    expect(h).toContain("GitHub had no Mac free for it");
+  });
+
+  it("all good: says so, with the date rendered as a date, not as text", async () => {
+    const h = await html({ status: "protected", last_outcome: "built" });
+    expect(h).toContain("Your last Trio build worked");
+    expect(h).toContain("works until about <time");
+    expect(h).not.toContain("&lt;time");
+  });
+
+  it("never built", async () => {
+    const h = await html({ status: "protected", last_outcome: "not_due", last_upload_at: null });
+    expect(h).toContain("Trio hasn&#39;t been built yet");
+  });
+
+  it("is plain text: no em dashes", async () => {
+    const h = await html({ status: "attention", last_outcome: "build_failed", failure_cause: "x", failure_fix: "[]" });
+    expect(h).not.toContain("\u2014");
+  });
+});
+
+describe("the home page", () => {
+  it("offers both: check (nothing changes) and protect", async () => {
+    const { homePage } = await import("../src/pages");
+    const h = await homePage({ signupOpen: true, signedIn: null, notice: null }).text();
+    expect(h).toContain('href="/check"');
+    expect(h).toContain("Check why my build failed");
+    expect(h).toContain('href="/start"');
+    expect(h).toContain("Protect my app");
+    expect(h).toContain("Checking changes nothing.");
+    expect(h).not.toContain("\u2014");
+  });
+});

@@ -25,6 +25,7 @@ function fakeStorage() {
     alarm: () => alarm,
     get: async (k: string) => map.get(k),
     put: async (k: string, v: unknown) => void map.set(k, structuredClone(v)),
+    delete: async (k: string) => map.delete(k),
     setAlarm: async (t: number) => void (alarm = t),
     getAlarm: async () => alarm,
     deleteAlarm: async () => void (alarm = null),

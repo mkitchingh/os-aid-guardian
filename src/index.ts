@@ -9,6 +9,7 @@ import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
 import { cfConfig, normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress } from "./alerts";
+import { freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
 
@@ -235,9 +236,10 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       const hasPending = await env.DB.prepare(`SELECT 1 FROM repos WHERE notify_pending IS NOT NULL AND repo_id IN (${marks}) LIMIT 1`).bind(...ids).first();
       if (hasPending) await promoteVerified(env.DB, cf, ids, fetch, catchUp(env)).catch(() => 0);
     }
-    if (ids.length) {
+    const loadRows = async () => {
+      if (!ids.length) return [];
       const marks = ids.map((_, i) => `?${i + 1}`).join(",");
-      rows = (
+      return (
         await env.DB.prepare(
           `SELECT r.*, (SELECT run_url FROM events e WHERE e.repo_id = r.repo_id AND e.run_url IS NOT NULL ORDER BY e.id DESC LIMIT 1) AS run_url
            FROM repos r WHERE r.status != 'removed' AND r.repo_id IN (${marks}) ORDER BY r.full_name`,
@@ -245,6 +247,16 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
           .bind(...ids)
           .all<RepoRow>()
       ).results;
+    };
+    rows = await loadRows();
+    // Came through "Check why my build failed": the repos they just added are
+    // only checked until they turn on protection. Repos they already had stay as they are.
+    const checking = readCookie(req, CHECK_COOKIE) === "1";
+    if (checking && rows.length) {
+      const fresh = freshForCheck(rows, Date.now());
+      let changed = false;
+      for (const r of fresh) changed = (await guardian(env, r.repo_id).setCheckOnly()) || changed;
+      if (changed) rows = await loadRows();
     }
     // One person, one alert address: a repo of theirs with none (say, a fork in
     // an organization they added later) uses the one their other repos use.
@@ -298,13 +310,16 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       return new Response(null, { status: 303, headers });
     }
     // Just installed and no address yet: ask for one before anything else.
-    if (cf && w !== null && rows.length && noAddress && !given) return emailStepPage(session.login, rows.length);
-    return appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
+    // Someone who only came to check is asked when they turn on protection.
+    if (cf && w !== null && rows.length && noAddress && !given && !checking) return emailStepPage(session.login, rows.length);
+    const page = appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
       selfService: Boolean(cf),
       welcome: w !== null && /^\d$/.test(w) ? Number(w) : null,
       waiting,
       denied,
     });
+    if (checking && rows.length) page.headers.append("set-cookie", cookie(CHECK_COOKIE, "", 0));
+    return page;
   }
 
   const a = url.pathname.match(/^\/apps\/alerts(?:\/(check|remove|weekly-on|weekly-off))?$/);
@@ -335,7 +350,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
 
-  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|build|stop|schedule|unschedule|autobuild-on|autobuild-off)$/);
+  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|build|stop|schedule|unschedule|autobuild-on|autobuild-off|protect|recheck)$/);
   if (req.method === "POST" && m) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
     const repoId = Number(m[1]);
@@ -344,6 +359,16 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     let notice: string;
     if (m[2] === "check") {
       notice = await checkNow(env, repoId);
+    } else if (m[2] === "protect" || m[2] === "recheck") {
+      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
+      if (!enrolled) return new Response("Not found", { status: 404 });
+      if (m[2] === "recheck") {
+        await guardian(env, repoId).recheck();
+        notice = "Checked again.";
+      } else {
+        const on = await guardian(env, repoId).protect();
+        notice = on ? "Protection is on. Guardian will keep this app building from now on." : "Protection is already on.";
+      }
     } else if (["build", "stop", "schedule", "unschedule"].includes(m[2]!)) {
       // "schedule" and "unschedule" are the old form names, from a page opened before the change.
       const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
@@ -384,6 +409,15 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
 // The address someone gives before the GitHub install, kept until they're back.
 const SIGNUP_COOKIE = "guardian_signup";
 
+// Set by "Check why my build failed", read when the person lands back on their
+// page after the GitHub install. Only repos that signed up this recently count.
+const CHECK_COOKIE = "guardian_check";
+
+async function check(env: Env, url: URL): Promise<Response> {
+  if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
+  return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(CHECK_COOKIE, "1", 86400) } });
+}
+
 async function start(req: Request, env: Env, url: URL): Promise<Response> {
   if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
   // Without self-service alerts there's nothing to ask for.
@@ -408,6 +442,7 @@ export default {
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
     if (url.pathname === "/start") return start(req, env, url);
+    if (url.pathname === "/check") return check(env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     const icon = iconResponse(url.pathname);
