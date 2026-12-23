@@ -177,3 +177,24 @@ describe("a license-agreement failure", () => {
     expect(m.text).not.toContain("The log names your TEAMID secret");
   });
 });
+
+describe("an app that has already expired", () => {
+  const gone = attention("expiry_warning", { lastUploadAt: now - 94 * DAY });
+  it("says it has expired, never a negative number of days", () => {
+    const m = renderEmail("expiry_warning", gone, now);
+    expect(m.subject).toBe("Trio has expired");
+    expect(m.text).toContain("Your Trio TestFlight build has expired");
+    expect(m.text).toContain("stopped working around");
+    expect(m.text + m.html).not.toMatch(/-\d+ day|\u2014/);
+  });
+  it("says the same in the still-trying email", () => {
+    const m = renderEmail("expiring_retrying", attention("expiring_retrying", { lastUploadAt: now - 94 * DAY }), now);
+    expect(m.subject).toBe("Trio has expired and GitHub has no Mac free");
+    expect(m.text).toContain("expired around");
+    expect(m.text).not.toContain("expires soon");
+  });
+  it("still counts down before it expires", () => {
+    expect(renderEmail("expiry_warning", attention("expiry_warning", { lastUploadAt: now - 85 * DAY }), now).subject).toBe("Trio expires in 5 days");
+    expect(renderEmail("expiry_warning", attention("expiry_warning", { lastUploadAt: now - 89 * DAY - DAY / 2 }), now).subject).toBe("Trio expires today");
+  });
+});

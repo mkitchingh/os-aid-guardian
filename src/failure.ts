@@ -36,7 +36,7 @@ const REVOKE = "In your Apple Developer account, under Certificates, revoke the 
 const RUN_AGAIN = "Run the build action again.";
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 2;
+export const RULES_VERSION = 3;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -104,7 +104,7 @@ const RULES: Rule[] = [
     fix: ["On GitHub, open the token's settings, tick only the workflow scope (it includes repo), and press Update token.", RUN_AGAIN],
   },
   {
-    match: /ENABLE_NUKE_CERTS/,
+    match: /no valid distribution certificate found|renewal of (the )?certificates? was skipped/i,
     cause: "Your Distribution certificate expired, and automatic renewal is off because the ENABLE_NUKE_CERTS variable isn't set to true.",
     fix: ["In your fork's settings, add the Actions variable ENABLE_NUKE_CERTS with the value true.", RUN_AGAIN],
   },
@@ -164,6 +164,31 @@ const RULES: Rule[] = [
 const NOISE = /there are no local code signing identities found|secitemcopymatching|could not be found in the keychain/i;
 const ERROR_LINE = /\[!\]|(^|\s)error:|##\[error\]|fatal:/i;
 
+// GitHub prints each step's script and settings at the top of the step, between
+// "##[group]Run ..." and "##[endgroup]", with the script lines in cyan. That text
+// is the same in every build and holds the build's own error messages as source
+// code (echo "::error::..."), so reading it would find problems that never
+// happened. Only what the steps actually printed is kept.
+const SCRIPT_LINE = /^(\d{4}-\d\d-\d\dT[\d:.]+Z\s?)?\u001b\[36;1m/;
+export function withoutScripts(log: string): string {
+  const out: string[] = [];
+  let inRun = false;
+  for (const line of log.split("\n")) {
+    const body = line.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s?/, "");
+    if (body.startsWith("##[group]Run ")) {
+      inRun = true;
+      continue;
+    }
+    if (inRun) {
+      if (body.startsWith("##[endgroup]")) inRun = false;
+      continue;
+    }
+    if (SCRIPT_LINE.test(line)) continue;
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
 function clean(line: string): string {
   return line
     .replace(/\u001b\[[0-9;]*m/g, "") // terminal colors
@@ -195,7 +220,7 @@ function namedSecret(lines: string[]): string | null {
 }
 
 export function explainFailure(job: string, step: string | null, log: string | null, conclusion = "failure"): Failure {
-  const lines = (log ?? "").split("\n").map(clean).filter((l) => l && !NOISE.test(l));
+  const lines = withoutScripts(log ?? "").split("\n").map(clean).filter((l) => l && !NOISE.test(l));
   const secret = namedSecret(lines);
   // Every rule that matches, most specific first. The first is the main cause;
   // up to two more are reported as also found.

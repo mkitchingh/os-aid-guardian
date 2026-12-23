@@ -1004,6 +1004,26 @@ describe("the first look when a repo is added", () => {
     expect(e.events).toEqual([]);
   });
 
+  it("corrects a cause read by older rules, once, and sends nothing", async () => {
+    now = utc("2026-12-23T05:00:00");
+    gh.runs = [appGroupFailure(703, "2026-12-20T00:45:00Z")];
+    const old = state("live", {
+      phase: "attention",
+      lastOutcome: "build_failed",
+      nextAt: now + 3 * DAY,
+      failure: { job: "Build", step: "Fastlane Build & Archive", cause: "Your Distribution certificate expired, and automatic renewal is off because the ENABLE_NUKE_CERTS variable isn't set to true.", fix: [], excerpt: null, runUrl: "https://gh/runs/703", reread: RULES_VERSION - 1 },
+    });
+    let e = engine();
+    const s = await e.fillCause(old);
+    expect(s.failure?.cause).toMatch(/App Group/);
+    expect(s.failure?.reread).toBe(RULES_VERSION);
+    expect(kinds(e)).toEqual(["cause_found"]);
+    expect(gh.mutations()).toEqual([]);
+    e = engine();
+    expect(await e.fillCause(s)).toEqual(s);
+    expect(e.events).toEqual([]);
+  });
+
   it("fills in a missing cause without running a check or changing anything on GitHub", async () => {
     now = utc("2026-12-23T04:00:00");
     gh.runs = [appGroupFailure(703, "2026-12-20T00:45:00Z")];

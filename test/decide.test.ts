@@ -149,3 +149,10 @@ describe("the missing-runner helper job (Trio 1.1.0, Loop dev)", () => {
     expect(classifyRun(run, jobs, "Build")).toBe("runner_start");
   });
 });
+
+describe("expiryWords", () => {
+  it("reads naturally on both sides of the date", async () => {
+    const { expiryWords } = await import("../src/decide");
+    expect([5, 1, 0, -1, -4].map(expiryWords)).toEqual(["expires in 5 days", "expires tomorrow", "expires today", "expired yesterday", "expired 4 days ago"]);
+  });
+});
