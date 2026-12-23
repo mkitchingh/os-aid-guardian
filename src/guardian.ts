@@ -6,7 +6,7 @@ import { appByKey } from "./apps";
 import { Engine, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
 import { inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
-import { emailEvent, FROM, planEmail, renderEmail } from "./notify";
+import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
 import { addEvents, macOdds, markRemoved, saveRepo } from "./store";
 import { defaultCheckTime, repoOffsetMinutes } from "./time";
 
@@ -39,6 +39,15 @@ export interface Enrollment {
 // One instance per protected repo, named by the repo's numeric ID. It owns that
 // repo's state and wakes itself with an alarm, so a thousand repos are a
 // thousand small independent timers rather than one big loop.
+// Notes about something that just happened. Each goes out once: the flag that
+// asks for it is cleared as soon as it's sent, so a later look or catch-up
+// can't send it again.
+const ONE_TIME = new Set(["built_by_guardian", "asap_morning"]);
+function sent(s: RepoState, kind: string) {
+  if (kind === "built_by_guardian") s.justBuilt = undefined;
+  if (kind === "asap_morning") s.asapMorning = undefined;
+}
+
 export class RepoGuardian extends DurableObject<Env> {
   private app: GitHubApp | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -105,6 +114,9 @@ export class RepoGuardian extends DurableObject<Env> {
   // logs what it would send. A failed send is logged and never blocks the check.
   private async notify(next: RepoState, events: Engine["events"]): Promise<void> {
     const now = Date.now();
+    // Notes left over from an earlier wake are dropped, not sent late.
+    if (next.justBuilt && now - next.justBuilt.at >= STALE_NOTE) next.justBuilt = undefined;
+    if (next.asapMorning && now - next.asapMorning.at >= STALE_NOTE) next.asapMorning = undefined;
     const emailed = (await this.ctx.storage.get<string>("emailed")) ?? null;
     const plan = planEmail(next, emailed, now);
     if (!plan.send) {
@@ -118,6 +130,12 @@ export class RepoGuardian extends DurableObject<Env> {
     const extra = splitCc(row?.notify_cc).filter((e) => e !== to);
     const all = [...(to ? [to] : []), ...extra];
     if (!all.length) {
+      if (ONE_TIME.has(plan.send.kind)) {
+        // A note about something that already happened: no use sending it days later.
+        events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set.` });
+        sent(next, plan.send.kind);
+        return;
+      }
       // Not marked as sent, so it goes out once an address is added.
       events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set yet. It will be sent once one is.` });
       return;
@@ -125,6 +143,7 @@ export class RepoGuardian extends DurableObject<Env> {
     if (next.mode !== "live" || !this.env.EMAIL) {
       if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
       for (const addr of all) events.push(emailEvent(plan.send, addr, true));
+      sent(next, plan.send.kind);
       return;
     }
     // Only verified addresses, not in the first minutes after verification, and
@@ -157,8 +176,10 @@ export class RepoGuardian extends DurableObject<Env> {
     }
     const nextBlocked = updateBlocked(blocked, refused, plan.emailed, now);
     if (Object.keys(nextBlocked).length || Object.keys(blocked).length) await this.ctx.storage.put("mailBlocked", nextBlocked);
-    if (anySent) await this.ctx.storage.put("emailed", plan.emailed);
-    else if (refused.length) {
+    if (anySent) {
+      await this.ctx.storage.put("emailed", plan.emailed);
+      sent(next, plan.send.kind);
+    } else if (refused.length) {
       // Nobody got it: try again once the refusal wait is over.
       const at = Math.min(...refused.map((a) => nextBlocked[a]!.until));
       this.mailRetryAt = Math.min(this.mailRetryAt ?? Infinity, at);
