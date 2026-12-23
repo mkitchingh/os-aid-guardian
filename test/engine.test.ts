@@ -463,10 +463,12 @@ describe("builds the person asked for as soon as possible", () => {
     expect(new Date(nightEnd(utc("2026-12-23T05:00:00"))).toISOString()).toBe("2026-12-23T13:00:00.000Z");
   });
 
-  it("asked during the day: waits for tonight instead of trying now", async () => {
+  it("asked during the day: the first try is set for tonight, and an early wake keeps it", async () => {
     now = utc("2026-12-23T13:40:00"); // 7:40 AM Central
+    const asked = asking();
+    expect(asked.asap?.nextAt).toBe(utc("2026-12-24T04:00:00")); // not "now": the page and admin show the real time
     const e = engine();
-    const s = await e.wake(asking(), "alarm");
+    const s = await e.wake(asked, "alarm"); // woken early, as by the sweep
     expect(gh.mutations()).toEqual([]);
     expect(s.asap?.nextAt).toBe(utc("2026-12-24T04:00:00"));
     expect(s.nextAt).toBe(utc("2026-12-24T04:00:00"));
@@ -625,8 +627,9 @@ describe("builds the person asked for as soon as possible", () => {
     const s = state("live", { scheduled: { at: utc("2026-12-26T03:07:00"), setAt: now - DAY }, nextAt: now + 4 * DAY });
     expect(migrateScheduled(s, now)).toBe(true);
     expect(s.scheduled).toBeUndefined();
-    expect(s.asap).toMatchObject({ setAt: now - DAY, nextAt: now, nights: 0 });
-    expect(s.nextAt).toBe(now);
+    // 7:40 AM Central: the first try is tonight, and the timer says so.
+    expect(s.asap).toMatchObject({ setAt: now - DAY, nextAt: utc("2026-12-24T04:00:00"), nights: 0 });
+    expect(s.nextAt).toBe(utc("2026-12-24T04:00:00"));
     const auto = state("live", { scheduled: { at: now + HOUR, setAt: now, auto: true } });
     expect(migrateScheduled(auto, now)).toBe(false);
     expect(auto.scheduled?.auto).toBe(true);

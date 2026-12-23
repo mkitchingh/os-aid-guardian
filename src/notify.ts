@@ -123,7 +123,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           subject: `${app} needs you: the build failed`,
           headline: `Your ${app} build failed`,
           what: f.cause
-            ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${f.secret && !f.cause.includes(f.secret) ? ` The log names your ${f.secret} secret.` : ""}${expiryLine}`
+            ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${f.secret && !f.cause.includes(f.secret) && !/license agreement/i.test(f.cause) ? ` The log names your ${f.secret} secret.` : ""}${expiryLine}`
             : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
           todo: f.cause
             ? [...f.fix.filter((t) => t !== "Run the build action again."), tryAgain]
