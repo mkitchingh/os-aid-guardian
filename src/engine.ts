@@ -199,7 +199,9 @@ export class Engine {
         await this.weeklyCheck(s, app, gh, reason === "check_now" ? now : s.nextAt, reason);
         if (reason === "alarm" && s.weeklyNote) s.weeklyNoteDue = true;
       } else {
-        // Woken early (for example by the sweep): keep the existing schedule.
+        // Woken early (for example by the sweep): keep the existing schedule,
+        // but never past the next try of a build the person asked for.
+        if (s.asap && s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, Math.max(s.asap.nextAt, now));
       }
     } catch (e) {
       await this.handleError(s, e);
@@ -1026,17 +1028,22 @@ export function holdForCheck(s: RepoState, now: number): RepoState {
 // open, otherwise waits for it.
 export function requestAsap(s: RepoState, now: number): boolean {
   if (s.asap) return false;
-  s.asap = { setAt: now, nextAt: now, nights: 0, tries: 0, tonight: 0 };
+  s.asap = { setAt: now, nextAt: firstAsapTry(now), nights: 0, tries: 0, tonight: 0 };
   return true;
+}
+
+// Right away if tonight's window is open and a try still fits, otherwise when it opens.
+export function firstAsapTry(now: number): number {
+  return inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now) ? now : nextNightStart(now);
 }
 
 // Builds people scheduled for a time of their choosing become builds as soon
 // as possible: Guardian now picks the hours that have a chance.
 export function migrateScheduled(s: RepoState, now: number): boolean {
   if (!s.scheduled || s.scheduled.auto) return false;
-  if (!s.asap) s.asap = { setAt: s.scheduled.setAt, nextAt: now, nights: 0, tries: 0, tonight: 0 };
+  if (!s.asap) s.asap = { setAt: s.scheduled.setAt, nextAt: firstAsapTry(now), nights: 0, tries: 0, tonight: 0 };
   s.scheduled = undefined;
-  if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, now);
+  if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, s.asap.nextAt);
   return true;
 }
 

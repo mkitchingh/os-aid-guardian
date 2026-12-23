@@ -58,7 +58,8 @@ describe("Build as soon as possible, from the person's page", () => {
     const r = await g.buildAsap();
     expect(r).toEqual({ ok: true, startsAt: NIGHT, already: false });
     expect((await storage.get("state") as RepoState).asap).toMatchObject({ setAt: DAYTIME, nights: 0 });
-    expect(await row()).toMatchObject({ asap_since: DAYTIME, asap_nights: 0 });
+    expect(await row()).toMatchObject({ asap_since: DAYTIME, asap_next: NIGHT, asap_nights: 0 });
+    expect(storage.alarm()).toBe(NIGHT); // even though the weekly check is days away
     // Pressing it again doesn't start a second request.
     expect(await g.buildAsap()).toEqual({ ok: true, startsAt: NIGHT, already: true });
     const ev = (await db.prepare("SELECT kind FROM events WHERE repo_id = 7").all<{ kind: string }>()).results.map((e) => e.kind);
@@ -104,6 +105,6 @@ describe("Build as soon as possible, from the person's page", () => {
     expect(after.scheduled).toBeUndefined();
     expect(after.asap).toMatchObject({ setAt: DAYTIME - 3600_000 });
     expect(await row()).toMatchObject({ asap_since: DAYTIME - 3600_000, scheduled_at: null });
-    expect(storage.alarm()).toBe(DAYTIME); // wakes now, then waits for tonight
+    expect(storage.alarm()).toBe(NIGHT); // first try tonight
   });
 });
