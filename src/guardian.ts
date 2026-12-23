@@ -1,5 +1,5 @@
 import { recordSent } from "./sent";
-import { splitCc } from "./alerts";
+import { cfConfig, listDestinations, splitCc } from "./alerts";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
 import { Engine, initialState, nextWake, publicStatus, refreshSchedule, scheduleTime, type Mode, type RepoState } from "./engine";
@@ -37,6 +37,9 @@ export interface Enrollment {
 // One instance per protected repo, named by the repo's numeric ID. It owns that
 // repo's state and wakes itself with an alarm, so a thousand repos are a
 // thousand small independent timers rather than one big loop.
+// How long after Cloudflare verifies an address before Guardian emails it.
+const SETTLE_MS = 10 * 60_000;
+
 // Mail service errors that won't clear up by trying again soon.
 const REFUSED = new Set(["E_RECIPIENT_PLAN_RESTRICTED", "E_RECIPIENT_NOT_ALLOWED", "E_RECIPIENT_SUPPRESSED"]);
 
@@ -68,7 +71,7 @@ export class RepoGuardian extends DurableObject<Env> {
   private async persist(s: RepoState, events: Engine["events"] = []): Promise<void> {
     await this.ctx.storage.put("state", s);
     if (s.paused) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(s.nextAt);
+    else await this.ctx.storage.setAlarm(Math.min(s.nextAt, this.takeMailRetry()));
     const now = Date.now();
     await addEvents(this.env.DB, s.repoId, events, now);
     await saveRepo(this.env.DB, s, now);
@@ -123,6 +126,11 @@ export class RepoGuardian extends DurableObject<Env> {
       events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set yet. It will be sent once one is.` });
       return;
     }
+    if (next.mode === "live" && this.env.EMAIL) {
+      const ready = await this.readyAddresses(all, now, events);
+      if (!ready) return; // nothing verified long enough yet; not marked sent, so it goes out later
+      all.splice(0, all.length, ...ready);
+    }
     if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
     if (next.mode !== "live" || !this.env.EMAIL) {
       for (const addr of all) events.push(emailEvent(plan.send, addr, true));
@@ -152,6 +160,39 @@ export class RepoGuardian extends DurableObject<Env> {
     if (Object.keys(live).length || Object.keys(blocked).length) await this.ctx.storage.put("mailBlocked", live);
     // If nobody got it, let the next problem check try again rather than marking this one sent.
     if (!anySent) await this.ctx.storage.put("emailed", emailed);
+  }
+
+  // Only send to addresses Cloudflare has verified, and not in the first few
+  // minutes after verification: right after someone clicks the link, the mail
+  // service can still refuse the address. Returns null when none is ready.
+  private mailRetryAt: number | undefined;
+  private takeMailRetry(): number {
+    const at = this.mailRetryAt ?? Infinity;
+    this.mailRetryAt = undefined;
+    return at;
+  }
+  private async readyAddresses(all: string[], now: number, events: Engine["events"]): Promise<string[] | null> {
+    const cf = cfConfig(this.env);
+    if (!cf) return all;
+    let when: Map<string, number | null>;
+    try {
+      when = new Map((await listDestinations(cf)).map((d) => [d.email, d.verified ? Date.parse(d.verified) : null]));
+    } catch {
+      return all; // can't check; send as before
+    }
+    const ready = all.filter((a) => (when.get(a) ?? Infinity) <= now - SETTLE_MS);
+    const fresh = all.filter((a) => {
+      const v = when.get(a);
+      return v != null && v > now - SETTLE_MS;
+    });
+    if (fresh.length) this.mailRetryAt = Math.min(...fresh.map((a) => when.get(a)! + SETTLE_MS));
+    const unverified = all.filter((a) => when.get(a) == null).sort();
+    const key = unverified.join(",");
+    if (key && key !== (await this.ctx.storage.get<string>("unverifiedLogged"))) {
+      events.push({ kind: "address_unverified", detail: `Not emailing ${unverified.join(", ")} until the address is verified in Cloudflare.` });
+      await this.ctx.storage.put("unverifiedLogged", key);
+    }
+    return ready.length ? ready : null;
   }
 
   async alarm(): Promise<void> {
@@ -222,7 +263,7 @@ export class RepoGuardian extends DurableObject<Env> {
       if (!s || (s.phase !== "attention" && !s.headsUp)) return;
       const events: Engine["events"] = [];
       await this.notify(s, events);
-      if (events.length) await this.persist(s, events);
+      if (events.length || this.mailRetryAt) await this.persist(s, events);
     });
   }
 
