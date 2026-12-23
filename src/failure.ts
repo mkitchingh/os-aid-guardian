@@ -35,8 +35,21 @@ export const ERRORS_PAGE = "https://loopkit.github.io/loopdocs/browser/bb-errors
 const REVOKE = "In your Apple Developer account, under Certificates, revoke the Distribution certificates. Leave Development certificates alone.";
 const RUN_AGAIN = "Run the build action again.";
 
+// Bump when RULES change, so failures recorded without a cause are read again.
+export const RULES_VERSION = 2;
+
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
+  {
+    match: /CONFLICT \(content\): Merge conflict in \.github\/workflows\//,
+    cause: "Your fork has its own edits to the build workflow files, and they clash with the latest update, so your fork couldn't update itself.",
+    fix: [
+      "On GitHub, open your fork and look at the Sync fork button.",
+      "If it offers Discard commits, that throws away the edits made in your fork and brings it up to date. Only do that if you don't need those edits.",
+      "If you want to keep them, ask in the support group before going further.",
+      RUN_AGAIN,
+    ],
+  },
   // Trio docs
   {
     match: /usernotifications\.time-sensitive/i,

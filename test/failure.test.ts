@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { explainFailure, failedStep, failureSummary } from "../src/failure";
 import { job } from "./decide.test";
+import { errorsFirst } from "../src/engine";
 
 const ts = (l: string) => `2026-12-13T07:02:11.1234567Z ${l}`;
 const log = (...lines: string[]) => lines.map(ts).join("\n");
@@ -139,5 +140,35 @@ describe("the step a failed build points to", () => {
     const log = '##[error]\u274C No valid distribution certificate found. Automated renewal of certificates was skipped because the repository variable ENABLE_NUKE_CERTS is not set to \'true\'.';
     expect(pointedStep(log)).toBeNull();
     expect(pointedStep(null)).toBeNull();
+  });
+});
+
+describe("a fork whose own workflow edits clash with the update", () => {
+  // Lines from a real Sync upstream changes step, Dec 2026.
+  const log = [
+    "2026-12-22T20:43:20.1Z  * branch              main       -> FETCH_HEAD",
+    "2026-12-22T20:43:20.2Z Auto-merging .github/workflows/add_identifiers.yml",
+    "2026-12-22T20:43:20.2Z CONFLICT (content): Merge conflict in .github/workflows/add_identifiers.yml",
+    "2026-12-22T20:43:20.2Z Auto-merging .github/workflows/build_trio.yml",
+    "2026-12-22T20:43:20.2Z CONFLICT (content): Merge conflict in .github/workflows/build_trio.yml",
+    "2026-12-22T20:43:20.3Z Automatic merge failed; fix conflicts and then commit the result.",
+    "2026-12-22T20:43:20.3Z ERROR:  exit 1",
+    "2026-12-22T20:43:20.3Z New commits could not be pulled.",
+    "2026-12-22T20:43:20.4Z ##[error]The process '/usr/bin/sh' failed with exit code 1",
+  ].join("\n");
+
+  it("says the fork's own edits clash, and warns before Discard commits", () => {
+    const f = explainFailure("Check status to decide whether to build", "Sync upstream changes", log);
+    expect(f.cause).toMatch(/own edits to the build workflow files/);
+    expect(f.fix.join(" ")).toMatch(/Discard commits/);
+    expect(f.fix.join(" ")).toMatch(/Only do that if you don't need those edits/);
+    expect(f.excerpt).toMatch(/CONFLICT/);
+    expect(JSON.stringify(f)).not.toMatch(/\u2014/);
+  });
+
+  it("still finds it when the conflict is far from the end of a long log", () => {
+    const long = `${log}\n${Array.from({ length: 2000 }, (_, i) => `2026-12-22T20:44:00.0Z later line ${i}`).join("\n")}`;
+    const f = explainFailure("Check status to decide whether to build", "Sync upstream changes", errorsFirst(long));
+    expect(f.cause).toMatch(/own edits to the build workflow files/);
   });
 });
