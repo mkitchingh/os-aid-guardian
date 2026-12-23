@@ -113,6 +113,26 @@ describe("enrollment flow", () => {
   const install = (repoList: { id: number; full_name: string }[]) =>
     handleWebhook(d, "installation", { action: "created", installation: { id: 77, account: { login: "a", type: "User" } }, repositories: repoList });
 
+  it("a repo taken off and put back within a day is protected again without a second signup email", async () => {
+    repos.set("a/Trio", repo(1, "a/Trio", { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } }));
+    await install([{ id: 1, full_name: "a/Trio" }]);
+    const change = (body: object) => handleWebhook(d, "installation_repositories", { installation: { id: 77, account: { login: "a", type: "User" } }, ...body });
+    const removeNow = async () => {
+      await change({ repositories_removed: [{ id: 1, full_name: "a/Trio" }] });
+      await d.db.prepare("UPDATE repos SET status = 'removed', updated_at = ?2 WHERE repo_id = ?1").bind(1, now).run(); // what remove() does
+    };
+    await removeNow();
+    now += 5 * 60_000;
+    await change({ repositories_added: [{ id: 1, full_name: "a/Trio" }] });
+    expect(enrolled).toEqual([{ repoId: 1, appKey: "trio" }, { repoId: 1, appKey: "trio" }]);
+    expect(mail).toEqual(["New Guardian signup: a/Trio (Trio)"]);
+    // Back after more than a day: that is news again.
+    await removeNow();
+    now += 2 * 86400_000;
+    await change({ repositories_added: [{ id: 1, full_name: "a/Trio" }] });
+    expect(mail).toEqual(["New Guardian signup: a/Trio (Trio)", "New Guardian signup: a/Trio (Trio)"]);
+  });
+
   it("protects a Trio fork on install, ignores other repos, and emails the operator", async () => {
     repos.set("a/Trio", repo(1, "a/Trio", { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } }));
     repos.set("a/notes", repo(2, "a/notes"));

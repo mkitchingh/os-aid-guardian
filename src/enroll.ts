@@ -149,6 +149,8 @@ export function judgeWorkflows(repo: Repo, v: Verdict & { state: "pending" }, wf
   return { ...v, app: app.key, reason: `Not a fork, but has a ${app.name} build workflow. It doesn't have the full set of ${app.name} setup workflows, so it needs your review.` };
 }
 
+const READD_QUIET = 24 * 3600_000;
+
 // Look at up to `limit` new candidates.
 export async function processNew(d: EnrollDeps, limit: number): Promise<number> {
   const rows = (
@@ -188,12 +190,16 @@ export async function processNew(d: EnrollDeps, limit: number): Promise<number> 
       v = judgeWorkflows(repo, v, wfs, opts);
     }
     if (v.state === "enrolled") {
+      // Taken off the App and put back within a day (people do this while
+      // changing which repos Guardian sees): not a new signup, so no notice.
+      const before = await d.db.prepare("SELECT status, updated_at FROM repos WHERE repo_id = ?1").bind(repo.id).first<{ status: string; updated_at: number }>();
+      const back = before?.status === "removed" && now - before.updated_at < READD_QUIET;
       await d.guardian(repo.id).enroll({ repoId: repo.id, fullName: repo.full_name, installationId: row.installation_id, appKey: v.app, copy: Boolean(v.copy) });
       await setCandidate(d.db, row.repo_id, "enrolled", now, { app: v.app, reason: v.copy ? "A copy, not a fork, with the full set of official workflows." : null });
       await d.db.prepare("UPDATE repos SET enrolled_at = COALESCE(enrolled_at, ?2) WHERE repo_id = ?1").bind(repo.id, now).run();
       if (await shareAlertAddress(d.db, repo.id, row.installation_id)) await d.guardian(repo.id).catchUpEmail?.().catch(() => undefined);
       const name = appByKey(v.app)!.name;
-      await d.notifyAdmin(
+      if (!back) await d.notifyAdmin(
         `New Guardian signup: ${repo.full_name} (${name}${v.copy ? ", a copy, not a fork" : ""})`,
         `${repo.full_name} is now protected by Guardian as ${name}.${v.copy ? `\n\nIt isn't a fork. It has the full set of official ${name} workflows, so Guardian approved it on its own.` : ""}\n\nSee everyone: ${SITE}/admin`,
       );
