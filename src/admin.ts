@@ -26,6 +26,9 @@ interface RepoRow {
   check_only?: number | null;
   asap_next?: number | null;
   asap_nights?: number | null;
+  failure_cause?: string | null;
+  failure_fix?: string | null;
+  failure_excerpt?: string | null;
 }
 
 interface EventRow {
@@ -310,6 +313,23 @@ ${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page <
   return shell("OS-AID Guardian admin", email, url.searchParams.get("notice"), body);
 }
 
+// While a build-failed problem is open: the cause, log line and steps Guardian
+// stored, the same ones the person's page and alert email use.
+function failureBox(r: { failure_cause?: string | null; failure_fix?: string | null; failure_excerpt?: string | null }): string {
+  if (!r.failure_cause && !r.failure_excerpt) return "";
+  let fix: string[] = [];
+  try {
+    fix = r.failure_fix ? (JSON.parse(r.failure_fix) as string[]) : [];
+  } catch {
+    fix = [];
+  }
+  return `<h2>Why the last build failed</h2><div class="box">
+<p style="margin-top:0">${r.failure_cause ? esc(r.failure_cause) : '<span class="muted">No cause found.</span>'}</p>
+${r.failure_excerpt ? `<p class="muted" style="margin:0 0 4px">From the build log:</p><pre style="white-space:pre-wrap;word-break:break-word;margin:0 0 12px">${esc(r.failure_excerpt)}</pre>` : ""}
+${fix.length ? `<ol style="margin:0">${fix.map((f) => `<li>${esc(f)}</li>`).join("")}</ol>` : ""}
+</div>`;
+}
+
 export async function adminRepo(env: Env, email: string, repoId: number, notice: string | null): Promise<Response | null> {
   const r = await env.DB.prepare(
     `SELECT r.*, i.account_login FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id WHERE r.repo_id = ?1`,
@@ -342,6 +362,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <a href="/admin/emails?repo=${r.repo_id}" style="align-self:center">Sent emails</a>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>
+${failureBox(r)}
 <h2>Send a message</h2><div class="box">
 <p class="muted" style="margin-top:0">Goes to this repo's alert addresses, in the same look as Guardian's alerts. Leave a blank line between paragraphs. Put one step per line.</p>
 <form method="post" action="/admin/repos/${r.repo_id}/note" data-busy="Sending..." style="display:grid;gap:8px;max-width:640px">

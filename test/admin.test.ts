@@ -116,3 +116,23 @@ describe("sorting and activity", () => {
     expect(week).not.toContain("Started attempt 2 of 4.");
   });
 });
+
+describe("a repo's admin page", () => {
+  it("shows why the last build failed, the log line and the steps, escaped", async () => {
+    const { adminRepo } = await import("../src/admin");
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, last_outcome, failure_cause, failure_fix, failure_excerpt) VALUES (9, 'someone/Trio', 5, 'trio', 'attention', 'live', 0, 'build_failed', 'The app hasn''t been created in App Store Connect.', '["Create the app <now>.","Run it again."]', '[!] Could not find an app')`);
+    const html = await (await adminRepo({ DB: db } as unknown as Env, "me@example.com", 9, null))!.text();
+    expect(html).toContain("Why the last build failed");
+    expect(html).toContain("App Store Connect");
+    expect(html).toContain("[!] Could not find an app");
+    expect(html).toContain("<li>Create the app &lt;now&gt;.</li>");
+  });
+  it("shows no failure box when nothing failed", async () => {
+    const { adminRepo } = await import("../src/admin");
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (9, 'someone/Trio', 5, 'trio', 'protected', 'live', 0)`);
+    const html = await (await adminRepo({ DB: db } as unknown as Env, "me@example.com", 9, null))!.text();
+    expect(html).not.toContain("Why the last build failed");
+  });
+});
