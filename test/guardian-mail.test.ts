@@ -1,0 +1,139 @@
+// End to end through the Durable Object: a held-back email arms a wake-up,
+// and the wake-up sends it. Cloudflare's address API and mail service are faked.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeD1 } from "./d1-shim";
+import { APPS } from "../src/apps";
+import { initialState, type RepoState } from "../src/engine";
+
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(public ctx: unknown, public env: unknown) {}
+  },
+}));
+const { RepoGuardian } = await import("../src/guardian");
+const { SETTLE_MS, REFUSED_RETRY_MS } = await import("../src/mailgate");
+
+const trio = APPS.find((a) => a.key === "trio")!;
+const T0 = Date.parse("2026-12-23T03:00:00Z");
+const ADDR = "v@me.com";
+
+function fakeStorage() {
+  const map = new Map<string, unknown>();
+  let alarm: number | null = null;
+  return {
+    map,
+    alarm: () => alarm,
+    get: async (k: string) => map.get(k),
+    put: async (k: string, v: unknown) => void map.set(k, structuredClone(v)),
+    setAlarm: async (t: number) => void (alarm = t),
+    getAlarm: async () => alarm,
+    deleteAlarm: async () => void (alarm = null),
+  };
+}
+
+describe("sending an alert email", () => {
+  let db: ReturnType<typeof makeD1>;
+  let storage: ReturnType<typeof fakeStorage>;
+  let verifiedAt: string | null;
+  let refuseNext: number;
+  let sent: string[];
+  let g: InstanceType<typeof RepoGuardian>;
+  const realFetch = globalThis.fetch;
+
+  const failedState = (): RepoState => ({
+    ...initialState({ repoId: 7, fullName: "v/Trio", installationId: 1, app: trio, check: { weekday: 0, hour: 6, minute: 48 }, offsetMinutes: 0, mode: "live", now: T0 - 86400_000 }),
+    phase: "attention",
+    lastOutcome: "build_failed",
+    nextAt: T0 + 5 * 86400_000, // next scheduled wake is days away
+    failure: { job: "Build", step: "Fastlane Build & Archive", cause: "The App Group isn't on the watch identifiers.", fix: ["Add it."], excerpt: "x", runUrl: "https://gh/runs/1" },
+  });
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(T0);
+    db = makeD1();
+    await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, notify_email) VALUES (7, 'v/Trio', 1, 'trio', 'attention', 'live', 0, ?1)").bind(ADDR).run();
+    storage = fakeStorage();
+    sent = [];
+    refuseNext = 0;
+    verifiedAt = new Date(T0 - 86400_000).toISOString();
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.hostname === "api.cloudflare.com") return new Response(JSON.stringify({ success: true, errors: [], result: [{ tag: "t", email: ADDR, verified: verifiedAt }] }));
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    const EMAIL = {
+      send: async (m: { to: string }) => {
+        if (refuseNext > 0) {
+          refuseNext--;
+          throw Object.assign(new Error("refused"), { code: "E_RECIPIENT_PLAN_RESTRICTED" });
+        }
+        sent.push(m.to);
+        return { messageId: "m" };
+      },
+    };
+    const env = { DB: db, MODE: "live", EMAIL, CF_ACCOUNT_ID: "a", CF_EMAIL_TOKEN: "t", GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: "x" };
+    g = new RepoGuardian({ storage } as never, env as never);
+    // GitHub isn't needed for these wakes; keep the engine off the network.
+    (g as unknown as { app: unknown }).app = { forInstallation: async () => ({}) };
+    await storage.put("state", failedState());
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.useRealTimers();
+  });
+
+  const events = async () => (await db.prepare("SELECT kind, detail FROM events WHERE repo_id = 7 ORDER BY id").all<{ kind: string; detail: string }>()).results;
+
+  it("sends right away to an address verified long ago, once", async () => {
+    await g.catchUpEmail();
+    expect(sent).toEqual([ADDR]);
+    await g.catchUpEmail();
+    expect(sent).toEqual([ADDR]); // not twice
+  });
+
+  it("waits out a fresh verification, wakes itself, then sends", async () => {
+    verifiedAt = new Date(T0 - 60_000).toISOString(); // verified a minute ago
+    await g.catchUpEmail();
+    expect(sent).toEqual([]);
+    const wake = T0 - 60_000 + SETTLE_MS;
+    expect(storage.alarm()).toBe(wake); // not days away
+    vi.setSystemTime(wake);
+    await g.alarm();
+    expect(sent).toEqual([ADDR]);
+    // Back to the repo's own schedule, not another early wake.
+    const after = (await storage.get("state")) as RepoState;
+    expect(storage.alarm()).toBe(after.nextAt);
+    expect(after.nextAt).toBeGreaterThan(wake + 86400_000);
+  });
+
+  it("after a refusal, wakes an hour later and tries again", async () => {
+    refuseNext = 1;
+    await g.catchUpEmail();
+    expect(sent).toEqual([]);
+    expect((await events()).map((e) => e.kind)).toContain("email_failed");
+    expect(storage.alarm()).toBe(T0 + REFUSED_RETRY_MS);
+    // Checks in between don't try again.
+    vi.setSystemTime(T0 + 20 * 60_000);
+    await g.catchUpEmail();
+    expect(sent).toEqual([]);
+    expect((await events()).filter((e) => e.kind === "email_failed")).toHaveLength(1);
+    // An hour after the refusal it goes out.
+    vi.setSystemTime(T0 + REFUSED_RETRY_MS);
+    await g.alarm();
+    expect(sent).toEqual([ADDR]);
+  });
+
+  it("doesn't email an address that isn't verified, and says so once", async () => {
+    verifiedAt = null;
+    await g.catchUpEmail();
+    await g.catchUpEmail();
+    expect(sent).toEqual([]);
+    expect((await events()).filter((e) => e.kind === "address_unverified")).toHaveLength(1);
+    // Verified later: the next check sends it (after the settle time).
+    verifiedAt = new Date(T0).toISOString();
+    vi.setSystemTime(T0 + SETTLE_MS);
+    await g.catchUpEmail();
+    expect(sent).toEqual([ADDR]);
+  });
+});
