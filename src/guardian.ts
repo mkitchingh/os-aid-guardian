@@ -76,7 +76,7 @@ export class RepoGuardian extends DurableObject<Env> {
   private async persist(s: RepoState, events: Engine["events"] = []): Promise<void> {
     await this.ctx.storage.put("state", s);
     if (s.paused) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.min(s.nextAt, this.takeMailRetry()));
+    else await this.ctx.storage.setAlarm(Math.min(s.nextAt, this.takeMailRetry(), s.asap && !s.run ? Math.max(s.asap.nextAt, Date.now()) : Infinity));
     const now = Date.now();
     await addEvents(this.env.DB, s.repoId, events, now);
     await saveRepo(this.env.DB, s, now);
@@ -367,7 +367,7 @@ export class RepoGuardian extends DurableObject<Env> {
       const now = Date.now();
       const fresh = requestAsap(s, now);
       if (fresh) {
-        if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, now);
+        if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, s.asap!.nextAt);
         await this.persist(s, [{ kind: "asap", detail: "You asked Guardian to build as soon as possible." }]);
       }
       return { ok: true as const, startsAt: inNight(now) ? now : nextNightStart(now), already: !fresh };

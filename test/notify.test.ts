@@ -159,3 +159,21 @@ describe("word explanations and the new warnings", () => {
     expect(keys).toEqual(["expiry:30", "expiry:30", "expiry:20", "expiry:10"]);
   });
 });
+
+describe("a license-agreement failure", () => {
+  it("doesn't also say the log names a secret", async () => {
+    const { renderEmail } = await import("../src/notify");
+    const { APPS } = await import("../src/apps");
+    const { initialState } = await import("../src/engine");
+    const now = Date.parse("2026-12-23T15:00:00Z");
+    const s = {
+      ...initialState({ repoId: 1, fullName: "n/Trio", installationId: 1, app: APPS[0]!, check: { weekday: 0, hour: 6, minute: 48 }, offsetMinutes: 0, mode: "live", now }),
+      phase: "attention" as const,
+      lastOutcome: "build_failed",
+      failure: { job: "Validate", step: "Validate Fastlane Secrets", cause: "Apple has a new Developer Program License Agreement that hasn't been accepted yet. Your secrets are fine.", fix: ["Accept it."], excerpt: "x", secret: "TEAMID", runUrl: "https://gh/runs/1" },
+    };
+    const m = renderEmail("build_failed", s as never, now);
+    expect(m.text).toContain("Your secrets are fine.");
+    expect(m.text).not.toContain("The log names your TEAMID secret");
+  });
+});
