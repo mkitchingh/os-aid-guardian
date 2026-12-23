@@ -9,7 +9,7 @@ import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
 import { cfConfig, normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress } from "./alerts";
-import { approve, deny, handleWebhook, processNew, reconcile, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
+import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
 
 export { RepoGuardian } from "./guardian";
@@ -75,6 +75,8 @@ async function sweep(env: Env): Promise<void> {
     await processNew(d, PROCESS_PER_SWEEP);
     const cf = cfConfig(env);
     if (cf) await promoteVerified(env.DB, cf, [], fetch, catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
+    // A repo that signed up before its sibling's address was verified.
+    await shareAlertAddresses(env.DB).then(catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "address share failed", error: String(e) })));
     await refreshSchedules(env);
     await pruneSent(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "sent email cleanup failed", error: String(e) })));
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
