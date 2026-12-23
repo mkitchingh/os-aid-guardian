@@ -13,6 +13,20 @@ describe("who gets in", () => {
   it("protects a Trio, Loop or LoopFollow fork once signup is open", () => {
     expect(judge(trio, { signupOpen: true, allowlisted: false })).toEqual({ state: "enrolled", app: "trio" });
   });
+  it("protects a LoopCaregiver fork, which builds from its dev branch", () => {
+    const lc = repo(2, "a/LoopCaregiver", { fork: true, default_branch: "dev", source: { id: 593427042, full_name: "LoopKit/LoopCaregiver" } });
+    expect(judge(lc, { signupOpen: true, allowlisted: false })).toEqual({ state: "enrolled", app: "loopcaregiver" });
+  });
+  it("protects a LoopCaregiver copy (not a fork) with the full official set of workflows", () => {
+    const wfs = [
+      { file: "validate_secrets.yml", name: "1. Validate Secrets" },
+      { file: "add_identifiers.yml", name: "2. Add Identifiers" },
+      { file: "create_certs.yml", name: "3. Create Certificates" },
+      { file: "build_loopcaregiver.yml", name: "4. Build LoopCaregiver" },
+    ];
+    const v = judge(repo(4, "a/LoopCaregiver"), { signupOpen: true, allowlisted: false });
+    expect(judgeWorkflows(repo(4, "a/LoopCaregiver"), v as never, wfs, { signupOpen: true, allowlisted: false })).toEqual({ state: "enrolled", app: "loopcaregiver", copy: true });
+  });
   it("holds recognized forks for approval before signup opens, unless allowlisted", () => {
     expect(judge(trio, { signupOpen: false, allowlisted: false }).state).toBe("pending");
     expect(judge(trio, { signupOpen: false, allowlisted: true }).state).toBe("enrolled");
@@ -173,7 +187,7 @@ describe("enrollment flow", () => {
     expect(mail).toEqual([]);
     expect(enrolled).toEqual([]);
     const row = await d.db.prepare("SELECT state, reason FROM candidates WHERE repo_id = 7").first<{ state: string; reason: string }>();
-    expect(row).toEqual({ state: "ignored", reason: "A fork with no Trio, Loop or LoopFollow build workflow." });
+    expect(row).toEqual({ state: "ignored", reason: "A fork with no Trio, Loop, LoopFollow or LoopCaregiver build workflow." });
   });
 
   it("asks the operator about a fork of a Trio variant, with Trio as the guess", async () => {

@@ -761,7 +761,7 @@ export class Engine {
     return null;
   }
 
-  // Trio, Loop and LoopFollow all test GH_PAT in their "Check status" job and say so
+  // Trio, Loop, LoopFollow and LoopCaregiver all test GH_PAT in their "Check status" job and say so
   // in the log when it has repo but not workflow permission. Without workflow the
   // build can't update the fork from upstream.
   private async checkToken(s: RepoState, jobs: Job[], gh: Client) {

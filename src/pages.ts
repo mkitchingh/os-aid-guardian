@@ -126,7 +126,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </div></section>
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
-  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop or LoopFollow, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
+  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop, LoopFollow or LoopCaregiver, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
 </section></main>`;
   return layout("OS-AID Guardian", body, opts.signedIn);
 }
@@ -379,10 +379,10 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
         ? ""
         : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p><p class="muted" style="margin:8px 0 0">If your fork is in an organization, make sure you installed Guardian on that organization, not your own account. You can <a href="${INSTALL_URL}">add it on GitHub</a>.</p></div>`;
   const waitingHtml = waiting.length
-    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Waiting for review</h2><p class="muted" style="margin:0 0 8px">Guardian protects Trio, Loop and LoopFollow forks right away. These repos have to be reviewed first. They'll show up here once they're approved.</p><ul style="margin:0;padding-left:20px">${waiting.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
+    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Waiting for review</h2><p class="muted" style="margin:0 0 8px">Guardian protects Trio, Loop, LoopFollow and LoopCaregiver forks right away. These repos have to be reviewed first. They'll show up here once they're approved.</p><ul style="margin:0;padding-left:20px">${waiting.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
     : "";
   const deniedHtml = denied.length
-    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Not protected</h2><p class="muted" style="margin:0 0 8px">Guardian only protects forks of Trio, Loop and LoopFollow, so it isn't watching ${denied.length === 1 ? "this repo" : "these repos"}. You can remove ${denied.length === 1 ? "it" : "them"} from the OS-AID Guardian app in your GitHub settings.</p><ul style="margin:0;padding-left:20px">${denied.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
+    ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Not protected</h2><p class="muted" style="margin:0 0 8px">Guardian only protects forks of Trio, Loop, LoopFollow and LoopCaregiver, so it isn't watching ${denied.length === 1 ? "this repo" : "these repos"}. You can remove ${denied.length === 1 ? "it" : "them"} from the OS-AID Guardian app in your GitHub settings.</p><ul style="margin:0;padding-left:20px">${denied.map((w) => `<li>${esc(w.full_name)}</li>`).join("")}</ul></div>`
     : "";
   const welcome =
     o.welcome !== undefined && o.welcome !== null && rows.length

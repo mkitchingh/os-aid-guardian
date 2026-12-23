@@ -418,6 +418,27 @@ describe("safety", () => {
 });
 
 
+describe("LoopCaregiver", () => {
+  it("on its monthly Sunday, after its own 13:33 UTC slot, turns the workflow back on and builds from dev", async () => {
+    const lc = APPS.find((x) => x.key === "loopcaregiver")!;
+    gh.repo = { ...gh.repo, id: 30, full_name: "fam/LoopCaregiver", default_branch: "dev", source: { id: 593427042, full_name: "LoopKit/LoopCaregiver" } };
+    gh.workflow = { id: 11, path: ".github/workflows/build_loopcaregiver.yml", state: "disabled_inactivity" };
+    const branches: string[] = [];
+    const dispatch = gh.dispatch.bind(gh);
+    (gh as unknown as { dispatch: (f: string, id: number, b: string) => Promise<number | null> }).dispatch = async (_f, _id, branch) => {
+      branches.push(branch);
+      return dispatch();
+    };
+    now = utc("2027-01-10T13:38:00"); // second Sunday of the month, 5 minutes after the slot
+    const s0 = { ...initialState({ repoId: 30, fullName: "fam/LoopCaregiver", installationId: 1, app: lc, check: { weekday: 0, hour: 13, minute: 38 }, offsetMinutes: 0, mode: "live", now: now - DAY }), lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now };
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(branches).toEqual(["dev"]);
+    expect(s.phase).toBe("following");
+  });
+});
+
 describe("builds the person asked for as soon as possible", () => {
   const NOT_BUILT = utc("2026-12-13T20:00:00");
   // The tracked run finished without ever getting a Mac.

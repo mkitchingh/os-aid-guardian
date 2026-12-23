@@ -7,7 +7,7 @@ import { GitHubError, type Installation, type Repo, type RepoClient, type Workfl
 // repos (webhooks). Each repo becomes a "candidate". Candidates are looked at
 // a few at a time, so one person installing on hundreds of repos never blows
 // the free plan's per-request limits:
-//   - a fork of Trio, Loop or LoopFollow is protected straight away,
+//   - a fork of Trio, Loop, LoopFollow or LoopCaregiver is protected straight away,
 //   - a repo that is not a fork but has the full set of official workflows
 //     (a copy or an import) is protected straight away too,
 //   - any other fork, or a non-fork with only an app's build workflow, waits
@@ -114,11 +114,11 @@ export function judge(repo: Repo, opts: { signupOpen: boolean; allowlisted: bool
     if (opts.signupOpen || opts.allowlisted) return { state: "enrolled", app: app.key };
     return { state: "pending", app: app.key, upstream, reason: `A ${app.name} fork. Signup is not open yet.` };
   }
-  if (repo.fork) return { state: "pending", app: null, upstream, reason: "A fork, but not of Trio, Loop or LoopFollow." };
+  if (repo.fork) return { state: "pending", app: null, upstream, reason: "A fork, but not of Trio, Loop, LoopFollow or LoopCaregiver." };
   return { state: "pending", app: null, upstream: null, reason: "Not a fork." };
 }
 
-// The setup workflows every official Trio, Loop and LoopFollow repo has.
+// The setup workflows every official Trio, Loop, LoopFollow and LoopCaregiver repo has.
 const SETUP: [string, string][] = [
   ["validate_secrets.yml", "1. Validate Secrets"],
   ["add_identifiers.yml", "2. Add Identifiers"],
@@ -141,7 +141,7 @@ export function judgeWorkflows(repo: Repo, v: Verdict & { state: "pending" }, wf
     return { ...v, reason: "Made from the Trio Builder template. Guardian can't build these yet, so don't approve it." };
   }
   const app = APPS.find((a) => has(a.workflowFile));
-  if (!app) return { state: "ignored", reason: repo.fork ? "A fork with no Trio, Loop or LoopFollow build workflow." : "Not a fork." };
+  if (!app) return { state: "ignored", reason: repo.fork ? "A fork with no Trio, Loop, LoopFollow or LoopCaregiver build workflow." : "Not a fork." };
   if (repo.fork) return { ...v, app: app.key, reason: `A fork of ${v.upstream ?? "another repo"} with a ${app.name} build workflow.` };
   const full = SETUP.every(([f, n]) => has(f, n)) && has(app.workflowFile, `4. Build ${app.name}`);
   if (full && (opts.signupOpen || opts.allowlisted)) return { state: "enrolled", app: app.key, copy: true };
@@ -254,7 +254,7 @@ export async function shareAlertAddresses(db: D1Database): Promise<number[]> {
 
 export async function approve(d: EnrollDeps, repoId: number, appKey: string): Promise<string> {
   const app = appByKey(appKey);
-  if (!app) return "Pick Trio, Loop or LoopFollow.";
+  if (!app) return "Pick Trio, Loop, LoopFollow or LoopCaregiver.";
   const row = await d.db
     .prepare("SELECT full_name, installation_id, state, upstream FROM candidates WHERE repo_id = ?1")
     .bind(repoId)
