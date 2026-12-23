@@ -3,7 +3,8 @@ import { cfConfig, listDestinations, splitCc } from "./alerts";
 import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { Engine, initialState, nextWake, publicStatus, refreshSchedule, scheduleTime, type Mode, type RepoState } from "./engine";
+import { Engine, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
+import { inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail } from "./notify";
 import { addEvents, macOdds, markRemoved, saveRepo } from "./store";
@@ -260,7 +261,9 @@ export class RepoGuardian extends DurableObject<Env> {
       const s = await this.load();
       if (!s) return;
       const app = appByKey(s.appKey);
-      const moved = Boolean(app && refreshSchedule(s, app, Date.now()));
+      const rescheduled = Boolean(app && refreshSchedule(s, app, Date.now()));
+      const migrated = migrateScheduled(s, Date.now());
+      const moved = rescheduled || migrated;
       // Also fill in a failure cause that couldn't be read when it was recorded.
       const engine = this.engine();
       const next = await engine.fillCause(s);
@@ -333,29 +336,38 @@ export class RepoGuardian extends DurableObject<Env> {
 
   // A one-off build at a time the person picks. One per repo; a new one
   // replaces the old.
-  async scheduleBuild(requestedAt: number): Promise<{ ok: true; at: number } | { ok: false; error: string }> {
+  // The person asked for a build as soon as possible. Guardian picks the
+  // hours: it starts now if the overnight window is open, otherwise tonight.
+  async buildAsap(): Promise<{ ok: true; startsAt: number; already: boolean } | { ok: false; error: string }> {
     return this.serial(async () => {
       const s = await this.load();
       if (!s) return { ok: false as const, error: "This repo is not enrolled." };
       if (s.paused) return { ok: false as const, error: "Resume protection first." };
       const now = Date.now();
-      const t = scheduleTime(requestedAt, now);
-      if ("error" in t) return { ok: false as const, error: t.error };
-      s.scheduled = { at: t.at, setAt: now };
-      if (s.phase === "idle" || s.phase === "attention") s.nextAt = nextWake(s, now);
-      else s.nextAt = Math.min(s.nextAt, t.at);
-      await this.persist(s, [{ kind: "scheduled", detail: "You scheduled a build." }]);
-      return { ok: true as const, at: t.at };
+      const fresh = requestAsap(s, now);
+      if (fresh) {
+        if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, now);
+        await this.persist(s, [{ kind: "asap", detail: "You asked Guardian to build as soon as possible." }]);
+      }
+      return { ok: true as const, startsAt: inNight(now) ? now : nextNightStart(now), already: !fresh };
     });
   }
 
-  async cancelScheduled(): Promise<void> {
+  async stopAsap(): Promise<void> {
     await this.serial(async () => {
       const s = await this.load();
-      if (!s?.scheduled) return;
-      s.scheduled = undefined;
+      if (!s?.asap) return;
+      s.asap = undefined;
+      // A try that's waiting to start again is dropped. One already running is
+      // watched to the end, but not tried again.
+      if (s.run?.asap) {
+        if (s.phase === "retry_wait") {
+          s.run = undefined;
+          s.phase = "idle";
+        } else s.run.stop = true;
+      }
       if (s.phase === "idle" || s.phase === "attention") s.nextAt = nextWake(s, Date.now());
-      await this.persist(s, [{ kind: "scheduled_cancelled", detail: "Scheduled build cancelled." }]);
+      await this.persist(s, [{ kind: "asap_cancelled", detail: "You stopped the build you asked for." }]);
     });
   }
 

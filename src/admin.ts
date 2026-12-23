@@ -22,6 +22,9 @@ interface RepoRow {
   notify_email?: string | null;
   notify_cc?: string | null;
   scheduled_at?: number | null;
+  asap_since?: number | null;
+  asap_next?: number | null;
+  asap_nights?: number | null;
 }
 
 interface EventRow {
@@ -325,7 +328,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
   const body = `<p><a href="/admin">Everyone</a></p>
 <div class="box">
 <h2 style="margin-top:0">${esc(r.full_name)} <span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span> <span class="muted" style="font-size:13px;font-weight:normal">${r.mode === "live" ? "live" : "dry run"}${r.account_login ? ` · account ${esc(r.account_login)}` : ""}</span></h2>
-<p>${esc(sentence(r))}${r.scheduled_at ? ` Build scheduled for ${esc(fmt(r.scheduled_at))}.` : ""}</p>
+<p>${esc(sentence(r))}${r.scheduled_at ? ` Guardian's extra try set for ${esc(fmt(r.scheduled_at))}.` : ""}${r.asap_since ? ` Build ASAP asked ${esc(fmt(r.asap_since))}; next try ${esc(fmt(r.asap_next ?? r.asap_since))}${r.asap_nights ? `, ${r.asap_nights} night${r.asap_nights === 1 ? "" : "s"} without a Mac` : ""}.` : ""}</p>
 <form method="post" action="/admin/repos/${r.repo_id}/email" class="inline" style="flex-wrap:wrap;margin:0 0 12px">
 <label for="e${r.repo_id}" class="muted">Alerts go to</label>
 <input id="e${r.repo_id}" name="email" type="email" value="${esc(r.notify_email ?? "")}" placeholder="not set" style="min-width:260px"><button>Save</button></form>
@@ -543,6 +546,14 @@ const EVENT_LABEL: Record<string, string> = {
   no_alert_address: "No alert address",
   note: "Message you sent",
   scheduled: "User scheduled a build",
+  asap: "User asked for a build ASAP",
+  asap_cancelled: "User stopped the ASAP build",
+  asap_done: "ASAP build not needed (a build landed)",
+  asap_night: "ASAP: night of tries started",
+  asap_night_over: "ASAP: no Mac all night",
+  asap_stopped: "ASAP stopped: build needs a fix",
+  asap_resumed: "ASAP resumed after someone else's tries",
+  asap_gave_up: "ASAP gave up after 14 nights",
   scheduled_cancelled: "Scheduled build cancelled",
   scheduled_skipped: "Scheduled build skipped",
   first_look: "First look",

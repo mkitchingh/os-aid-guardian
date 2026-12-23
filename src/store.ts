@@ -3,17 +3,18 @@ import { progressOf, publicStatus, type GuardianEvent, type RepoState } from "./
 export async function saveRepo(db: D1Database, s: RepoState, now: number): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at, scheduled_at, failure_cause, progress, no_schedule, auto_builds, sync_blocked, token_no_workflow, weekly_note)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at, scheduled_at, failure_cause, progress, no_schedule, auto_builds, sync_blocked, token_no_workflow, weekly_note, asap_since, asap_next, asap_nights)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
        ON CONFLICT (repo_id) DO UPDATE SET
          full_name = excluded.full_name, installation_id = excluded.installation_id, app = excluded.app,
          status = excluded.status, mode = excluded.mode, next_check_at = excluded.next_check_at,
          last_check_at = excluded.last_check_at, last_upload_at = excluded.last_upload_at,
          last_outcome = excluded.last_outcome, updated_at = excluded.updated_at, scheduled_at = excluded.scheduled_at,
          failure_cause = excluded.failure_cause,
-         progress = excluded.progress, no_schedule = excluded.no_schedule, auto_builds = excluded.auto_builds, sync_blocked = excluded.sync_blocked, token_no_workflow = excluded.token_no_workflow, weekly_note = excluded.weekly_note`,
+         progress = excluded.progress, no_schedule = excluded.no_schedule, auto_builds = excluded.auto_builds, sync_blocked = excluded.sync_blocked, token_no_workflow = excluded.token_no_workflow, weekly_note = excluded.weekly_note,
+         asap_since = excluded.asap_since, asap_next = excluded.asap_next, asap_nights = excluded.asap_nights`,
     )
-    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null, progressOf(s, now) ? JSON.stringify(progressOf(s, now)) : null, s.noSchedule ? 1 : 0, s.autoBuilds === false ? 0 : 1, s.syncBlocked ? 1 : 0, s.tokenNoWorkflow ? 1 : 0, s.weeklyNote ? 1 : 0)
+    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null, progressOf(s, now) ? JSON.stringify(progressOf(s, now)) : null, s.noSchedule ? 1 : 0, s.autoBuilds === false ? 0 : 1, s.syncBlocked ? 1 : 0, s.tokenNoWorkflow ? 1 : 0, s.weeklyNote ? 1 : 0, s.asap?.setAt ?? null, s.asap?.nextAt ?? null, s.asap?.nights ?? null)
     .run();
 }
 

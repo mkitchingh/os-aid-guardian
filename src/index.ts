@@ -93,7 +93,8 @@ async function sweep(env: Env): Promise<void> {
 // repo once, 100 per run, so each one's timer moves to the new time.
 // 3: also fills in failure causes recorded while build logs couldn't be read.
 // 4: again, for failures newer rules can now explain.
-const SCHEDULE_VERSION = "4";
+// 5: builds people scheduled for a time become builds as soon as possible.
+const SCHEDULE_VERSION = "5";
 
 async function refreshSchedules(env: Env): Promise<void> {
   const v = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_version'").first<{ value: string }>();
@@ -334,7 +335,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
 
-  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|schedule|unschedule|autobuild-on|autobuild-off)$/);
+  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|build|stop|schedule|unschedule|autobuild-on|autobuild-off)$/);
   if (req.method === "POST" && m) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
     const repoId = Number(m[1]);
@@ -343,16 +344,22 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     let notice: string;
     if (m[2] === "check") {
       notice = await checkNow(env, repoId);
-    } else if (m[2] === "schedule" || m[2] === "unschedule") {
+    } else if (["build", "stop", "schedule", "unschedule"].includes(m[2]!)) {
+      // "schedule" and "unschedule" are the old form names, from a page opened before the change.
       const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
       if (!enrolled) return new Response("Not found", { status: 404 });
-      if (m[2] === "unschedule") {
-        await guardian(env, repoId).cancelScheduled();
-        notice = "Scheduled build cancelled.";
+      if (m[2] === "stop" || m[2] === "unschedule") {
+        await guardian(env, repoId).stopAsap();
+        notice = "Stopped. Guardian won't start more tries for that build.";
       } else {
-        const at = Date.parse(String((await req.formData()).get("at") ?? ""));
-        const r = await guardian(env, repoId).scheduleBuild(at);
-        notice = r.ok ? "Build scheduled. Guardian will start it at that time and retry if no Mac is free." : r.error;
+        const r = await guardian(env, repoId).buildAsap();
+        notice = !r.ok
+          ? r.error
+          : r.already
+            ? "Guardian is already working on that build."
+            : r.startsAt <= Date.now()
+              ? "Got it. Guardian is starting your build now and will keep trying through the night."
+              : "Got it. Guardian will start trying tonight, when GitHub is most likely to have a Mac free, and keep going every night until your build lands.";
       }
     } else if (m[2] === "autobuild-on" || m[2] === "autobuild-off") {
       const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();

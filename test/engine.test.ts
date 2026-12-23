@@ -1,9 +1,9 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, initialState, nextTryAt, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
+import { Engine, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
-import { DAY, MINUTE } from "../src/time";
+import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
 import { MANUAL_RETRY_DELAYS_MIN, RETRY_DELAYS_MIN } from "../src/decide";
 import { RULES_VERSION } from "../src/failure";
@@ -417,110 +417,210 @@ describe("safety", () => {
   });
 });
 
-import { defaultScheduleTime, nextWake, scheduleTime } from "../src/engine";
 
-describe("scheduled builds", () => {
-  it("defaults to the start of the quiet window, 03:07 UTC", () => {
-    expect(new Date(defaultScheduleTime(utc("2026-12-15T22:00:00"))).toISOString()).toBe("2026-12-16T03:07:00.000Z");
-    // Too close to 03:07 already: the next day.
-    expect(new Date(defaultScheduleTime(utc("2026-12-16T03:00:00"))).toISOString()).toBe("2026-12-17T03:07:00.000Z");
+describe("builds the person asked for as soon as possible", () => {
+  const NOT_BUILT = utc("2026-12-13T20:00:00");
+  // The tracked run finished without ever getting a Mac.
+  const noMac = (id: number) => {
+    Object.assign(gh.runs.find((r) => r.id === id)!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(id, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
+  };
+  const asking = (over: Partial<RepoState> = {}) => {
+    const s = state("live", { lastUploadAt: NOT_BUILT, nextAt: now + 4 * DAY, ...over });
+    requestAsap(s, now);
+    return s;
+  };
+
+  it("knows the overnight window: about 10 PM to 7 AM Central, 04:00 to 13:00 UTC", () => {
+    expect(inNight(utc("2026-12-23T03:59:00"))).toBe(false);
+    expect(inNight(utc("2026-12-23T04:00:00"))).toBe(true);
+    expect(inNight(utc("2026-12-23T12:59:00"))).toBe(true);
+    expect(inNight(utc("2026-12-23T13:00:00"))).toBe(false);
+    expect(new Date(nextNightStart(utc("2026-12-23T13:40:00"))).toISOString()).toBe("2026-12-24T04:00:00.000Z");
+    expect(new Date(nextNightStart(utc("2026-12-23T02:00:00"))).toISOString()).toBe("2026-12-23T04:00:00.000Z");
+    expect(new Date(nextNightStart(utc("2026-12-23T05:00:00"))).toISOString()).toBe("2026-12-24T04:00:00.000Z");
+    expect(new Date(nightEnd(utc("2026-12-23T05:00:00"))).toISOString()).toBe("2026-12-23T13:00:00.000Z");
   });
 
-  it("nudges round times and rejects bad ones", () => {
-    const n = utc("2026-12-15T22:00:00");
-    expect(scheduleTime(utc("2026-12-16T04:00:00"), n)).toEqual({ at: utc("2026-12-16T04:07:00") });
-    expect(scheduleTime(utc("2026-12-16T04:30:00"), n)).toEqual({ at: utc("2026-12-16T04:37:00") });
-    expect(scheduleTime(utc("2026-12-16T04:12:00"), n)).toEqual({ at: utc("2026-12-16T04:12:00") });
-    expect(scheduleTime(n + MINUTE, n)).toHaveProperty("error");
-    expect(scheduleTime(n + 15 * DAY, n)).toHaveProperty("error");
-    expect(scheduleTime(NaN, n)).toHaveProperty("error");
-  });
-
-  it("wakes for a scheduled build before the weekly check", () => {
-    now = utc("2026-12-15T22:00:00");
-    const s = state("live", { scheduled: { at: utc("2026-12-16T03:07:00"), setAt: now } });
-    expect(nextWake(s, now)).toBe(utc("2026-12-16T03:07:00"));
-    expect(nextWake({ ...s, scheduled: undefined }, now)).toBe(utc("2026-12-20T06:48:00"));
-  });
-
-  it("starts the build at the chosen time, even outside the monthly window", async () => {
-    now = utc("2026-12-16T03:07:00");
-    gh.workflow.state = "disabled_manually";
+  it("asked during the day: waits for tonight instead of trying now", async () => {
+    now = utc("2026-12-23T13:40:00"); // 7:40 AM Central
     const e = engine();
-    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    const s = await e.wake(asking(), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(s.asap?.nextAt).toBe(utc("2026-12-24T04:00:00"));
+    expect(s.nextAt).toBe(utc("2026-12-24T04:00:00"));
+    expect(nextWake(s, now)).toBe(utc("2026-12-24T04:00:00"));
+  });
+
+  it("asked at night: turns the workflow back on and starts right away", async () => {
+    now = utc("2026-12-23T08:00:00");
+    const e = engine();
+    const s = await e.wake(asking(), "alarm");
     expect(gh.mutations()).toEqual(["enable", "dispatch"]);
-    expect(s.scheduled).toBeUndefined();
+    expect(s.run?.asap).toBe(true);
     expect(s.run?.manual).toBe(true);
-    expect(e.events.find((x) => x.kind === "dispatched")?.detail).toContain("scheduled by you");
+    expect(s.asap).toMatchObject({ tries: 1, tonight: 1, nights: 0 });
+    expect(e.events.find((x) => x.kind === "dispatched")?.detail).toBe("Started a build (you asked for a build).");
+    expect(progressOf(s)).toBeNull(); // no "attempt 1 of 9": the page explains the overnight tries
   });
 
   it("only logs in dry-run mode", async () => {
-    now = utc("2026-12-16T03:07:00");
+    now = utc("2026-12-23T08:00:00");
+    const s0 = asking();
+    s0.mode = "dry";
     const e = engine();
-    const s = await e.wake(state("dry", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    await e.wake(s0, "alarm");
     expect(gh.mutations()).toEqual([]);
     expect(kinds(e)).toContain("would_dispatch");
-    expect(s.scheduled).toBeUndefined();
   });
 
-  it("skips when a build just reached TestFlight", async () => {
-    now = utc("2026-12-16T03:07:00");
+  it("stops if a build reached TestFlight after the person asked", async () => {
+    now = utc("2026-12-23T08:00:00");
+    gh.runs = [run({ id: 900, status: "completed", conclusion: "success", created_at: "2026-12-23T07:00:00Z", updated_at: "2026-12-23T07:40:00Z" })];
+    gh.jobs.set(900, [job({ id: 9001, conclusion: "success" })]);
+    const s0 = state("live", { lastUploadAt: NOT_BUILT, nextAt: now + 4 * DAY });
+    s0.asap = { setAt: utc("2026-12-23T06:00:00"), nextAt: now, nights: 0, tries: 0, tonight: 0 };
     const e = engine();
-    await e.wake(state("live", { lastUploadAt: now - 2 * 60 * MINUTE, scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    const s = await e.wake(s0, "alarm");
+    expect(kinds(e)).toEqual(["asap_done"]);
     expect(gh.mutations()).toEqual([]);
-    expect(kinds(e)).toEqual(["scheduled_skipped"]);
+    expect(s.asap).toBeUndefined();
+    expect(s.lastUploadAt).toBe(utc("2026-12-23T07:40:00"));
   });
 
-  it("retries a scheduled build harder: 8 reruns, starting at 10 minutes", async () => {
-    now = utc("2026-12-16T03:07:00");
-    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
-    const delays: number[] = [];
-    for (let i = 0; i < 9; i++) {
-      now += 20 * MINUTE;
-      Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
-      gh.jobs.set(500, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
+  it("tries back to back all night, 5 minutes after each miss, then wraps up with one morning email", async () => {
+    now = utc("2026-12-23T04:00:00");
+    let s = await engine().wake(asking(), "alarm");
+    let starts = 1;
+    let morning: Engine | null = null;
+    for (let i = 0; i < 100; i++) {
+      now += 15 * MINUTE; // GitHub gives up on a run with no Mac after about 15 minutes
+      noMac(500);
       const e = engine();
       s = await e.wake(s, "alarm");
       if (s.phase !== "retry_wait") {
-        expect(kinds(e)).toEqual(["runner_retries_exhausted"]);
+        morning = e;
         break;
       }
-      delays.push((s.nextAt - now) / MINUTE);
+      expect(s.nextAt - now).toBe(5 * MINUTE);
       now = s.nextAt;
-      s = await engine().wake(s, "alarm");
+      const e2 = engine();
+      s = await e2.wake(s, "alarm");
+      starts++;
+      expect(e2.events.at(-1)?.detail).toBe(`Started try ${starts} tonight.`);
     }
-    expect(delays).toEqual([10, 15, 20, 30, 30, 45, 60, 60]);
+    // 04:00 to 13:00 UTC with a try every 20 minutes, none starting less than 20 minutes before the end.
+    expect(starts).toBe(27);
+    expect(s.asap).toMatchObject({ tries: 27, tonight: 0, nights: 1, nextAt: utc("2026-12-24T04:00:00") });
+    expect(now).toBeLessThanOrEqual(utc("2026-12-23T13:00:00"));
+    expect(kinds(morning!)).toEqual(["asap_night_over"]);
+    expect(s.phase).toBe("idle");
+    expect(s.nextAt).toBe(utc("2026-12-24T04:00:00"));
+    // The morning email, once.
+    const plan = planEmail(s, null, now);
+    expect(plan.send?.kind).toBe("asap_morning");
+    expect(planEmail(s, plan.emailed, now).send).toBeNull();
+    const mail = renderEmail("asap_morning", s, now);
+    expect(mail.subject).toBe("Trio: no Mac last night, trying again tonight");
+    expect(mail.text).toContain("tried your Trio build 27 times overnight");
+    expect(mail.text).toContain("tonight, starting around 10 PM US Central");
+    expect(mail.text).not.toMatch(/\u2014/);
+    // The flag lasts one wake only.
+    const later = await engine().wake({ ...s }, "alarm");
+    expect(later.asapMorning).toBeUndefined();
   });
 
-  it("reports where a scheduled build stands while it retries", async () => {
-    now = utc("2026-12-16T15:50:00");
-    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
-    expect(progressOf(s)).toEqual({ state: "running", attempt: 1, attempts: 9 });
-    now += 16 * MINUTE;
+  it("carries on the next night, and the built email counts every try", async () => {
+    now = utc("2026-12-24T04:00:00");
+    const s0 = asking();
+    s0.asap = { setAt: now - DAY, nextAt: now, nights: 1, tries: 27, tonight: 0 };
+    const e = engine();
+    let s = await e.wake(s0, "alarm");
+    expect(kinds(e)).toEqual(["asap_night", "enabled", "dispatched"]);
+    now += 40 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [job({ conclusion: "success" })]);
+    s = await engine().wake(s, "alarm");
+    expect(s.asap).toBeUndefined();
+    expect(s.justBuilt).toMatchObject({ asap: true, attempts: 28 });
+    const mail = renderEmail("built_by_guardian", s, now);
+    expect(mail.text).toContain("Guardian started the build you asked for");
+    expect(mail.text).toContain("It took 28 tries");
+  });
+
+  it("stops on a real failure and sends the failure email instead", async () => {
+    now = utc("2026-12-23T05:00:00");
+    let s = await engine().wake(asking(), "alarm");
+    now += 30 * MINUTE;
     Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
-    gh.jobs.set(500, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
+    gh.jobs.set(500, [job({ id: 5001, conclusion: "failure", steps: [{ name: "Fastlane Build & Archive", conclusion: "failure" }] })]);
+    gh.logs.set(5001, "[!] You have to accept the new Program License Agreement");
     const e = engine();
     s = await e.wake(s, "alarm");
-    expect(e.events.at(-1)?.detail).toBe("GitHub didn't give the build a Mac. Trying again in 10 minutes.");
-    // Retries after this one: 15+20+30+30+45+60+60 = 260 minutes.
-    expect(progressOf(s)).toEqual({ state: "waiting_retry", attempt: 1, attempts: 9, retryAt: now + 10 * MINUTE, giveUpBy: now + 270 * MINUTE });
-    now = s.nextAt;
-    const e2 = engine();
-    s = await e2.wake(s, "alarm");
-    expect(e2.events.at(-1)?.detail).toBe("Started attempt 2 of 9.");
-    expect(progressOf(s)).toEqual({ state: "running", attempt: 2, attempts: 9 });
+    expect(s.asap).toBeUndefined();
+    expect(kinds(e)).toContain("asap_stopped");
+    expect(s.lastOutcome).toBe("build_failed");
+    expect(planEmail(s, null, now).send?.kind).toBe("build_failed");
+  });
+
+  it("gives up after 14 nights and says so", async () => {
+    now = utc("2026-12-23T12:40:00");
+    const s0 = asking();
+    s0.asap = { setAt: NOT_BUILT + HOUR, nextAt: now, nights: 13, tries: 300, tonight: 0 };
+    let s = await engine().wake(s0, "alarm");
+    s = await engine().wake(s, "alarm");
+    now += 15 * MINUTE;
+    noMac(500);
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["asap_gave_up"]);
+    expect(s.asap).toBeUndefined();
+    expect(planEmail(s, null, now).send?.kind).toBe("asap_gave_up");
+  });
+
+  it("a try that won't finish before the window ends waits for the next night", async () => {
+    now = utc("2026-12-23T12:45:00");
+    const s = await engine().wake(asking(), "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(s.asap?.nextAt).toBe(utc("2026-12-24T04:00:00"));
+  });
+
+  it("when the person stops it, the running try is watched to the end but not tried again", async () => {
+    now = utc("2026-12-23T05:00:00");
+    let s = await engine().wake(asking(), "alarm");
+    s.asap = undefined;
+    s.run!.stop = true;
+    now += 15 * MINUTE;
+    noMac(500);
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["asap_cancelled"]);
+    expect(s.phase).toBe("idle");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+  });
+
+  it("turns a build someone scheduled for a time into an ASAP build; Guardian's own extra tries stay as they are", () => {
+    now = utc("2026-12-23T13:40:00");
+    const s = state("live", { scheduled: { at: utc("2026-12-26T03:07:00"), setAt: now - DAY }, nextAt: now + 4 * DAY });
+    expect(migrateScheduled(s, now)).toBe(true);
+    expect(s.scheduled).toBeUndefined();
+    expect(s.asap).toMatchObject({ setAt: now - DAY, nextAt: now, nights: 0 });
+    expect(s.nextAt).toBe(now);
+    const auto = state("live", { scheduled: { at: now + HOUR, setAt: now, auto: true } });
+    expect(migrateScheduled(auto, now)).toBe(false);
+    expect(auto.scheduled?.auto).toBe(true);
   });
 
   it("records how long a build waited for a Mac", async () => {
-    now = utc("2026-12-16T03:07:00");
-    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), scheduled: { at: now, setAt: now - DAY }, nextAt: now }), "alarm");
+    now = utc("2026-12-16T05:07:00");
+    let s = await engine().wake(asking(), "alarm");
     now += 70 * MINUTE;
-    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", run_started_at: "2026-12-16T03:07:05Z", updated_at: new Date(now).toISOString() });
-    gh.jobs.set(500, [job({ started_at: "2026-12-16T03:19:05Z", labels: ["macos-26"] })]);
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", run_started_at: "2026-12-16T05:07:05Z", updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [job({ started_at: "2026-12-16T05:19:05Z", labels: ["macos-26"] })]);
     const e = engine();
     s = await e.wake(s, "alarm");
     const w = e.events.find((x) => x.kind === "runner_wait");
-    expect(w?.data).toMatchObject({ wait_s: 720, hour_utc: 3, dow_utc: 3 });
+    expect(w?.data).toMatchObject({ wait_s: 720, hour_utc: 5, dow_utc: 3 });
     expect(s.lastOutcome).toBe("built");
   });
 });
@@ -910,30 +1010,31 @@ describe("overnight fixes", () => {
 
   it("stops retrying when a newer build already reached TestFlight, and drops the scheduled build", async () => {
     let s = await waitingToRetry();
-    s.scheduled = { at: now + 600 * MINUTE, setAt: now - 60 * MINUTE };
+    s.asap = { setAt: now - 60 * MINUTE, nextAt: now + 600 * MINUTE, nights: 0, tries: 0, tonight: 0 };
     const newer = run({ id: 777, status: "completed", conclusion: "success", created_at: new Date(now + 5 * MINUTE).toISOString(), updated_at: new Date(now + 40 * MINUTE).toISOString(), html_url: "https://gh/runs/777" });
     gh.runs.unshift(newer);
     gh.jobs.set(777, [job({ id: 7770, conclusion: "success" })]);
     now = s.nextAt;
     const e = engine();
     s = await e.wake(s, "alarm");
-    expect(kinds(e)).toEqual(["newer_build", "scheduled_cancelled"]);
+    expect(kinds(e)).toEqual(["newer_build", "asap_done"]);
     expect(gh.mutations()).toEqual(["enable", "dispatch"]);
     expect(s.phase).toBe("idle");
-    expect(s.scheduled).toBeUndefined();
+    expect(s.asap).toBeUndefined();
     expect(s.lastUploadAt).toBe(Date.parse(newer.updated_at!));
   });
 });
 
-describe("a scheduled build after the person built on their own", () => {
-  it("is skipped when a build reached TestFlight after it was scheduled", async () => {
-    now = utc("2026-12-23T00:07:00");
+describe("a build the person asked for, after they built on their own", () => {
+  it("is dropped when a build reached TestFlight after they asked", async () => {
+    now = utc("2026-12-23T05:07:00");
     gh.workflow.state = "disabled_manually";
     gh.runs = [run({ id: 900, status: "completed", conclusion: "success", created_at: "2026-12-22T08:29:23Z", updated_at: "2026-12-22T09:01:40Z" })];
     gh.jobs.set(900, [job({ id: 9001, conclusion: "success" })]);
     const e = engine();
     const s = await e.wake(state("live", { lastUploadAt: utc("2026-09-22T14:30:00"), nextAt: now + 7 * DAY, scheduled: { at: now, setAt: utc("2026-12-21T22:09:00") } }), "alarm");
-    expect(kinds(e)).toEqual(["scheduled_skipped"]);
+    expect(kinds(e)).toEqual(["asap_done"]);
+    expect(s.asap).toBeUndefined();
     expect(gh.mutations()).toEqual([]);
     expect(s.lastUploadAt).toBe(Date.parse("2026-12-22T09:01:40Z"));
   });

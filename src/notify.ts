@@ -28,6 +28,11 @@ function daysLeft(s: RepoState, now: number): number | null {
 export function planEmail(next: RepoState, emailed: string | null, now: number): { send: EmailPlan | null; emailed: string | null } {
   if (next.paused) return { send: null, emailed };
   if (next.justBuilt) return { send: { key: `built:${next.justBuilt.at}`, kind: "built_by_guardian" }, emailed: null };
+  // A night of tries for the build the person asked for ended without a Mac: one note that morning.
+  if (next.asapMorning) {
+    const key = `asap_morning:${new Date(next.asapMorning.at).toISOString().slice(0, 10)}`;
+    if (key !== emailed) return { send: { key, kind: "asap_morning" }, emailed: key };
+  }
   if (next.headsUp && next.failure) {
     const key = `headsup:${next.failure.runUrl ?? next.headsUp.at}`;
     if (key !== emailed) return { send: { key, kind: "heads_up" }, emailed: key };
@@ -139,7 +144,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         upstream_updates: `${app} has updates your fork didn't have yet`,
       };
       const reason = b?.reason ? why[b.reason] : undefined;
-      steps.push(b?.manual ? "Guardian started the build you scheduled" : `Guardian started the build${reason ? ` because ${reason}` : ""}`);
+      steps.push(b?.asap ? "Guardian started the build you asked for" : b?.manual ? "Guardian started the build you scheduled" : `Guardian started the build${reason ? ` because ${reason}` : ""}`);
       const tries = b && b.attempts > 1 ? ` It took ${b.attempts} tries because GitHub had no Mac free at first.` : "";
       const until = expires ? ` The new build works until about ${expires}.` : "";
       if (b?.syncBlocked) {
@@ -190,12 +195,30 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           "You'll get an email when a build reaches TestFlight. You won't get one for each try.",
         ],
       };
+    case "asap_morning": {
+      const m = s?.asapMorning;
+      const tries = m ? `${m.tries} ${m.tries === 1 ? "time" : "times"}` : "all night";
+      return {
+        subject: `${app}: no Mac last night, trying again tonight`,
+        headline: `GitHub didn't have a Mac for your ${app} build last night`,
+        what: `Guardian tried your ${app} build ${tries} overnight, and GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup. Guardian will keep going tonight, starting around 10 PM US Central, and every night after until your build lands.${expiryLine}`,
+        todo: ["Nothing. You'll get an email as soon as your build is on TestFlight."],
+        footer: "You get one of these each morning Guardian is still trying. To stop, press Stop trying on your Guardian page.",
+      };
+    }
+    case "asap_gave_up":
+      return {
+        subject: `${app}: still no Mac after two weeks of tries`,
+        headline: `Guardian stopped trying your ${app} build`,
+        what: `Guardian tried the ${app} build you asked for every night for two weeks, and GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup.${expiryLine}`,
+        todo: ["To keep going, press Build as soon as possible on your Guardian page.", "If you'd like help, ask in your app's support group."],
+      };
     case "runner_retries_exhausted":
       return {
         subject: `${app}: GitHub couldn't find a Mac to build on`,
         headline: `GitHub couldn't find a Mac for your ${app} build`,
         what: `Guardian tried your ${app} build several times and GitHub never gave it a Mac. This is a GitHub problem, not a problem with your setup. Guardian will try again at the next weekly check.${expiryLine}`,
-        todo: ["Nothing, unless your build is close to expiring.", "If it is, use Schedule a build on your Guardian page to pick a quiet time, such as late at night US time."],
+        todo: ["Nothing, unless you need a build sooner.", "If you do, press Build as soon as possible on your Guardian page. Guardian will keep trying overnight, US time, until it lands."],
       };
     case "stuck":
       return {
