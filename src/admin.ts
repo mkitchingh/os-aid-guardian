@@ -328,7 +328,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
     .join("");
   const body = `<p><a href="/admin">Everyone</a></p>
 <div class="box">
-<h2 style="margin-top:0">${esc(r.full_name)} <span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span> <span class="muted" style="font-size:13px;font-weight:normal">${r.mode === "live" ? "live" : "dry run"}${r.account_login ? ` · account ${esc(r.account_login)}` : ""}</span></h2>
+<h2 style="margin-top:0">${esc(r.full_name)} <span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span> <span class="muted" style="font-size:13px;font-weight:normal">${r.check_only ? "check only · " : ""}${r.mode === "live" ? "live" : "dry run"}${r.account_login ? ` · account ${esc(r.account_login)}` : ""}</span></h2>
 <p>${esc(sentence(r))}${r.scheduled_at ? ` Guardian's extra try set for ${esc(fmt(r.scheduled_at))}.` : ""}${r.asap_since ? ` Build ASAP asked ${esc(fmt(r.asap_since))}; next try ${esc(fmt(r.asap_next ?? r.asap_since))}${r.asap_nights ? `, ${r.asap_nights} night${r.asap_nights === 1 ? "" : "s"} without a Mac` : ""}.` : ""}</p>
 <form method="post" action="/admin/repos/${r.repo_id}/email" class="inline" style="flex-wrap:wrap;margin:0 0 12px">
 <label for="e${r.repo_id}" class="muted">Alerts go to</label>
@@ -338,7 +338,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <input id="c${r.repo_id}" name="cc" type="text" value="${esc(splitCc(r.notify_cc).join(", "))}" placeholder="none (only you can see this)" style="min-width:260px"><button>Save</button></form>
 <div style="display:flex;flex-wrap:wrap;gap:8px">
 <form method="post" action="/admin/repos/${r.repo_id}/test-email" class="inline" data-busy="Sending..."><button${r.notify_email || r.notify_cc ? "" : " disabled"}>Send test email</button></form>
-<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>
+<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>${r.check_only ? `<form method="post" action="/admin/repos/${r.repo_id}/protect" class="inline" data-busy="Turning on..."><button>Turn on protection</button></form>` : ""}
 <a href="/admin/emails?repo=${r.repo_id}" style="align-self:center">Sent emails</a>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>

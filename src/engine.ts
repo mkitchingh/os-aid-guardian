@@ -87,6 +87,7 @@ export interface RepoState {
   // Signed up through "Check why my build failed": Guardian looks but changes
   // nothing on GitHub and sends no alerts until the person turns on protection.
   checkOnly?: boolean;
+  protectionChosen?: boolean; // the person pressed Turn on protection: a later check never undoes it
   lastNoMac?: number; // the latest finished build never got a Mac (when it was queued); cleared by one that did
   // Set for one wake when a night of tries ended without a Mac: the morning email.
   asapMorning?: { at: number; tries: number; nextAt: number };
