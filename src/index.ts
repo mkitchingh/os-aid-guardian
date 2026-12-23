@@ -3,7 +3,7 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminActivity, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { alertsDefaultedPage, appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
@@ -315,9 +315,19 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       headers.append("set-cookie", cookie(SIGNUP_COOKIE, "", 0));
       return new Response(null, { status: 303, headers });
     }
-    // Just installed and no address yet: ask for one before anything else.
-    // Someone who only came to check is asked when they turn on protection.
-    if (cf && w !== null && rows.length && noAddress && !given && !checking) return emailStepPage(session.login, rows.length, session.email);
+    // Just installed and no address yet. If their GitHub profile shows a public
+    // email, alerts go there by default: Cloudflare sends its confirmation link,
+    // and the page tells them so, with a way to turn it off or change it.
+    // Otherwise ask for one. Someone who only came to check is asked when they
+    // turn on protection.
+    if (cf && w !== null && rows.length && noAddress && !given && !checking) {
+      if (session.email && (await allowAlertRequest(env.DB, session.uid))) {
+        const r = await requestAlertAddress(env.DB, cf, rows.map((x) => x.repo_id), session.email);
+        if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+        if (r.ok) return alertsDefaultedPage(session.login, rows.length, session.email);
+      }
+      return emailStepPage(session.login, rows.length, session.email);
+    }
     const page = appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
       selfService: Boolean(cf),
       welcome: w !== null && /^\d$/.test(w) ? Number(w) : null,
@@ -347,12 +357,19 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       notice = on ? "You'll get a short note every Sunday, even when nothing's wrong." : "Sunday notes are off. You'll still get an email when something needs you.";
     } else if (a[1] === "remove") {
       notice = (await removeAlertAddress(env.DB, cf, mine, (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).filter(Boolean))).notice;
-    } else if (!(await allowAlertRequest(env.DB, session.uid))) {
-      notice = "That's a lot of address changes for one day. Please try again tomorrow.";
     } else {
-      const r = await requestAlertAddress(env.DB, cf, mine, String((await req.formData()).get("email") ?? ""));
-      if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
-      notice = r.notice;
+      const form = await req.formData();
+      // The step after installing has a ticked "email me" box. Unticked means
+      // no alert address for now, the same as Skip.
+      if (form.get("step") === "1" && form.get("alerts") !== "on") {
+        notice = "No alert email for now. You can add one here any time.";
+      } else if (!(await allowAlertRequest(env.DB, session.uid))) {
+        notice = "That's a lot of address changes for one day. Please try again tomorrow.";
+      } else {
+        const r = await requestAlertAddress(env.DB, cf, mine, String(form.get("email") ?? ""));
+        if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+        notice = r.notice;
+      }
     }
     return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
