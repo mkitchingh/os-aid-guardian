@@ -771,6 +771,33 @@ describe("the first look when a repo is added", () => {
     expect(mail.text).not.toMatch(/\u2014/);
   });
 
+  it("reads the log again for a failure that was recorded without a cause", async () => {
+    now = utc("2026-12-23T01:00:00");
+    gh.runs = [appGroupFailure(703, "2026-12-20T00:45:00Z")];
+    const before = state("live", {
+      phase: "attention",
+      lastOutcome: "build_failed",
+      nextAt: now + DAY,
+      failure: { job: "Build", step: "Check certificates after a failed build", cause: null, fix: [], excerpt: null, runUrl: "https://gh/runs/703" },
+    });
+    let e = engine();
+    let s = await e.wake(before, "alarm");
+    expect(s.failure?.cause).toMatch(/App Group/);
+    expect(s.failure?.step).toBe("Fastlane Build & Archive");
+    expect(kinds(e)).toEqual(["cause_found"]);
+    expect(gh.mutations()).toEqual([]);
+    expect(planEmail(s, null, now).send?.kind).toBe("build_failed");
+    expect(renderEmail("build_failed", s, now).text).toContain("App Group");
+
+    // Only tried once, even if the log can't be read.
+    gh.logs.clear();
+    const again = { ...before, failure: { ...before.failure!, reread: true } };
+    e = engine();
+    s = await e.wake(again, "alarm");
+    expect(s.failure?.cause).toBeNull();
+    expect(e.events).toEqual([]);
+  });
+
   it("follows a build that is running when the repo is added", async () => {
     now = utc("2026-12-21T23:10:00");
     gh.runs = [run({ id: 611, status: "queued", conclusion: null, created_at: "2026-12-21T23:05:00Z" })];

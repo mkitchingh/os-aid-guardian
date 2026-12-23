@@ -37,6 +37,9 @@ export interface Enrollment {
 // One instance per protected repo, named by the repo's numeric ID. It owns that
 // repo's state and wakes itself with an alarm, so a thousand repos are a
 // thousand small independent timers rather than one big loop.
+// Mail service errors that won't clear up by trying again soon.
+const REFUSED = new Set(["E_RECIPIENT_PLAN_RESTRICTED", "E_RECIPIENT_NOT_ALLOWED", "E_RECIPIENT_SUPPRESSED"]);
+
 export class RepoGuardian extends DurableObject<Env> {
   private app: GitHubApp | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -126,8 +129,13 @@ export class RepoGuardian extends DurableObject<Env> {
       return;
     }
     const msg = renderEmail(plan.send.kind, next, now);
+    // Addresses the mail service refused for good are tried again once a day,
+    // not on every check.
+    const blocked = (await this.ctx.storage.get<Record<string, { key: string | null; until: number }>>("mailBlocked")) ?? {};
+    const live = Object.fromEntries(Object.entries(blocked).filter(([, b]) => b.until > now));
     let anySent = false;
     for (const addr of all) {
+      if (live[addr] && live[addr]!.key === plan.emailed) continue;
       try {
         await this.env.EMAIL.send({ from: FROM, to: addr, subject: msg.subject, text: msg.text, html: msg.html });
         events.push(emailEvent(plan.send, addr, false));
@@ -137,8 +145,10 @@ export class RepoGuardian extends DurableObject<Env> {
         const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
         events.push(emailEvent(plan.send, addr, false, code));
         await recordSent(this.env.DB, { repoId: next.repoId, to: addr, kind: plan.send.kind, ...msg, error: code });
+        if (REFUSED.has(code)) live[addr] = { key: plan.emailed, until: now + 24 * 60 * 60_000 };
       }
     }
+    if (Object.keys(live).length || Object.keys(blocked).length) await this.ctx.storage.put("mailBlocked", live);
     // If nobody got it, let the next problem check try again rather than marking this one sent.
     if (!anySent) await this.ctx.storage.put("emailed", emailed);
   }
