@@ -124,6 +124,27 @@ describe("sending an alert email", () => {
     expect(sent).toEqual([ADDR]);
   });
 
+  it("the sweep's refresh fills in a missing cause and saves it for the person's page", async () => {
+    const st = failedState();
+    st.failure = { job: "Build", step: "Check certificates after a failed build", cause: null, fix: [], excerpt: null, runUrl: "https://gh/runs/703" };
+    await storage.put("state", st);
+    const log = '##[error]\u274C Assign the Trio App Group (group.org.nightscout.x.trio.trio-app-group) to these identifiers on developer.apple.com: Trio Watch Complication (org.nightscout.x.trio.watchkitapp.TrioWatchComplication). You only need to do this once.';
+    (g as unknown as { app: unknown }).app = {
+      forInstallation: async () => ({
+        getRun: async () => ({ id: 703, status: "completed", conclusion: "failure", html_url: "https://gh/runs/703", created_at: "2026-12-20T00:45:00Z" }),
+        listJobs: async () => [{ id: 7030, name: "Build", status: "completed", conclusion: "failure", runner_name: "mac", labels: [], steps: [{ name: "Fastlane Build & Archive", conclusion: "success" }, { name: "Check certificates after a failed build", conclusion: "failure" }] }],
+        jobLogTail: async () => log,
+      }),
+    };
+    await g.refresh();
+    const after = (await storage.get("state")) as RepoState;
+    expect(after.failure?.cause).toMatch(/App Group/);
+    const row = await db.prepare("SELECT failure_cause FROM repos WHERE repo_id = 7").first<{ failure_cause: string | null }>();
+    expect(row?.failure_cause).toMatch(/App Group/);
+    expect((await events()).map((e) => e.kind)).toEqual(["cause_found"]);
+    expect(sent).toEqual([]); // refresh never sends email
+  });
+
   it("doesn't email an address that isn't verified, and says so once", async () => {
     verifiedAt = null;
     await g.catchUpEmail();

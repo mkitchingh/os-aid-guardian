@@ -495,6 +495,19 @@ export class Engine {
     }
   }
 
+  // Read-only: fill in a missing failure cause without running a check.
+  async fillCause(input: RepoState): Promise<RepoState> {
+    const s: RepoState = structuredClone(input);
+    const app = appByKey(s.appKey);
+    if (!app || s.paused) return s;
+    try {
+      await this.fillMissingCause(s, app, await this.deps.client(s.installationId));
+    } catch {
+      return input;
+    }
+    return s;
+  }
+
   // Failures recorded while build logs couldn't be read have no cause. Read the
   // log once more so the person's page and any email that hasn't gone out yet
   // say what went wrong.
