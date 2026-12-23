@@ -165,3 +165,13 @@ describe("help links", () => {
     expect(h).not.toContain("\u2014");
   });
 });
+
+describe("why I built this tool", () => {
+  it("is on the home page in Matthew's words", async () => {
+    const { homePage } = await import("../src/pages");
+    const h = await homePage({ signupOpen: true, signedIn: null, notice: null }).text();
+    expect(h).toContain("Why I built this tool");
+    expect(h).toContain("My daughter uses Trio.");
+    expect(h).toContain("I wanted to give back.");
+  });
+});
