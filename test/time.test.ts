@@ -61,6 +61,7 @@ describe("app recognition", () => {
     expect(recognize({ source: { id: 766196692 } })?.key).toBe("trio");
     expect(recognize({ parent: { id: 197956863 } })?.key).toBe("loop");
     expect(recognize({ source: { id: 269483437 }, parent: { id: 5 } })?.key).toBe("loopfollow");
+    expect(recognize({ source: { id: 593427042 } })?.key).toBe("loopcaregiver");
     expect(recognize({ source: { id: 42 } })).toBeUndefined();
     expect(recognize({})).toBeUndefined();
   });

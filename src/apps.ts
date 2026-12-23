@@ -2,7 +2,7 @@
 // ID of the upstream repo it was forked from, which survives upstream renames.
 
 export interface AppConfig {
-  key: "trio" | "loop" | "loopfollow";
+  key: "trio" | "loop" | "loopfollow" | "loopcaregiver";
   name: string;
   upstreamId: number;
   upstream: string;
@@ -38,6 +38,16 @@ export const APPS: AppConfig[] = [
     upstream: "loopandlearn/LoopFollow",
     workflowFile: "build_LoopFollow.yml",
     slot: { weekday: 0, hour: 10, minute: 17 },
+    buildJob: "Build",
+  },
+  {
+    // Builds from its dev branch: that is the fork's default branch.
+    key: "loopcaregiver",
+    name: "LoopCaregiver",
+    upstreamId: 593427042,
+    upstream: "LoopKit/LoopCaregiver",
+    workflowFile: "build_loopcaregiver.yml",
+    slot: { weekday: 0, hour: 13, minute: 33 },
     buildJob: "Build",
   },
 ];
