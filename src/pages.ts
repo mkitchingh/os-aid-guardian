@@ -107,7 +107,8 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
   <div style="flex:1 1 460px;min-width:0">
     <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
-    <p class="muted" style="margin:0 0 28px;font-size:20px">As of Trio 1.1.0, automatic builds have been removed, and GitHub often turns off the automatic build in older versions and in Loop. Guardian checks your fork every week and starts a build when one is due, so you get a new TestFlight build before the old one expires.</p>
+    <p style="margin:0 0 12px;font-size:20px;font-weight:600">For Trio, Loop, LoopFollow and LoopCaregiver.</p>
+    <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian checks your fork every week and starts a build when one is due, so you get a new TestFlight build before the old one expires. As of Trio 1.1.0, automatic builds have been removed, and GitHub often turns off the automatic build in older versions and in Loop.</p>
     <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">${cta}</div>
   </div>
   <div class="card" style="flex:1 1 380px;min-width:0">
@@ -115,6 +116,10 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
     <div style="display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:12px;background:#EEF6F1">
       <span class="dot" style="background:#1E7A46;width:10px;height:10px;margin-top:7px"></span>
       <div><div style="font-weight:600;font-size:17px">Trio is protected</div><div style="font-size:15px;color:#3C4450;margin-top:4px">Last TestFlight build Dec 13. Good until about Mar 13. Next check Sunday morning.</div></div>
+    </div>
+    <div style="display:flex;gap:12px;align-items:flex-start;padding:16px;border-radius:12px;background:#EEF6F1;margin-top:12px">
+      <span class="dot" style="background:#1E7A46;width:10px;height:10px;margin-top:7px"></span>
+      <div><div style="font-weight:600;font-size:17px">LoopFollow is protected</div><div style="font-size:15px;color:#3C4450;margin-top:4px">Last TestFlight build Dec 6. Good until about Mar 6. Next check Sunday morning.</div></div>
     </div>
     <p class="muted" style="margin:16px 0 0;font-size:15px">Each app shows a short status. If something needs you, it says what.</p>
   </div>

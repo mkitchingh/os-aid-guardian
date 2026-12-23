@@ -116,6 +116,12 @@ describe("the home page", () => {
     expect(h).toContain("Checking changes nothing.");
     expect(h).not.toContain("\u2014");
   });
+  it("names every app at the top, not just Trio", async () => {
+    const { homePage } = await import("../src/pages");
+    const h = await homePage({ signupOpen: true, signedIn: null, notice: null }).text();
+    const top = h.slice(h.indexOf("<h1"), h.indexOf("How it works"));
+    expect(top).toContain("For Trio, Loop, LoopFollow and LoopCaregiver.");
+  });
 });
 
 describe("check page details", () => {
