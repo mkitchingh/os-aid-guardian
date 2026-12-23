@@ -80,7 +80,7 @@ export function layout(title: string, body: string, signedIn: string | null): Re
 <title>${esc(title)}</title>${ICON_LINKS}<style>${CSS}</style></head><body>
 <div class="wrap"><header class="top"><a class="brand" href="/">${SHIELD}OS-AID Guardian</a>${right}</header></div>
 ${body}
-<footer class="bottom">A free community service. <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a></footer>
+<footer class="bottom">A free community service. <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a><br>Questions? Tag <a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a> in any OS-AID Facebook group (Trio, Loop and others), or tag <a href="https://discord.com/users/294478657194295298">@mk_3000_</a> in the app's Discord.</footer>
 ${LOCAL_TIMES}${STATS}</body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
