@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, holdForCheck, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule } from "../src/engine";
+import { Engine, holdForCheck, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
@@ -862,6 +862,37 @@ describe("a GH_PAT without the workflow permission", () => {
     const { s } = await guardianBuild(NO_WF, "failure");
     const mail = renderEmail("build_failed", s, now);
     expect(mail.text.indexOf("What to do:")).toBeLessThan(mail.text.indexOf("One more thing to fix:"));
+  });
+
+  // Real Check status logs print the job's script first, and the script holds
+  // the "repo (but not workflow)" sentence as one of its messages.
+  const FINE_WITH_SCRIPT = [
+    "2026-12-22T06:50:00.1Z ##[group]Run # Validate Access Token (GH_PAT)",
+    "2026-12-22T06:50:00.1Z \u001b[36;1m  elif [[ $scopes =~ repo ]]; then\u001b[0m",
+    '2026-12-22T06:50:00.1Z \u001b[36;1m    echo "The GH_PAT secret has repo (but not workflow) permissions."\u001b[0m',
+    "2026-12-22T06:50:00.1Z ##[endgroup]",
+    "2026-12-22T06:50:01.1Z The GH_PAT secret is a structurally valid classic token.",
+    "2026-12-22T06:50:01.1Z The GH_PAT secret has repo and workflow permissions.",
+  ].join("\n");
+
+  it("leaves it out when the token is fine, even though the job's script names the problem", async () => {
+    const { s, e } = await guardianBuild(FINE_WITH_SCRIPT, "success");
+    expect(s.tokenNoWorkflow).toBe(false);
+    expect(kinds(e)).not.toContain("token_no_workflow");
+  });
+
+  it("clears a warning set by older rules on the next hourly pass, and sends nothing", async () => {
+    now = utc("2026-12-23T21:00:00");
+    gh.runs = [run({ id: 700, status: "completed", conclusion: "failure", created_at: "2026-12-23T07:38:00Z" })];
+    gh.jobs.set(700, [job({ id: 701, name: "Check status to decide whether to build", conclusion: "success", labels: ["ubuntu-latest"] }), job({ id: 702, conclusion: "cancelled" })]);
+    gh.logs.set(701, FINE_WITH_SCRIPT);
+    let e = engine();
+    const s = await e.fillCause(state("live", { tokenNoWorkflow: true, nextAt: now + DAY }));
+    expect(s.tokenNoWorkflow).toBe(false);
+    expect(s.tokenReread).toBe(TOKEN_RULES);
+    expect(gh.mutations()).toEqual([]);
+    e = engine();
+    expect(await e.fillCause(s)).toEqual(s);
   });
 
   it("leaves it out when the token is fine", async () => {
