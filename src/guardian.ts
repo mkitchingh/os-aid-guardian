@@ -129,8 +129,9 @@ export class RepoGuardian extends DurableObject<Env> {
       return;
     }
     const msg = renderEmail(plan.send.kind, next, now);
-    // Addresses the mail service refused for good are tried again once a day,
-    // not on every check.
+    // Addresses the mail service refused are tried again an hour later, not on
+    // every check. Alert addresses are verified before they're used, so a refusal
+    // usually means the mail service hadn't caught up with a fresh verification.
     const blocked = (await this.ctx.storage.get<Record<string, { key: string | null; until: number }>>("mailBlocked")) ?? {};
     const live = Object.fromEntries(Object.entries(blocked).filter(([, b]) => b.until > now));
     let anySent = false;
@@ -145,7 +146,7 @@ export class RepoGuardian extends DurableObject<Env> {
         const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
         events.push(emailEvent(plan.send, addr, false, code));
         await recordSent(this.env.DB, { repoId: next.repoId, to: addr, kind: plan.send.kind, ...msg, error: code });
-        if (REFUSED.has(code)) live[addr] = { key: plan.emailed, until: now + 24 * 60 * 60_000 };
+        if (REFUSED.has(code)) live[addr] = { key: plan.emailed, until: now + 60 * 60_000 };
       }
     }
     if (Object.keys(live).length || Object.keys(blocked).length) await this.ctx.storage.put("mailBlocked", live);
