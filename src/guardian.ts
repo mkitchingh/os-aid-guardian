@@ -1,5 +1,6 @@
 import { recordSent } from "./sent";
 import { cfConfig, listDestinations, splitCc } from "./alerts";
+import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
 import { Engine, initialState, nextWake, publicStatus, refreshSchedule, scheduleTime, type Mode, type RepoState } from "./engine";
@@ -37,12 +38,6 @@ export interface Enrollment {
 // One instance per protected repo, named by the repo's numeric ID. It owns that
 // repo's state and wakes itself with an alarm, so a thousand repos are a
 // thousand small independent timers rather than one big loop.
-// How long after Cloudflare verifies an address before Guardian emails it.
-const SETTLE_MS = 10 * 60_000;
-
-// Mail service errors that won't clear up by trying again soon.
-const REFUSED = new Set(["E_RECIPIENT_PLAN_RESTRICTED", "E_RECIPIENT_NOT_ALLOWED", "E_RECIPIENT_SUPPRESSED"]);
-
 export class RepoGuardian extends DurableObject<Env> {
   private app: GitHubApp | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -126,25 +121,27 @@ export class RepoGuardian extends DurableObject<Env> {
       events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set yet. It will be sent once one is.` });
       return;
     }
-    if (next.mode === "live" && this.env.EMAIL) {
-      const ready = await this.readyAddresses(all, now, events);
-      if (!ready) return; // nothing verified long enough yet; not marked sent, so it goes out later
-      all.splice(0, all.length, ...ready);
-    }
-    if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
     if (next.mode !== "live" || !this.env.EMAIL) {
+      if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
       for (const addr of all) events.push(emailEvent(plan.send, addr, true));
       return;
     }
+    // Only verified addresses, not in the first minutes after verification, and
+    // not an address the mail service just refused. Held-back addresses get a
+    // wake-up at the time they can be tried.
+    const blocked = (await this.ctx.storage.get<Record<string, Blocked>>("mailBlocked")) ?? {};
+    const g = gate(all, await this.verifiedAt(), blocked, plan.emailed, now);
+    if (g.retryAt !== null) this.mailRetryAt = g.retryAt;
+    const unverifiedKey = g.unverified.join(",");
+    if (unverifiedKey && unverifiedKey !== (await this.ctx.storage.get<string>("unverifiedLogged"))) {
+      events.push({ kind: "address_unverified", detail: `Not emailing ${g.unverified.join(", ")} until the address is verified in Cloudflare.` });
+      await this.ctx.storage.put("unverifiedLogged", unverifiedKey);
+    }
+    if (!g.ready.length) return; // not marked sent, so it goes out later
     const msg = renderEmail(plan.send.kind, next, now);
-    // Addresses the mail service refused are tried again an hour later, not on
-    // every check. Alert addresses are verified before they're used, so a refusal
-    // usually means the mail service hadn't caught up with a fresh verification.
-    const blocked = (await this.ctx.storage.get<Record<string, { key: string | null; until: number }>>("mailBlocked")) ?? {};
-    const live = Object.fromEntries(Object.entries(blocked).filter(([, b]) => b.until > now));
     let anySent = false;
-    for (const addr of all) {
-      if (live[addr] && live[addr]!.key === plan.emailed) continue;
+    const refused: string[] = [];
+    for (const addr of g.ready) {
       try {
         await this.env.EMAIL.send({ from: FROM, to: addr, subject: msg.subject, text: msg.text, html: msg.html });
         events.push(emailEvent(plan.send, addr, false));
@@ -154,45 +151,36 @@ export class RepoGuardian extends DurableObject<Env> {
         const code = (e as { code?: string }).code ?? (e instanceof Error ? e.message : String(e));
         events.push(emailEvent(plan.send, addr, false, code));
         await recordSent(this.env.DB, { repoId: next.repoId, to: addr, kind: plan.send.kind, ...msg, error: code });
-        if (REFUSED.has(code)) live[addr] = { key: plan.emailed, until: now + 60 * 60_000 };
+        if (REFUSED.has(code)) refused.push(addr);
       }
     }
-    if (Object.keys(live).length || Object.keys(blocked).length) await this.ctx.storage.put("mailBlocked", live);
-    // If nobody got it, let the next problem check try again rather than marking this one sent.
-    if (!anySent) await this.ctx.storage.put("emailed", emailed);
+    const nextBlocked = updateBlocked(blocked, refused, plan.emailed, now);
+    if (Object.keys(nextBlocked).length || Object.keys(blocked).length) await this.ctx.storage.put("mailBlocked", nextBlocked);
+    if (anySent) await this.ctx.storage.put("emailed", plan.emailed);
+    else if (refused.length) {
+      // Nobody got it: try again once the refusal wait is over.
+      const at = Math.min(...refused.map((a) => nextBlocked[a]!.until));
+      this.mailRetryAt = Math.min(this.mailRetryAt ?? Infinity, at);
+    }
   }
 
-  // Only send to addresses Cloudflare has verified, and not in the first few
-  // minutes after verification: right after someone clicks the link, the mail
-  // service can still refuse the address. Returns null when none is ready.
+  // When the next held-back email can be tried; persist() arms the alarm for it.
   private mailRetryAt: number | undefined;
   private takeMailRetry(): number {
     const at = this.mailRetryAt ?? Infinity;
     this.mailRetryAt = undefined;
     return at;
   }
-  private async readyAddresses(all: string[], now: number, events: Engine["events"]): Promise<string[] | null> {
+
+  // When Cloudflare verified each destination address, or null if it can't be asked.
+  private async verifiedAt(): Promise<Map<string, number | null> | null> {
     const cf = cfConfig(this.env);
-    if (!cf) return all;
-    let when: Map<string, number | null>;
+    if (!cf) return null;
     try {
-      when = new Map((await listDestinations(cf)).map((d) => [d.email, d.verified ? Date.parse(d.verified) : null]));
+      return new Map((await listDestinations(cf)).map((d) => [d.email, d.verified ? Date.parse(d.verified) : null]));
     } catch {
-      return all; // can't check; send as before
+      return null;
     }
-    const ready = all.filter((a) => (when.get(a) ?? Infinity) <= now - SETTLE_MS);
-    const fresh = all.filter((a) => {
-      const v = when.get(a);
-      return v != null && v > now - SETTLE_MS;
-    });
-    if (fresh.length) this.mailRetryAt = Math.min(...fresh.map((a) => when.get(a)! + SETTLE_MS));
-    const unverified = all.filter((a) => when.get(a) == null).sort();
-    const key = unverified.join(",");
-    if (key && key !== (await this.ctx.storage.get<string>("unverifiedLogged"))) {
-      events.push({ kind: "address_unverified", detail: `Not emailing ${unverified.join(", ")} until the address is verified in Cloudflare.` });
-      await this.ctx.storage.put("unverifiedLogged", key);
-    }
-    return ready.length ? ready : null;
   }
 
   async alarm(): Promise<void> {
