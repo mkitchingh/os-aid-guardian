@@ -83,6 +83,10 @@ export interface RepoState {
   // The person asked for a build as soon as possible. Guardian tries back to
   // back overnight, US time, night after night, until one lands.
   asap?: Asap;
+  // Signed up through "Check why my build failed": Guardian looks but changes
+  // nothing on GitHub and sends no alerts until the person turns on protection.
+  checkOnly?: boolean;
+  lastNoMac?: number; // the latest finished build never got a Mac (when it was queued); cleared by one that did
   // Set for one wake when a night of tries ended without a Mac: the morning email.
   asapMorning?: { at: number; tries: number; nextAt: number };
   justBuilt?: JustBuilt;
@@ -164,7 +168,7 @@ export class Engine {
     const now = this.deps.now();
     s.justBuilt = undefined;
     s.asapMorning = undefined;
-    s.headsUp = undefined;
+    // headsUp stays until its email goes out (it can wait out the signup grace).
     s.weeklyNoteDue = undefined;
     const app = appByKey(s.appKey);
     if (app) refreshSchedule(s, app, now);
@@ -178,6 +182,7 @@ export class Engine {
       s.nextAt = nextWake(s, now);
       return s;
     }
+    if (s.checkOnly) return this.checkOnlyLook(s);
     try {
       const gh = await this.deps.client(s.installationId);
       await this.fillMissingCause(s, app, gh);
@@ -655,6 +660,15 @@ export class Engine {
     return this.look(input, false);
   }
 
+  // A repo that's only being checked: the same read-only look, with nothing
+  // left to act on later. Guardian doesn't follow or retry a running build for
+  // it, and looks again once a week so the page stays current.
+  async checkOnlyLook(input: RepoState): Promise<RepoState> {
+    const now = this.deps.now();
+    const s = await this.look({ ...input, lookedAt: undefined }, false).catch(() => structuredClone(input));
+    return holdForCheck(s, now);
+  }
+
   // When the person signs in: the same read-only look, so their page matches
   // GitHub. A problem that a later build has already fixed is cleared. Problems
   // only the person can fix (access to the repo) are left alone.
@@ -725,6 +739,7 @@ export class Engine {
           this.log("fixed_by_build", "A build reached TestFlight since this problem was reported, so it's cleared.", last.html_url);
         }
         const keepProblem = s.phase === "attention" && !FIXED_BY_A_BUILD.has(s.lastOutcome ?? "");
+        s.lastNoMac = verdict === "runner_start" ? Date.parse(last.created_at) : undefined;
         if (verdict === "failed" && !keepProblem) await this.explainFailed(s, app, gh, last, jobs);
         else if (verdict === "runner_start") {
           this.log("first_look_no_mac", "Your last build never got a Mac from GitHub. That's GitHub being busy, not a problem with your setup.", last.html_url);
@@ -988,6 +1003,23 @@ export function nextWake(s: RepoState, now: number): number {
   let at = s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
   if (s.asap) at = Math.min(at, Math.max(s.asap.nextAt, now));
   return at;
+}
+
+// Leaves nothing for a check-only repo's timer to act on: no build to follow
+// or retry, no build it asked for, no extra tries. Only the weekly look.
+export function holdForCheck(s: RepoState, now: number): RepoState {
+  s.checkOnly = true;
+  if (s.run) {
+    s.run = undefined;
+    if (s.phase === "following" || s.phase === "retry_wait") {
+      s.phase = "idle";
+      s.lastOutcome = "building";
+    }
+  }
+  s.asap = undefined;
+  s.scheduled = undefined;
+  s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
+  return s;
 }
 
 // A build the person asked for. Starts tonight's tries now if the window is

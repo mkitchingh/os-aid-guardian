@@ -3,7 +3,7 @@ import { cfConfig, listDestinations, splitCc } from "./alerts";
 import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { Engine, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
+import { Engine, holdForCheck, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
 import { inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
@@ -39,6 +39,10 @@ export interface Enrollment {
 // One instance per protected repo, named by the repo's numeric ID. It owns that
 // repo's state and wakes itself with an alarm, so a thousand repos are a
 // thousand small independent timers rather than one big loop.
+// How long a new signup waits before Guardian changes anything on GitHub, so
+// someone who came only to check can say so first.
+const ENROLL_GRACE = 10 * 60_000;
+
 // Notes about something that just happened. Each goes out once: the flag that
 // asks for it is cleared as soon as it's sent, so a later look or catch-up
 // can't send it again.
@@ -46,6 +50,7 @@ const ONE_TIME = new Set(["built_by_guardian", "asap_morning"]);
 function sent(s: RepoState, kind: string) {
   if (kind === "built_by_guardian") s.justBuilt = undefined;
   if (kind === "asap_morning") s.asapMorning = undefined;
+  if (kind === "heads_up") s.headsUp = undefined;
 }
 
 export class RepoGuardian extends DurableObject<Env> {
@@ -114,9 +119,19 @@ export class RepoGuardian extends DurableObject<Env> {
   // logs what it would send. A failed send is logged and never blocks the check.
   private async notify(next: RepoState, events: Engine["events"]): Promise<void> {
     const now = Date.now();
+    // Only checking: no alerts until the person turns on protection.
+    if (next.checkOnly) return;
+    // Just signed up: hold every email until the person has had time to say
+    // they only came to check. Whatever is due then goes out.
+    const graceUntil = (await this.ctx.storage.get<number>("graceUntil")) ?? 0;
+    if (now < graceUntil) {
+      this.mailRetryAt = Math.min(this.mailRetryAt ?? Infinity, graceUntil);
+      return;
+    }
     // Notes left over from an earlier wake are dropped, not sent late.
     if (next.justBuilt && now - next.justBuilt.at >= STALE_NOTE) next.justBuilt = undefined;
     if (next.asapMorning && now - next.asapMorning.at >= STALE_NOTE) next.asapMorning = undefined;
+    if (next.headsUp && now - next.headsUp.at >= STALE_NOTE) next.headsUp = undefined;
     const emailed = (await this.ctx.storage.get<string>("emailed")) ?? null;
     const plan = planEmail(next, emailed, now);
     if (!plan.send) {
@@ -244,8 +259,15 @@ export class RepoGuardian extends DurableObject<Env> {
       } catch (err) {
         engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
       }
+      // The person may have come to check, not to protect. They say so when
+      // they land back on their page, seconds from now, so nothing on GitHub
+      // happens for the first 10 minutes.
+      if (next.phase !== "following" && next.phase !== "retry_wait") next.nextAt = Math.max(next.nextAt, now + ENROLL_GRACE);
       const events = [{ kind: "enrolled", detail: `Now protecting ${app.name} in ${next.mode} mode.` }, ...engine.events];
-      await this.notify(next, events);
+      // What the first look found is emailed after the same wait, so someone
+      // who came only to check gets no alert.
+      this.mailRetryAt = now + ENROLL_GRACE;
+      await this.ctx.storage.put("graceUntil", now + ENROLL_GRACE);
       await this.persist(next, events);
       return publicStatus(next);
     });
@@ -389,6 +411,54 @@ export class RepoGuardian extends DurableObject<Env> {
       }
       if (s.phase === "idle" || s.phase === "attention") s.nextAt = nextWake(s, Date.now());
       await this.persist(s, [{ kind: "asap_cancelled", detail: "You stopped the build you asked for." }]);
+    });
+  }
+
+  // Signed up to check, not to protect: keep what the first look found,
+  // change nothing on GitHub, send no alerts. Only for a repo that just
+  // signed up and that nobody has acted on yet.
+  async setCheckOnly(): Promise<boolean> {
+    return this.serial(async () => {
+      const s = await this.load();
+      if (!s || s.checkOnly) return false;
+      const now = Date.now();
+      holdForCheck(s, now);
+      await this.persist(s, [{ kind: "check_only", detail: "Checking only. Guardian won't change anything on GitHub or send alerts until you turn on protection." }]);
+      return true;
+    });
+  }
+
+  // The person turned on protection after a check. From here on it's a
+  // protected repo like any other, starting with a fresh look.
+  async protect(): Promise<boolean> {
+    return this.serial(async () => {
+      const s = await this.load();
+      if (!s?.checkOnly) return false;
+      s.checkOnly = undefined;
+      s.mode = this.mode();
+      await this.ctx.storage.delete("graceUntil"); // they've decided: no more waiting
+      const engine = this.engine();
+      let next = s;
+      try {
+        next = await engine.firstLook(s);
+      } catch (err) {
+        engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
+      }
+      const events = [{ kind: "protection_on", detail: "You turned on protection." }, ...engine.events];
+      await this.notify(next, events);
+      await this.persist(next, events);
+      return true;
+    });
+  }
+
+  // Check again, for a repo that's only being checked. Read-only.
+  async recheck(): Promise<void> {
+    await this.serial(async () => {
+      const s = await this.load();
+      if (!s?.checkOnly) return;
+      const engine = this.engine();
+      const next = await engine.checkOnlyLook(s);
+      await this.persist(next, [{ kind: "check", detail: "Checked again." }, ...engine.events]);
     });
   }
 

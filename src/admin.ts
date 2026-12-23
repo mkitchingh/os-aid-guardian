@@ -23,6 +23,7 @@ interface RepoRow {
   notify_cc?: string | null;
   scheduled_at?: number | null;
   asap_since?: number | null;
+  check_only?: number | null;
   asap_next?: number | null;
   asap_nights?: number | null;
 }
@@ -258,7 +259,7 @@ ${pending
 ${rows
   .map((r) => {
     const expires = r.last_upload_at ? r.last_upload_at + 90 * 86_400_000 : null;
-    return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
+    return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.check_only ? ' <span class="muted">(check only)</span>' : ""}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
 <td>${esc(r.account_login ?? "")}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
 <td><span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span></td>
 <td class="t">${day(r.last_upload_at)}</td><td class="t">${day(expires)}</td><td>${esc(r.notify_email ?? "")}</td>
@@ -546,6 +547,8 @@ const EVENT_LABEL: Record<string, string> = {
   no_alert_address: "No alert address",
   note: "Message you sent",
   scheduled: "User scheduled a build",
+  check_only: "Signed up to check only",
+  protection_on: "User turned on protection",
   asap: "User asked for a build ASAP",
   asap_cancelled: "User stopped the ASAP build",
   asap_done: "ASAP build not needed (a build landed)",

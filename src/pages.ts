@@ -40,6 +40,7 @@ button.link{display:inline;border:0;padding:0;min-height:0;background:none;color
 .cta{display:inline-flex;align-items:center;gap:10px;background:#14181F;color:#fff;text-decoration:none;font-weight:600;font-size:17px;padding:14px 24px;border-radius:10px;min-height:48px}
 .cta:hover{color:#fff;background:#2A313C}
 .cta.off{background:#5B6470;cursor:default}
+.cta.alt{background:#fff;color:#14181F;border:1px solid #C5CCD6}.cta.alt:hover{background:#F3F5F8;color:#14181F}
 details.sched{margin-top:16px;border-top:1px solid #EDF0F4;padding-top:14px}.warn details.sched{border-color:#F3DDC2}
 details.sched summary{cursor:pointer;font-weight:600;font-size:15px;color:#1F5FBF;min-height:32px}
 .sched .f{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
@@ -99,7 +100,7 @@ export const INSTALL_URL = "https://github.com/apps/os-aid-guardian/installation
 
 export function homePage(opts: { signupOpen: boolean; signedIn: string | null; notice: string | null }): Response {
   const cta = opts.signupOpen
-    ? `<a class="cta" href="/start" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Set up with GitHub">${GITHUB}Set up with GitHub</a><span class="muted" style="font-size:15px">Free. Takes about two minutes. Already set up? <a href="/auth/login">Sign in</a>.</span>`
+    ? `<a class="cta" href="/check" data-goatcounter-click="guardian-check-click" data-goatcounter-title="Clicked Check why my build failed">${GITHUB}Check why my build failed</a><a class="cta alt" href="/start" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Protect my app">Protect my app</a><span class="muted" style="font-size:15px;flex-basis:100%">Free. Nothing to type: pick your fork on GitHub and Guardian shows you what's wrong. Checking changes nothing. Already set up? <a href="/auth/login">Sign in</a>.</span>`
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
@@ -168,6 +169,10 @@ export interface RepoRow {
   asap_since?: number | null; // the person asked for a build as soon as possible, at this time
   asap_next?: number | null; // when its next try starts
   asap_nights?: number | null; // nights that ended without a Mac
+  check_only?: number | null; // 1: signed up to check; Guardian changes nothing until they turn on protection
+  failure_fix?: string | null; // JSON: steps to fix the last failed build
+  enrolled_at?: number | null;
+  last_no_mac?: number | null; // the latest finished build never got a Mac
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
@@ -274,7 +279,64 @@ function noScheduleNote(r: RepoRow, app: string, tone: string): string {
   return `<form method="post" action="/apps/${r.repo_id}/${path}" class="note" style="margin:-8px 0 20px;font-size:15px;color:#3C4450">${text} <button class="link">${label}</button></form>`;
 }
 
+// A repo signed up through "Check why my build failed": what Guardian found,
+// then the offer to turn on protection. Nothing here changes anything on GitHub.
+export function checkCard(r: RepoRow, now: number): string {
+  const app = appByKey(r.app)?.name ?? r.app;
+  const expires = r.last_upload_at ? r.last_upload_at + 90 * DAY : null;
+  const daysLeft = expires ? Math.max(0, Math.floor((expires - now) / DAY)) : null;
+  let fix: string[] = [];
+  try {
+    fix = r.failure_fix ? (JSON.parse(r.failure_fix) as string[]) : [];
+  } catch {
+    fix = [];
+  }
+  let warn = true;
+  let headline: string;
+  let text: string;
+  if (r.status === "attention" && r.last_outcome === "build_failed") {
+    headline = `Why your last ${app} build failed`;
+    text = r.failure_cause
+      ? `${r.last_no_mac ? "Your latest build didn't get a Mac from GitHub, but the one before it did, and it failed. " : ""}Most likely: ${esc(r.failure_cause)}`
+      : "Your last build failed, but Guardian couldn't tell why from the build log. Open the run on GitHub to see the error.";
+  } else if (r.status === "attention") {
+    headline = `${app} needs a look`;
+    text = esc(PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.");
+    fix = [];
+  } else if (!r.last_upload_at) {
+    headline = `${app} hasn't been built yet`;
+    text = `Guardian didn't find a build of this fork on TestFlight. If you're still setting it up, finish the four steps in your fork's Actions tab: 1. Validate Secrets, 2. Add Identifiers, 3. Create Certificates, then 4. Build ${esc(app)}.`;
+  } else if (r.last_no_mac) {
+    headline = "Your setup looks fine";
+    text = `Your last ${esc(app)} build didn't run because GitHub had no Mac free for it. That's GitHub being busy, not a problem with your setup. GitHub has the most Macs free overnight US time.`;
+    warn = false;
+  } else {
+    headline = `Your last ${app} build worked`;
+    text = expires ? `Nothing looks wrong. The build on TestFlight works until about ${t(expires, "date")}.` : "Nothing looks wrong.";
+    warn = false;
+  }
+  const steps = fix.length ? `<ol style="margin:0 0 16px;padding-left:22px;font-size:16px;line-height:1.6">${fix.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
+  const token = r.token_no_workflow
+    ? `<p class="note" style="margin:0 0 16px;font-size:15px;color:#8A4B00">Also: your fork's GH_PAT secret is missing the workflow permission, so it won't pick up new ${esc(app)} versions on its own. At github.com/settings/tokens, open that token, tick workflow and press Update token.</p>`
+    : "";
+  const run = r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "";
+  return `<article class="card${warn ? " warn" : ""}">
+  <div class="row"><h2 style="margin:0;font-size:22px">${esc(headline)}</h2><span class="muted" style="font-size:14px">${esc(r.full_name)}</span></div>
+  <p style="margin:12px 0 16px;font-size:17px;color:#3C4450">${text}${run}</p>${steps}${token}
+  <div class="facts">
+    <div><div class="k">Last TestFlight build</div><div class="v">${r.last_upload_at ? t(r.last_upload_at, "date") : "Not found"}</div></div>
+    <div><div class="k">App works until about</div><div class="v">${expires ? `${t(expires, "date")} (${daysLeft} days)` : "Not known"}</div></div>
+  </div>
+  <div class="protect" style="margin-top:20px;padding:16px;border-radius:12px;background:#EEF4FC">
+    <h3 style="margin:0 0 6px;font-size:18px">Want Guardian to keep ${esc(app)} building?</h3>
+    <p style="margin:0 0 12px;font-size:15px;color:#3C4450">Right now Guardian is only checking. Turn on protection and it turns your build back on when GitHub switches it off, starts a build when one is due, keeps trying when GitHub has no Mac, and emails you when something needs you.</p>
+    <div class="btns"><form method="post" action="/apps/${r.repo_id}/protect" data-busy="Turning on..."><button class="primary">Turn on protection</button></form><form method="post" action="/apps/${r.repo_id}/recheck" data-busy="Checking..."><button>Check again</button></form></div>
+  </div>
+</article>`;
+}
+
 function card(r: RepoRow, now: number): string {
+  if (r.check_only) return checkCard(r, now);
   const m = cardModel(r, now);
   const color = { ok: "#1E7A46", busy: "#1F5FBF", warn: "#9A4708", paused: "#6B7380" }[m.tone];
   const marker =
