@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explainFailure, failedStep, failureSummary } from "../src/failure";
+import { explainFailure, failedStep, failureSummary, withoutScripts } from "../src/failure";
 import { job } from "./decide.test";
 import { errorsFirst } from "../src/engine";
 
@@ -170,5 +170,62 @@ describe("a fork whose own workflow edits clash with the update", () => {
     const long = `${log}\n${Array.from({ length: 2000 }, (_, i) => `2026-12-22T20:44:00.0Z later line ${i}`).join("\n")}`;
     const f = explainFailure("Check status to decide whether to build", "Sync upstream changes", errorsFirst(long));
     expect(f.cause).toMatch(/own edits to the build workflow files/);
+  });
+});
+
+describe("the step scripts GitHub prints into every log", () => {
+  // Trimmed from a real Build Trio log, Dec 2026. GitHub prints the script of
+  // "Check certificates after a failed build" (cyan lines) and its settings
+  // before running it. The script holds its own error messages as source code.
+  const C = "\u001b[36;1m";
+  const E = "\u001b[0m";
+  const t = (l: string) => `2026-12-23T08:23:17.0920530Z ${l}`;
+  const script = [
+    t("##[group]Run stage=$(cat fastlane/build_stage.txt 2>/dev/null | tr -d '\\r\\n')"),
+    t(`${C}  echo "::error::\u274C The build failed before reaching the certificate step (stage: $stage). See the \\"Fastlane Build & Archive\\" step for details."${E}`),
+    t(`${C}  enable_nuke=$(echo "$ENABLE_NUKE_CERTS" | tr '[:upper:]' '[:lower:]')${E}`),
+    t(`${C}    echo "::error::\u274C No valid distribution certificate found. Automated renewal of certificates was skipped because the repository variable ENABLE_NUKE_CERTS is not set to 'true'."${E}`),
+    t(`${C}  echo "::error::\u274C Fastlane Match could not use the Distribution certificate in your Match-Secrets repository, and automated renewal will not run because another valid certificate exists. Delete https://github.com/someone/Match-Secrets and run action again"${E}`),
+    t("shell: /bin/bash -e {0}"),
+    t("env:"),
+    t("  FASTLANE_KEY_ID: ***"),
+    t("  ENABLE_NUKE_CERTS: "),
+    t("##[endgroup]"),
+  ];
+  const appMissing = [
+    "2026-12-23T08:23:16.6560750Z [08:23:16]: \u001b[31mfastlane finished with errors\u001b[0m",
+    "2026-12-23T08:23:16.6562070Z [!] Could not find an app on App Store Connect with app_identifier: org.nightscout.***.trio\u001b[0m",
+    "2026-12-23T08:23:17.0847110Z ##[error]Process completed with exit code 1.",
+    ...script,
+    t('##[error]\u274C The build failed before reaching the certificate step (stage: setup). See the "Fastlane Build & Archive" step for details.'),
+    t("##[error]Process completed with exit code 1."),
+  ].join("\n");
+
+  it("finds the real cause, not the certificate messages inside the script", async () => {
+    const { pointedStep } = await import("../src/engine");
+    const log = errorsFirst(appMissing);
+    const f = explainFailure("Build", pointedStep(log) ?? "Check certificates after a failed build", log);
+    expect(f.cause).toMatch(/hasn't been created in App Store Connect/);
+    expect(f.step).toBe("Fastlane Build & Archive");
+    expect(JSON.stringify(f)).not.toMatch(/ENABLE_NUKE_CERTS|Match-Secrets|FASTLANE/);
+  });
+
+  it("finds it without errorsFirst too", () => {
+    expect(explainFailure("Build", null, appMissing).cause).toMatch(/App Store Connect/);
+  });
+
+  it("still finds an expired certificate when the step really printed it", () => {
+    const log = [...script, t("##[error]\u274C No valid distribution certificate found. Automated renewal of certificates was skipped because the repository variable ENABLE_NUKE_CERTS is not set to 'true'."), t("##[error]Process completed with exit code 1.")].join("\n");
+    expect(explainFailure("Build", null, errorsFirst(log)).cause).toMatch(/ENABLE_NUKE_CERTS/);
+  });
+
+  it("drops script lines when the log tail starts inside the step's script", () => {
+    const tail = [...script.slice(2, 5), t("##[error]Process completed with exit code 1.")].join("\n");
+    expect(explainFailure("Build", null, errorsFirst(tail)).cause ?? "").not.toMatch(/ENABLE_NUKE_CERTS|Match-Secrets/);
+  });
+
+  it("keeps everything outside a step's script", () => {
+    const log = ["a", t("##[group]Run x"), t(`${C}x${E}`), t("##[endgroup]"), "b", t("##[group]Installing gems"), "c", t("##[endgroup]")].join("\n");
+    expect(withoutScripts(log).split("\n")).toEqual(["a", "b", t("##[group]Installing gems"), "c", t("##[endgroup]")]);
   });
 });

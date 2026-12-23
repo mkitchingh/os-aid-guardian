@@ -14,7 +14,7 @@ import {
   type ForkSettings,
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
-import { explainFailure, failedStep, failureSummary, RULES_VERSION, type Failure } from "./failure";
+import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts, type Failure } from "./failure";
 import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
@@ -41,7 +41,7 @@ export interface TrackedRun {
 // (Trio 1.1.0 checks the App Group, then runs a certificate check that ends the log).
 // Error lines from the whole log come first, then the last part of the log.
 export function errorsFirst(log: string): string {
-  const lines = log.split("\n");
+  const lines = withoutScripts(log).split("\n");
   const errors = lines.filter((l) => /##\[error\]|::error|\u274C|\[!\]|CONFLICT \(content\)/.test(l));
   return [...errors, ...lines.slice(-600)].join("\n");
 }
@@ -622,12 +622,13 @@ export class Engine {
     return s;
   }
 
-  // Failures recorded while build logs couldn't be read have no cause. Read the
-  // log once more so the person's page and any email that hasn't gone out yet
-  // say what went wrong.
+  // Failures recorded while build logs couldn't be read have no cause, and ones
+  // read by older rules may have the wrong one. Read the log once more for each
+  // RULES_VERSION so the person's page and any email that hasn't gone out yet
+  // say what went wrong. Nothing is sent from here.
   private async fillMissingCause(s: RepoState, app: AppConfig, gh: Client) {
     const f = s.failure;
-    if (s.phase !== "attention" || s.lastOutcome !== "build_failed" || !f || f.cause || f.reread === RULES_VERSION) return;
+    if (s.phase !== "attention" || s.lastOutcome !== "build_failed" || !f || f.reread === RULES_VERSION) return;
     const id = Number(/\/runs\/(\d+)/.exec(f.runUrl)?.[1]);
     f.reread = RULES_VERSION;
     if (!id) return;
@@ -640,7 +641,7 @@ export class Engine {
       if (!log) return;
       const next = explainFailure(where.job.name, pointedStep(log) ?? where.step ?? null, log, where.job.conclusion ?? run.conclusion ?? "failure");
       s.failure = { ...next, runUrl: f.runUrl, reread: RULES_VERSION };
-      if (next.cause) this.log("cause_found", `Found why the last build failed: ${failureSummary(next)}`, f.runUrl);
+      if (next.cause && next.cause !== f.cause) this.log("cause_found", `Found why the last build failed: ${failureSummary(next)}`, f.runUrl);
     } catch {
       // Leave it as it was.
     }
