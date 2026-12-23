@@ -228,6 +228,28 @@ export async function shareAlertAddress(db: D1Database, repoId: number, installa
   return true;
 }
 
+// The same, for every repo at once: a repo that signed up before its sibling's
+// address was verified gets that address now. Returns the repos that got one.
+export async function shareAlertAddresses(db: D1Database): Promise<number[]> {
+  const rows = (
+    await db
+      .prepare(
+        `SELECT r.repo_id, (
+           SELECT o.notify_email FROM repos o
+           WHERE o.installation_id = r.installation_id AND o.repo_id != r.repo_id AND o.status != 'removed' AND o.notify_email IS NOT NULL
+           ORDER BY o.updated_at DESC LIMIT 1
+         ) AS email
+         FROM repos r
+         WHERE r.status != 'removed' AND r.notify_email IS NULL AND r.notify_pending IS NULL`,
+      )
+      .all<{ repo_id: number; email: string | null }>()
+  ).results.filter((r) => r.email);
+  for (const r of rows) {
+    await db.prepare("UPDATE repos SET notify_email = ?2 WHERE repo_id = ?1 AND notify_email IS NULL AND notify_pending IS NULL").bind(r.repo_id, r.email).run();
+  }
+  return rows.map((r) => r.repo_id);
+}
+
 // ---------- Operator decisions ----------
 
 export async function approve(d: EnrollDeps, repoId: number, appKey: string): Promise<string> {

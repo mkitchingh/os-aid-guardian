@@ -244,3 +244,34 @@ describe("sharing an alert address within an account", () => {
     expect(rows).toEqual([{ repo_id: 1, notify_email: "a@example.com" }, { repo_id: 2, notify_email: "a@example.com" }, { repo_id: 3, notify_email: null }]);
   });
 });
+
+describe("sharing an address that was verified after a sibling signed up", () => {
+  it("gives repos with no address the verified one from the same installation, and nothing else", async () => {
+    const { shareAlertAddresses } = await import("../src/enroll");
+    const db = makeD1();
+    await db
+      .prepare(
+        `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, notify_email, notify_pending) VALUES
+         (1, 'n/LoopWorkspace', 7, 'loop', 'protected', 'live', 0, 'p@example.com', NULL),
+         (2, 'n/Trio', 7, 'trio', 'attention', 'live', 0, NULL, NULL),
+         (3, 'n/LoopFollow', 7, 'loopfollow', 'protected', 'live', 0, NULL, 'other@example.com'),
+         (4, 'x/Trio', 8, 'trio', 'protected', 'live', 0, NULL, NULL),
+         (5, 'y/Trio', 9, 'trio', 'protected', 'live', 0, NULL, 'q@example.com'),
+         (6, 'y/Loop', 9, 'loop', 'protected', 'live', 0, NULL, NULL),
+         (7, 'n/Old', 7, 'trio', 'removed', 'live', 0, NULL, NULL)`,
+      )
+      .run();
+    expect(await shareAlertAddresses(db)).toEqual([2]);
+    const rows = (await db.prepare("SELECT repo_id, notify_email, notify_pending FROM repos ORDER BY repo_id").all()).results;
+    expect(rows).toEqual([
+      { repo_id: 1, notify_email: "p@example.com", notify_pending: null },
+      { repo_id: 2, notify_email: "p@example.com", notify_pending: null }, // the one that was missed
+      { repo_id: 3, notify_email: null, notify_pending: "other@example.com" }, // waiting on its own address: left alone
+      { repo_id: 4, notify_email: null, notify_pending: null }, // different account
+      { repo_id: 5, notify_email: null, notify_pending: "q@example.com" },
+      { repo_id: 6, notify_email: null, notify_pending: null }, // sibling only has an unverified address
+      { repo_id: 7, notify_email: null, notify_pending: null }, // removed
+    ]);
+    expect(await shareAlertAddresses(db)).toEqual([]); // nothing more to do
+  });
+});
