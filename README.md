@@ -46,8 +46,10 @@ Every Sunday morning, a few minutes after the app's usual build time, Guardian c
    - it's the monthly build week (the 8th to the 14th), or
    - the main project has updates your fork doesn't have yet, or
    - your last successful build is more than 35 days old.
-3. **If GitHub couldn't find a Mac**, Guardian tries again after 30 minutes, then 1 hour, then 2 hours. If all three fail, it emails you. If your app expires within 10 days, Guardian tries harder: up to 9 tries per build, and a new round within a few hours, aimed at the hours when builds have most often gotten a Mac lately, until one lands.
-4. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you.
+3. **If GitHub couldn't find a Mac**, Guardian tries again. Overnight US time (about 10 PM to 7 AM US Central), when GitHub most often has a Mac free, the next try starts 5 minutes later, all night, for every build. In the day it tries again after 30 minutes, then 1 hour, then 2 hours, and emails you if all of them fail. A build you asked for, or one for an app that expires within 10 days, gets up to 9 tries in the day. An app that expires within 10 days also gets a new round within a few hours, aimed at the hours when builds have most often gotten a Mac lately, until one lands.
+4. **If the build itself fails** (an expired certificate, for example), Guardian doesn't retry. Someone has to fix it, so it emails you. A build that was cancelled on GitHub, by you or by a newer run, isn't a failure: Guardian doesn't email about it or restart it.
+
+If your app expires within 10 days, or expired in the last two weeks, Guardian doesn't wait for Sunday. It starts a build as soon as it sees that, when you sign up or sign in, or at its next look, unless a build is already running or the last build failed for a reason someone has to fix.
 
 ### If your build workflow has no schedule
 
@@ -65,7 +67,7 @@ Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to
 
 - **Its status**: protected, building now, needs a look, or paused. If something needs you, the card tells you what.
 - **Three dates**: your last TestFlight build, about when that build expires (TestFlight builds last 90 days), and your next monthly build.
-- **Check now**, which runs Guardian's check immediately. After a failed build, this button says **I fixed it, try again** and starts a new build. When GitHub had no Mac or the app is close to expiring, it says **Build now** and starts a build.
+- **Check now**, which runs Guardian's check immediately. After a failed build, this button says **I fixed it, try again** and starts a new build. When GitHub had no Mac or the app is close to expiring, it says **Build now** and starts a build. While a build is running, this button isn't shown, because Guardian's next try picks up any fix by itself.
 - **Pause**, which stops Guardian for that app until you press **Resume**.
 - **Build as soon as possible**, for when you need a build (see below).
 
@@ -74,7 +76,7 @@ Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to
 Manual builds often fail because GitHub can't find a free Mac. Press **Build as soon as possible** and Guardian takes it from there:
 
 - Guardian tries when GitHub is most likely to have a Mac free: overnight US time, from about 10 PM to 7 AM US Central. If you press it during those hours, the first try starts right away. Otherwise it starts that night.
-- Tries run one after another. When a try doesn't get a Mac, the next one starts 5 minutes later, all night.
+- Tries run one after another. When a try doesn't get a Mac, the next one starts 5 minutes later, all night. If Guardian was already retrying a build when you pressed it, that build becomes your first try once the overnight window opens.
 - If the build doesn't land by morning, you get one email saying so, and Guardian tries again the next night, every night, until it lands.
 - It stops when a build reaches TestFlight (even one you started yourself), when a build gets a Mac and fails for a real reason (the alert email tells you what to fix), when you press **Stop trying**, or after 14 nights.
 
@@ -91,7 +93,7 @@ Guardian emails you when you need to do something:
 - Guardian lost access to your repo, or the repo was renamed, archived or disabled,
 - your TestFlight build is 30 days from expiring with no new build, and again at 20 and 10 days.
 
-You get **one** email per problem, saying what happened and what to do. There are no repeat reminders.
+You get **one** email per problem, saying what happened and what to do, and never two about the same failed build. There are no repeat reminders.
 
 If you'd like, you can also get a short note every Sunday saying all is well. It's off unless you turn it on from your apps page.
 
@@ -218,13 +220,15 @@ Each repo's check is offset by 0 to 10 minutes (always the same for that repo) s
 
 - A run created in the last 6 hours on the default branch is followed, not duplicated.
 - For a fork with no schedule, the monthly build is skipped if a build reached TestFlight in the last 6 days.
-- A run counts as built only when its `Build` job succeeded.
-- When a build fails, Guardian downloads only the last 256 KB of the failed job's log to find the reason. Nothing from the log is stored except the one error line.
-- "Never got a runner" means every failed job is a macOS job with no runner and no steps. The "Explain a missing runner" job in newer Trio and Loop versions is ignored here, since it fails on purpose when the build gets no Mac. Only that is retried, with `rerun-failed-jobs`: 3 times for the weekly check, 8 times for an app close to expiring, and all night for a build someone asked for.
+- A run counts as built only when its `Build` job succeeded. To find the last build that reached TestFlight, Guardian reads the successful runs of the build workflow on any branch (for Loop, also the older `build_loop_auto.yml` some forks have), newest first, and dates the build by when its `Build` job finished. A run's last-updated time isn't used, because GitHub changes it long after the run.
+- When a build fails, Guardian downloads the end of the failed job's log (up to the last 4 MB) to find the reason. Nothing from the log is stored except the one error line.
+- "Never got a runner" means every failed job is a macOS job with no runner and no steps. The "Explain a missing runner" job in newer Trio and Loop versions is ignored here, since it fails on purpose when the build gets no Mac. Only that is retried, with `rerun-failed-jobs`: every 5 minutes overnight for every build; in the day 3 times for the weekly check, and 8 times for a build someone asked for or an app close to expiring.
+- A run that was cancelled with no job failing on its own (stopped by a person, or replaced by a newer run) isn't a failure and isn't restarted.
+- A run deleted on GitHub while Guardian follows it is dropped, and Guardian picks up any build that landed since.
 - A dispatch is sent once. If the new run cannot be found afterwards, Guardian raises an alert instead of sending a second one.
 - A run still going after 10 hours is flagged as stuck.
 - Lost access (401, 403, 404) is flagged and rechecked every 6 hours.
-- An alert email is keyed by the problem. The same key is never sent twice in a row, and it resets once the repo is healthy again.
+- An alert email is keyed by the problem. The same key is never sent twice in a row, and it resets once the repo is healthy again. A failed build is never emailed about twice, even after a healthy spell.
 
 Every action is logged as an event with a link to the run.
 
