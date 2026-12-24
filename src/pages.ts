@@ -111,7 +111,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
     <p style="margin:0 0 12px;font-size:20px;font-weight:600">For Trio, Loop, LoopFollow and LoopCaregiver.</p>
     <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian checks your fork every week and starts a build when one is due, so you get a new TestFlight build before the old one expires. As of Trio 1.1.0, automatic builds have been removed, and GitHub often turns off the automatic build in older versions and in Loop.</p>
     <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">${cta}</div>
-    <p style="margin:20px 0 0;font-size:16px"><a href="https://youtu.be/AL0v0jKyfUo" target="_blank" rel="noopener" data-goatcounter-click="guardian-video-click" data-goatcounter-title="Clicked walkthrough video">Watch how it works in a 2 minute video</a></p>
+    <p style="margin:20px 0 0;font-size:16px"><a href="https://youtu.be/HIBHQzwIcD8" target="_blank" rel="noopener" data-goatcounter-click="guardian-video-click" data-goatcounter-title="Clicked walkthrough video">Watch how it works in a 2 minute video</a></p>
   </div>
   <div class="card" style="flex:1 1 380px;min-width:0">
     <p class="muted" style="margin:0 0 16px;font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase">What you will see</p>

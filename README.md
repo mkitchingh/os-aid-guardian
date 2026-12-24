@@ -6,7 +6,7 @@ It works with your own fork of **Trio**, **Loop**, **LoopFollow** or **LoopCareg
 
 **Website:** [guardian.mkitchin.com](https://guardian.mkitchin.com)
 
-**Video:** [How it works, in 2 minutes](https://youtu.be/AL0v0jKyfUo)
+**Video:** [How it works, in 2 minutes](https://youtu.be/HIBHQzwIcD8)
 
 <p align="center"><img src="docs/images/apps.png" alt="The Your apps page, with a card for each app showing its status, the last TestFlight build, when the app expires, and buttons to check now, pause, or build as soon as possible." width="800"></p>
 
