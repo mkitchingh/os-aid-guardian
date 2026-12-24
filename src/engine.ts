@@ -664,7 +664,8 @@ export class Engine {
           // Someone else is restarting this run. Give them a little while to start
           // their next attempt; after that it isn't running, so stop showing it as building.
           const finishedAt = Date.parse(run.updated_at ?? run.created_at);
-          if (now - finishedAt < OTHERS_GRACE && now - tracked.firstSeenAt < 3 * HOUR) {
+          const grace = inNight(now) ? OTHERS_GRACE_NIGHT : OTHERS_GRACE;
+          if (now - finishedAt < grace && now - tracked.firstSeenAt < 3 * HOUR) {
             s.nextAt = now + FOLLOW_EVERY;
             return;
           }
@@ -685,9 +686,11 @@ export class Engine {
             s.scheduled = { at, setAt: now, auto: true };
             return this.settle(s);
           }
-          s.phase = "idle";
-          this.log("left_to_others", "Someone else was restarting this build, and no new attempt started, so Guardian stopped watching it. It will look again at the next check.", run.html_url);
-          return this.settle(s);
+          // Nobody is restarting it any more: Guardian takes over the retries itself.
+          tracked.othersRetry = undefined;
+          tracked.firstSeenAt = now;
+          s.run = tracked;
+          this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
         }
         if (nightRush(s, tracked, now)) {
           if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
@@ -1197,6 +1200,8 @@ export const EXPIRING_SOON_DAYS = 10;
 // How long Guardian waits for someone else's next attempt on a run they've
 // been restarting, once the last attempt has finished.
 export const OTHERS_GRACE = 30 * MINUTE;
+// At night every minute counts, so Guardian waits less before taking over.
+export const OTHERS_GRACE_NIGHT = 10 * MINUTE;
 
 export function nearExpiry(s: RepoState, now: number): boolean {
   const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
