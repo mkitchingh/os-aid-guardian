@@ -246,6 +246,12 @@ export class RepoClient {
     return res.workflow_runs;
   }
 
+  // Successful runs of a workflow on any branch, newest first.
+  async listSuccessfulRuns(full: string, workflowId: number, perPage = 50): Promise<Run[]> {
+    const res = await this.get<{ workflow_runs: Run[] }>(`/repos/${full}/actions/workflows/${workflowId}/runs?status=success&per_page=${perPage}`);
+    return res.workflow_runs;
+  }
+
   getRun(full: string, runId: number): Promise<Run> {
     return this.get(`/repos/${full}/actions/runs/${runId}`);
   }

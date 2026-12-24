@@ -315,7 +315,7 @@ export class RepoGuardian extends DurableObject<Env> {
       // An app close to expiry with nothing building gets tries now, not on Sunday.
       next.mode = this.mode();
       const kicked = engine.expiringTries(next);
-      if (kicked || moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread) await this.persist(next, engine.events);
+      if (kicked || moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread || next.uploadReread !== s.uploadReread) await this.persist(next, engine.events);
     });
   }
 
