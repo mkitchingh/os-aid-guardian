@@ -13,6 +13,10 @@ describe("why a build failed", () => {
     // Trio 1.1.0
     ["::error::\u274C Assign the Trio App Group (group.org.nightscout.***.trio.trio-app-group) to these identifiers on developer.apple.com: Trio Watch App (org.nightscout.***.trio.watchkitapp). You only need to do this once. Then run the build again.", "Trio App Group"],
     ['error: Provisioning profile "match AppStore org.nightscout.***.trio.watchkitapp.TrioWatchComplication" doesn\'t include the App Group', "Trio App Group"],
+    // Validate Secrets, GH_PAT
+    ["::error::Unable to connect to GitHub using the GH_PAT secret. Verify that the token exists and has not expired at https://github.com/settings/tokens. If necessary, regenerate or create a new token (and update the secret), then try again.", "wouldn't accept your GH_PAT"],
+    ["::error::The GH_PAT secret is unset or empty. Set it and try again.", "GH_PAT secret is empty"],
+    ["::error::The GH_PAT secret is lacking at least the 'repo' permission scope required to access the Match-Secrets repository.", "repo permission"],
     // Validate Secrets, unsigned Apple agreement
     ["::error::\u2757\ufe0f Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account (review and accept any updated agreement), then wait a few minutes for changes to take effect and try again.", "License Agreement"],
     ["[!] A required agreement is missing or has expired. This request requires an in-effect agreement that has not been signed or has expired.", "License Agreement"],
@@ -88,6 +92,18 @@ describe("why a build failed", () => {
   });
 });
 
+
+describe("the Access job's token check", () => {
+  it("reads a 401 there as a refused GH_PAT", () => {
+    const f = explainFailure("Access", "Validate Access Token", log("curl: (22) The requested URL returned error: 401", "##[error]Process completed with exit code 22."));
+    expect(f.cause).toContain("wouldn't accept your GH_PAT");
+    expect(f.fix.join(" ")).toContain("https://github.com/settings/tokens");
+  });
+  it("doesn't read a 401 in another step that way", () => {
+    const f = explainFailure("Build", "Fastlane Build & Archive", log("curl: (22) The requested URL returned error: 401"));
+    expect(f.cause).toBeNull();
+  });
+});
 
 describe("reading the whole log", () => {
   it("finds the App Group message above the certificate check that ends the log", async () => {

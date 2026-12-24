@@ -98,7 +98,7 @@ async function sweep(env: Env): Promise<void> {
 // 6: reads failures again with the rules that ignore printed step scripts.
 // 7: checks GH_PAT warnings again with the same fix.
 // 8: does the same for paused repos.
-const SCHEDULE_VERSION = "10";
+const SCHEDULE_VERSION = "11";
 
 async function refreshSchedules(env: Env): Promise<void> {
   const v = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_version'").first<{ value: string }>();
@@ -325,7 +325,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       if (session.email && (await allowAlertRequest(env.DB, session.uid))) {
         const r = await requestAlertAddress(env.DB, cf, rows.map((x) => x.repo_id), session.email);
         if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
-        if (r.ok) return alertsDefaultedPage(session.login, rows.length, session.email);
+        if (r.ok) return alertsDefaultedPage(session.login, rows.length, session.email, Boolean(r.verified));
       }
       return emailStepPage(session.login, rows.length, session.email);
     }

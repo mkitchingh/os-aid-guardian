@@ -519,14 +519,14 @@ ${error ? `<p class="notice">${esc(error)}</p>` : ""}
 
 // Right after the install, when their public GitHub email was set as the alert
 // address by default. They can turn it off or use another address.
-export function alertsDefaultedPage(login: string, apps: number, email: string): Response {
+export function alertsDefaultedPage(login: string, apps: number, email: string, verified = false): Response {
   const body = `<main class="wrap" style="padding-top:24px;max-width:640px">
 <script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script>
 <h1 style="margin:0 0 12px;font-size:34px">You're set up</h1>
 <p style="margin:0 0 20px">Guardian is now protecting ${apps === 1 ? "your app" : `your ${apps} apps`}.</p>
 <section class="alerts">
 <p style="margin:0">Alerts will go to <strong>${esc(email)}</strong>, the public email on your GitHub profile. Guardian emails you when a build fails, when your app is about to expire, or when it had to start a build for you.</p>
-<p style="margin:12px 0 0"><strong>Cloudflare, which runs Guardian, just sent that address a one-time link to confirm it.</strong> Click the link to turn on alerts (check spam too). Until you do, Guardian can't email you.</p>
+${verified ? "" : `<p style="margin:12px 0 0"><strong>Cloudflare, which runs Guardian, has sent that address a one-time link to confirm it.</strong> Click the link to turn on alerts (check spam too). Until you do, Guardian can't email you.</p>`}
 <form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f" style="margin-top:16px"><button>Don't email me</button></form>
 <details class="sched" style="margin-top:12px"><summary>Use a different email</summary>
 <form method="post" action="/apps/alerts" data-busy="Saving..." class="f">

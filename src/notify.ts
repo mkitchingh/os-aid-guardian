@@ -42,10 +42,14 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
     const key = `asap_morning:${new Date(next.asapMorning.at).toISOString().slice(0, 10)}`;
     if (key !== emailed) return { send: { key, kind: "asap_morning" }, emailed: key };
   }
-  if (next.headsUp && next.failure) {
+  // The same failed run is never emailed about twice, even when it's found
+  // again after the repo looked healthy in between.
+  const sameFailure = Boolean(next.failure?.runUrl && next.failEmailed === next.failure.runUrl);
+  if (next.headsUp && next.failure && !sameFailure) {
     const key = `headsup:${next.failure.runUrl ?? next.headsUp.at}`;
     if (key !== emailed) return { send: { key, kind: "heads_up" }, emailed: key };
   }
+  if (next.phase === "attention" && next.lastOutcome === "build_failed" && sameFailure) return { send: null, emailed: "problem:build_failed" };
   if (next.phase === "attention" && next.lastOutcome) {
     let key = `problem:${next.lastOutcome}`;
     if (next.lastOutcome === "expiry_warning") {

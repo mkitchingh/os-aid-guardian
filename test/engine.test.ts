@@ -42,7 +42,7 @@ class FakeGitHub implements Client {
   async getRun(_f: string, id: number) {
     this.calls.push(`getRun ${id}`);
     const r = this.runs.find((x) => x.id === id);
-    if (!r) throw new GitHubError(404, "run", "nope");
+    if (!r) throw new GitHubError(404, `/repos/${_f}/actions/runs/${id}`, "nope");
     return r;
   }
   async listJobs(_f: string, id: number) {
@@ -1290,6 +1290,35 @@ describe("living alongside other helpers", () => {
   });
 });
 
+describe("a run deleted on GitHub", () => {
+  it("stops following it and picks up a build that landed since", async () => {
+    now = utc("2026-12-23T22:00:00");
+    gh.runs = [run({ id: 800, status: "completed", conclusion: "success", created_at: "2026-12-23T20:38:00Z", updated_at: "2026-12-23T21:40:00Z" })];
+    gh.jobs.set(800, [job({ id: 8001, conclusion: "success" })]);
+    const s0 = state("live", { phase: "following", lastOutcome: "building", lastUploadAt: utc("2026-10-11T15:00:00"), nextAt: now, run: { id: 799, url: "https://gh/runs/799", startedBy: "guardian", retries: 0, firstSeenAt: now - 3 * HOUR } });
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(kinds(e)).toContain("run_gone");
+    expect(kinds(e)).not.toContain("error");
+    expect(s.run).toBeUndefined();
+    expect(s.phase).toBe("idle");
+    expect(s.lastOutcome).toBe("built");
+    expect(s.lastUploadAt).toBe(Date.parse("2026-12-23T21:40:00Z"));
+    expect(s.nextAt).toBeGreaterThan(now);
+  });
+
+  it("also when it was waiting to retry it", async () => {
+    now = utc("2026-12-23T22:00:00");
+    gh.runs = [];
+    const s0 = state("live", { phase: "retry_wait", lastOutcome: "building", lastUploadAt: now - 30 * DAY, nextAt: now, run: { id: 799, url: "https://gh/runs/799", startedBy: "guardian", retries: 1, firstSeenAt: now - 3 * HOUR, retryAt: now } });
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(kinds(e)).toContain("run_gone");
+    expect(s.run).toBeUndefined();
+    expect(s.phase).toBe("idle");
+  });
+});
+
 describe("I fixed it, try again", () => {
   function failedRun(minutesAgo: number) {
     gh.runs = [run({ id: 700, status: "completed", conclusion: "failure", created_at: new Date(now - minutesAgo * MINUTE).toISOString(), html_url: "https://gh/runs/700" })];
@@ -1307,6 +1336,16 @@ describe("I fixed it, try again", () => {
     expect(e.events.find((x) => x.kind === "dispatched")?.detail).toContain("fixed_retry");
     expect(s.phase).toBe("following");
     expect(s.run?.id).not.toBe(700);
+  });
+
+  it("does the same after GitHub had no Mac, even when no build is due", async () => {
+    now = utc("2026-12-23T20:30:00");
+    gh.runs = [];
+    gh.ahead = 0;
+    const e = engine();
+    const s = await e.wake(state("live", { phase: "attention", lastOutcome: "runner_retries_exhausted", lastUploadAt: now - 10 * DAY, nextAt: now + 3 * DAY }), "check_now");
+    expect(kinds(e)).toContain("dispatched");
+    expect(s.phase).toBe("following");
   });
 
   it("still follows a build that's running", async () => {

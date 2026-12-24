@@ -203,3 +203,14 @@ describe("alert email filled in from the GitHub profile", () => {
     expect(plain).toContain("Skip for now");
   });
 });
+
+describe("the alerts page after install", () => {
+  it("doesn't promise a Cloudflare link for an address that's already confirmed", async () => {
+    const { alertsDefaultedPage } = await import("../src/pages");
+    const confirmed = await alertsDefaultedPage("x", 1, "a@b.co", true).text();
+    expect(confirmed).toContain("a@b.co");
+    expect(confirmed).not.toContain("has sent that address");
+    const pending = await alertsDefaultedPage("x", 1, "a@b.co").text();
+    expect(pending).toContain("has sent that address");
+  });
+});

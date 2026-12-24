@@ -94,7 +94,7 @@ describe("email at signup", () => {
     const withEmail = `${SESSION_COOKIE}=${await seal(await sessionKey(pem), { uid: 1, login: "a", email: "kid@example.com", repos: [5], exp: Date.now() + 3600_000 })}`;
     const page = await (await call("/apps?welcome=0", { headers: { cookie: withEmail } })).text();
     expect(page).toContain("Alerts will go to <strong>kid@example.com</strong>");
-    expect(page).toContain("Cloudflare, which runs Guardian, just sent that address a one-time link");
+    expect(page).toContain("Cloudflare, which runs Guardian, has sent that address a one-time link");
     expect(page).toContain("Don't email me");
     expect(cfPosts).toEqual(["kid@example.com"]);
     expect((await notify()).notify_pending).toBe("kid@example.com");

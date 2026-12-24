@@ -102,6 +102,7 @@ export interface RepoState {
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
   syncBlocked?: boolean; // the last update build didn't bring the fork up to date
+  failEmailed?: string; // the failed run the last failure email was about
   tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
   tokenReread?: number; // TOKEN_RULES the GH_PAT warning was last re-checked with
   lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
@@ -210,9 +211,41 @@ export class Engine {
         if (s.asap && s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, Math.max(s.asap.nextAt, now));
       }
     } catch (e) {
-      await this.handleError(s, e);
+      if (e instanceof GitHubError && e.status === 404 && s.run && new RegExp(`/actions/runs/${s.run.id}(/|$)`).test(e.path)) {
+        await this.runGone(s, app).catch((err) => this.handleError(s, err));
+      } else {
+        await this.handleError(s, e);
+      }
     }
     return s;
+  }
+
+  // The run Guardian was following no longer exists on GitHub (someone
+  // deleted it). Stop following it, and pick up any build that landed since.
+  private async runGone(s: RepoState, app: AppConfig) {
+    const now = this.deps.now();
+    const tracked = s.run!;
+    s.run = undefined;
+    s.phase = "idle";
+    s.lastOutcome = "not_due";
+    this.log("run_gone", "The build Guardian was following was deleted on GitHub, so Guardian stopped following it.", tracked.url);
+    const gh = await this.deps.client(s.installationId);
+    const repo = await gh.getRepo(s.fullName);
+    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10));
+    if (landed !== null && landed > (s.lastUploadAt ?? 0)) {
+      s.lastUploadAt = landed;
+      s.lastOutcome = "built";
+      s.failure = undefined;
+      this.log("newer_build", "A newer build reached TestFlight.");
+      if (s.scheduled && s.scheduled.setAt < landed) s.scheduled = undefined;
+      if (s.asap && s.asap.setAt < landed) {
+        s.asap = undefined;
+        this.log("asap_done", "A build reached TestFlight since you asked, so Guardian stopped trying.");
+      }
+    }
+    this.expiringTries(s);
+    this.settle(s);
   }
 
   private attention(s: RepoState, kind: string, detail: string, runUrl?: string) {
@@ -329,7 +362,8 @@ export class Engine {
     s.lastCheckAt = now;
     // "I fixed it, try again" after a failed build: the person wants a new
     // build, not another look at the one that failed.
-    const fixedRetry = reason === "check_now" && s.phase === "attention" && s.lastOutcome === "build_failed";
+    // The same goes for any problem a new build clears (no Mac, expiring).
+    const fixedRetry = reason === "check_now" && s.phase === "attention" && (FIXED_BY_A_BUILD.has(s.lastOutcome ?? "") || s.lastOutcome === "expiring_retrying");
     // Each weekly check starts fresh. Anything still wrong is raised again.
     if (s.phase === "attention") s.phase = "idle";
     const repo = await gh.getRepo(s.fullName);

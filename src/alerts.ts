@@ -90,6 +90,7 @@ export interface AlertResult {
   ok: boolean;
   notice: string;
   full?: boolean; // Cloudflare's address limit is reached
+  verified?: boolean; // the address was already confirmed, so alerts go there now
 }
 
 // Set where alerts go for all of a person's repos.
@@ -123,7 +124,7 @@ export async function requestAlertAddress(
       .prepare(`UPDATE repos SET notify_email = ?1, notify_pending = NULL, updated_at = ?2 WHERE repo_id IN (${marks})`)
       .bind(email, Date.now(), ...repoIds)
       .run();
-    return { ok: true, notice: `Alerts will go to ${email}.` };
+    return { ok: true, verified: true, notice: `Alerts will go to ${email}.` };
   }
   await db
     .prepare(`UPDATE repos SET notify_pending = ?1, updated_at = ?2 WHERE repo_id IN (${marks})`)
