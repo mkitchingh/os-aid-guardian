@@ -36,7 +36,7 @@ const REVOKE = "In your Apple Developer account, under Certificates, revoke the 
 const RUN_AGAIN = "Run the build action again.";
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 3;
+export const RULES_VERSION = 4;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -62,7 +62,7 @@ const RULES: Rule[] = [
     cause: "Trio 1.1.0's Apple Watch app needs the Trio App Group, and it isn't on all of your Trio identifiers yet.",
     fix: [
       "On developer.apple.com, open Identifiers and add your Trio App Group to Trio Watch App and Trio Watch Complication (the error line below names the ones that are missing), then Save. You only need to do this once.",
-      "Steps: https://github.com/nightscout/Trio/blob/main/fastlane/testflight.md#add-app-group-to-bundle-identifiers",
+      "Steps: https://triodocs.org/install/build/browser/actions/prepare-app/#add-trio-app-group-to-identifiers",
       RUN_AGAIN,
     ],
   },
