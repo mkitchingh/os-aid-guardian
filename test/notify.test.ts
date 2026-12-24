@@ -49,6 +49,18 @@ describe("one email per problem", () => {
   });
 });
 
+describe("one email per failed run", () => {
+  const failure = { job: "Build", step: null, cause: "x", fix: [], excerpt: null, runUrl: "https://gh/runs/9" };
+  it("doesn't email again about a run it already emailed about, even after a healthy spell", () => {
+    const s = attention("build_failed", { failure, failEmailed: "https://gh/runs/9" });
+    expect(planEmail(s, null, now).send).toBeNull();
+  });
+  it("emails about a new failed run", () => {
+    const s = attention("build_failed", { failure: { ...failure, runUrl: "https://gh/runs/10" }, failEmailed: "https://gh/runs/9" });
+    expect(planEmail(s, null, now).send?.kind).toBe("build_failed");
+  });
+});
+
 describe("email content", () => {
   it("says what happened and what to do, in plain words", () => {
     const m = renderEmail("build_failed", attention("build_failed", { lastUploadAt: Date.parse("2026-10-11T12:00:00Z") }), now);

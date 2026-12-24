@@ -34,9 +34,14 @@ interface Rule {
 export const ERRORS_PAGE = "https://loopkit.github.io/loopdocs/browser/bb-errors/";
 const REVOKE = "In your Apple Developer account, under Certificates, revoke the Distribution certificates. Leave Development certificates alone.";
 const RUN_AGAIN = "Run the build action again.";
+const GH_PAT_REPLACE = [
+  "Go to https://github.com/settings/tokens and check your token. If it expired or is gone, make a new classic token with the workflow scope.",
+  "Paste the new token into the GH_PAT secret in your fork's settings, and in any other app repo that uses it.",
+  RUN_AGAIN,
+];
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 4;
+export const RULES_VERSION = 5;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -65,6 +70,22 @@ const RULES: Rule[] = [
       "Steps: https://triodocs.org/install/build/browser/actions/prepare-app/#add-trio-app-group-to-identifiers",
       RUN_AGAIN,
     ],
+  },
+  // Trio, Loop and LoopFollow's Validate Secrets workflow, from its own messages
+  {
+    match: /unable to connect to github using the gh_pat secret/i,
+    cause: "GitHub wouldn't accept your GH_PAT token. It has most likely expired, or it was deleted or pasted wrong.",
+    fix: GH_PAT_REPLACE,
+  },
+  {
+    match: /the gh_pat secret is unset or empty/i,
+    cause: "Your fork's GH_PAT secret is empty.",
+    fix: GH_PAT_REPLACE,
+  },
+  {
+    match: /gh_pat secret is lacking at least the 'repo' permission/i,
+    cause: "Your GH_PAT token doesn't have the repo permission it needs.",
+    fix: ["On GitHub, open the token's settings at https://github.com/settings/tokens, tick the workflow scope (it includes repo), and press Update token.", RUN_AGAIN],
   },
   // Trio, Loop and LoopFollow's Validate Secrets step, from fastlane's own message
   {
@@ -229,6 +250,12 @@ export function explainFailure(job: string, step: string | null, log: string | n
     const [main, ...rest] = hits;
     const also = rest.filter((h) => h.rule.cause !== main!.rule.cause).slice(0, 2).map((h) => ({ cause: h.rule.cause, fix: h.rule.fix }));
     return { job, step, cause: main!.rule.cause, fix: main!.rule.fix, excerpt: shorten(main!.line!), secret, ...(also.length ? { also } : {}) };
+  }
+  // The Access job's token check gets a 401 from GitHub: the token was refused.
+  const accessStep = [job, step].some((x) => /(^|\/ ?)(access|validate access token)$/i.test((x ?? "").trim()));
+  const refused = lines.find((l) => /returned error: 401\b/.test(l));
+  if (accessStep && refused) {
+    return { job, step, cause: "GitHub wouldn't accept your GH_PAT token. It has most likely expired, or it was deleted or pasted wrong.", fix: GH_PAT_REPLACE, excerpt: shorten(refused), secret: "GH_PAT" };
   }
   // Nothing recognized: quote the last error line, which is usually the reason.
   let excerpt: string | null = null;
