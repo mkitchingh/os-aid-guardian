@@ -4,6 +4,9 @@ import { cfConfig, DESTINATION_LIMIT, ensureDestination, listDestinations, split
 import { appByKey, APPS } from "./apps";
 import type { Env } from "./guardian";
 import { FROM, noteEmail, testEmail } from "./notify";
+import { esc } from "./html";
+import { TESTFLIGHT_DAYS } from "./decide";
+import { DAY } from "./time";
 
 // The operator's pages: totals, the approval queue, a searchable table of
 // everyone, a page per repo, and setup details. Built to stay usable with
@@ -38,8 +41,6 @@ interface EventRow {
   detail: string;
   run_url: string | null;
 }
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const fmt = (ms: number | null) =>
   ms === null
@@ -262,7 +263,7 @@ ${pending
       }).join("")}</tr>
 ${rows
   .map((r) => {
-    const expires = r.last_upload_at ? r.last_upload_at + 90 * 86_400_000 : null;
+    const expires = r.last_upload_at ? r.last_upload_at + TESTFLIGHT_DAYS * DAY : null;
     return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.check_only ? ' <span class="muted">(check only)</span>' : ""}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
 <td>${esc(r.account_login ?? "")}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
 <td><span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span></td>

@@ -32,8 +32,13 @@ function allowlist(env: Env): Set<string> {
   );
 }
 
+// The operator's addresses (ADMIN_EMAILS). The first one gets signup notices.
+export function operatorEmails(env: Env): string[] {
+  return (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).map((e) => e.trim()).filter(Boolean);
+}
+
 export function adminEmail(env: Env): string | null {
-  return (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).map((e) => e.trim()).filter(Boolean)[0] ?? null;
+  return operatorEmails(env)[0] ?? null;
 }
 
 // An email to the operator: new signups and repos waiting for approval.
@@ -46,6 +51,14 @@ async function notifyAdmin(env: Env, subject: string, text: string): Promise<voi
   } catch (e) {
     console.log(JSON.stringify({ msg: "admin email failed", error: (e as { code?: string }).code ?? String(e) }));
   }
+}
+
+async function addressesFull(env: Env): Promise<void> {
+  await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+}
+
+async function isEnrolled(env: Env, repoId: number): Promise<boolean> {
+  return Boolean(await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first());
 }
 
 export function enrollDeps(env: Env): EnrollDeps {
@@ -90,14 +103,10 @@ async function sweep(env: Env): Promise<void> {
   }
 }
 
-// When the rules for check times change, bump this. The sweep then walks every
-// repo once, 100 per run, so each one's timer moves to the new time.
-// 3: also fills in failure causes recorded while build logs couldn't be read.
-// 4: again, for failures newer rules can now explain.
-// 5: builds people scheduled for a time become builds as soon as possible.
-// 6: reads failures again with the rules that ignore printed step scripts.
-// 7: checks GH_PAT warnings again with the same fix.
-// 8: does the same for paused repos.
+// Bump this whenever a rule changes that repos already enrolled should pick up
+// without waiting for their next wake. The sweep then walks every repo once,
+// 100 per run, calling refresh() on each (see guardian.ts, and the table in
+// docs/OPERATIONS.md for which change needs which knob).
 const SCHEDULE_VERSION = "19";
 
 async function refreshSchedules(env: Env): Promise<void> {
@@ -305,7 +314,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       let notice: string | null = null;
       if (given.exp >= Date.now() && noAddress && (await allowAlertRequest(env.DB, session.uid))) {
         const r = await requestAlertAddress(env.DB, cf!, rows.map((x) => x.repo_id), given.e);
-        if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+        if (r.full) await addressesFull(env);
         notice = r.notice;
       }
       const q = new URLSearchParams();
@@ -324,7 +333,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     if (cf && w !== null && rows.length && noAddress && !given && !checking) {
       if (session.email && (await allowAlertRequest(env.DB, session.uid))) {
         const r = await requestAlertAddress(env.DB, cf, rows.map((x) => x.repo_id), session.email);
-        if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+        if (r.full) await addressesFull(env);
         if (r.ok) return alertsDefaultedPage(session.login, rows.length, session.email, Boolean(r.verified));
       }
       return emailStepPage(session.login, rows.length, session.email);
@@ -357,7 +366,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       for (const id of mine) await guardian(env, id).setWeeklyNote(on);
       notice = on ? "You'll get a short note every Sunday, even when nothing's wrong." : "Sunday notes are off. You'll still get an email when something needs you.";
     } else if (a[1] === "remove") {
-      notice = (await removeAlertAddress(env.DB, cf, mine, (env.ADMIN_EMAILS ?? "").split(/[\s,]+/).filter(Boolean))).notice;
+      notice = (await removeAlertAddress(env.DB, cf, mine, operatorEmails(env))).notice;
     } else {
       const form = await req.formData();
       // The step after installing has a ticked "email me" box. Unticked means
@@ -368,7 +377,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
         notice = "That's a lot of address changes for one day. Please try again tomorrow.";
       } else {
         const r = await requestAlertAddress(env.DB, cf, mine, String(form.get("email") ?? ""));
-        if (r.full) await notifyAdmin(env, "Guardian alert addresses are full", "Someone tried to add an alert address, but the Cloudflare account has reached its limit of 200 verified addresses. Remove unused ones in Cloudflare Email Routing, or move to the Workers paid plan.");
+        if (r.full) await addressesFull(env);
         notice = r.notice;
       }
     }
@@ -385,8 +394,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     if (m[2] === "check") {
       notice = await checkNow(env, repoId);
     } else if (m[2] === "protect" || m[2] === "recheck") {
-      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
-      if (!enrolled) return new Response("Not found", { status: 404 });
+      if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
       if (m[2] === "recheck") {
         await guardian(env, repoId).recheck();
         notice = "Checked again.";
@@ -396,8 +404,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       }
     } else if (["build", "stop", "schedule", "unschedule"].includes(m[2]!)) {
       // "schedule" and "unschedule" are the old form names, from a page opened before the change.
-      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
-      if (!enrolled) return new Response("Not found", { status: 404 });
+      if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
       if (m[2] === "stop" || m[2] === "unschedule") {
         await guardian(env, repoId).stopAsap();
         notice = "Stopped. Guardian won't start more tries for that build.";
@@ -412,16 +419,14 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
               : "Got it. Guardian will start trying tonight, when GitHub is most likely to have a Mac free, and keep going every night until your build lands.";
       }
     } else if (m[2] === "autobuild-on" || m[2] === "autobuild-off") {
-      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
-      if (!enrolled) return new Response("Not found", { status: 404 });
+      if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
       const on = m[2] === "autobuild-on";
       await guardian(env, repoId).setAutoBuilds(on);
       notice = on
         ? "Automatic builds are on. Guardian will start a build when one is due."
         : "Automatic builds are off. Guardian will still email you before your app expires.";
     } else {
-      const enrolled = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
-      if (!enrolled) return new Response("Not found", { status: 404 });
+      if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
       await guardian(env, repoId).setPaused(m[2] === "pause");
       notice = m[2] === "pause" ? "Paused. Guardian won't check this app until you resume it." : "Resumed. Guardian is protecting this app again.";
     }
@@ -430,7 +435,6 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
   return new Response("Not found", { status: 404 });
 }
 
-// Sends any alert that was held back while a repo had no alert address.
 // The address someone gives before the GitHub install, kept until they're back.
 const SIGNUP_COOKIE = "guardian_signup";
 
@@ -456,6 +460,7 @@ async function start(req: Request, env: Env, url: URL): Promise<Response> {
   return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(SIGNUP_COOKIE, value, 86400) } });
 }
 
+// Sends any alert that was held back while these repos had no alert address.
 const catchUp = (env: Env) => async (ids: number[]) => {
   for (const id of ids) await guardian(env, id).catchUpEmail().catch(() => undefined);
 };

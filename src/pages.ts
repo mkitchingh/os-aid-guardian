@@ -1,16 +1,16 @@
 import { WORDS } from "./words";
+import { esc } from "./html";
 import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
 import { BUILD_ON_CHECK } from "./outcomes";
 import type { Progress } from "./rules";
 import { DAY } from "./time";
+import { TESTFLIGHT_DAYS } from "./decide";
 
 // Public and signed-in pages, in the look of the approved mockup. Server
 // rendered, no framework. Times are sent as ISO and shown in the reader's own
 // time zone by a few lines of script, with US Eastern as the fallback text.
 
-export const esc = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const SHIELD = `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#1F5FBF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path><path d="M9 12l2 2 4-4"></path></svg>`;
 const GITHUB = `<svg width="20" height="20" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="M12 2a10 10 0 00-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.6.4-1.1.7-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 015 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0012 2z"></path></svg>`;
@@ -218,7 +218,7 @@ function worksUntil(expires: number | null, now: number, unknown: string): strin
 
 export function cardModel(r: RepoRow, now: number) {
   const app = appByKey(r.app)?.name ?? r.app;
-  const expires = r.last_upload_at ? r.last_upload_at + 90 * DAY : null;
+  const expires = r.last_upload_at ? r.last_upload_at + TESTFLIGHT_DAYS * DAY : null;
   const daysLeft = expires ? Math.max(0, Math.floor((expires - now) / DAY)) : null;
   let tone: "ok" | "busy" | "warn" | "paused" = "ok";
   let headline = `${app} is protected`;
@@ -304,7 +304,7 @@ function linkify(escaped: string): string {
 // then the offer to turn on protection. Nothing here changes anything on GitHub.
 export function checkCard(r: RepoRow, now: number): string {
   const app = appByKey(r.app)?.name ?? r.app;
-  const expires = r.last_upload_at ? r.last_upload_at + 90 * DAY : null;
+  const expires = r.last_upload_at ? r.last_upload_at + TESTFLIGHT_DAYS * DAY : null;
   let fix: string[] = [];
   try {
     fix = r.failure_fix ? (JSON.parse(r.failure_fix) as string[]) : [];
