@@ -752,8 +752,9 @@ export class Engine {
       const repo = await gh.getRepo(s.fullName);
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       // From scratch, so a date set wrong by older rules is corrected either way.
+      // At most 12 runs read, so the sweep stays inside a Worker's subrequest limit.
       const result = { complete: false };
-      const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 20), wf.id, { from: 0, max: 25, result });
+      const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 20), wf.id, { from: 0, max: 12, result });
       s.uploadReread = UPLOAD_RULES;
       const now = this.deps.now();
       // Every successful run of the last 100 days was read and none built, yet
