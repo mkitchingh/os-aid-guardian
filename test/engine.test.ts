@@ -1653,6 +1653,23 @@ describe("an app about to expire", () => {
     expect(s2.run?.retryAt).toBe(now + 30 * MINUTE);
   });
 
+  it("does the same overnight for a build a person asked for, even with plenty of time left", async () => {
+    now = utc("2026-12-24T05:00:00");
+    for (const [id, extra] of [[897, { manual: true }], [898, { asked: true }]] as const) {
+      gh.runs = [run({ id, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:40:00Z" })];
+      failNoRunner();
+      const s = await engine().wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id, url: `https://gh/runs/${id}`, startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE, ...extra } }), "alarm");
+      expect(s.run?.retryAt).toBe(now + 5 * MINUTE);
+    }
+  });
+
+  it("marks a build started with Check now as asked for", async () => {
+    now = utc("2026-12-24T05:00:00");
+    gh.runs = [];
+    const s = await engine().wake(state("live", { phase: "attention", lastOutcome: "runner_retries_exhausted", lastUploadAt: now - 40 * DAY, nextAt: now + DAY }), "check_now");
+    expect(s.run?.asked).toBe(true);
+  });
+
   it("keeps trying after the retries run out, with one email", async () => {
     now = utc("2027-01-10T14:43:00"); // a Sunday, in the day (overnight, an expiring app retries every 5 minutes instead)
     let s = await engine().wake(state("live", { lastUploadAt: utc("2026-10-17T20:00:00"), nextAt: now }), "alarm");

@@ -37,6 +37,7 @@ export interface TrackedRun {
   stop?: boolean; // the person stopped it: watched to the end, not tried again
   reason?: string; // why Guardian started it
   reenabled?: number; // how many times Guardian turned the workflow back on for it
+  asked?: boolean; // a person started it: Check now, I fixed it, Build now, or the Run workflow button on GitHub
 }
 
 // A build Guardian started that just reached TestFlight. Set for one wake so
@@ -403,7 +404,7 @@ export class Engine {
     const recent = recentRun(runs, branch, now);
     if (recent && !(fixedRetry && recent.status === "completed")) {
       this.log("found_recent_run", `A run started ${recent.event === "schedule" ? "by the fork's schedule" : "recently"} is being followed.`, recent.html_url);
-      s.run = { id: recent.id, url: recent.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
+      s.run = { id: recent.id, url: recent.html_url, startedBy: "fork", retries: 0, firstSeenAt: now, ...(recent.event === "workflow_dispatch" ? { asked: true } : {}) };
       s.phase = "following";
       return this.follow(s, app, gh);
     }
@@ -455,6 +456,8 @@ export class Engine {
       return this.settle(s);
     }
     await this.start(s, gh, wf, branch, due);
+    // Started because a person pressed the button: retried at the faster overnight pace.
+    if (s.run && reason === "check_now") s.run.asked = true;
   }
 
   // Notes whether the fork's build workflow still has a schedule of its own.
@@ -687,7 +690,8 @@ export class Engine {
           tracked.retryAt = now + ASAP_RETRY_MIN * MINUTE;
           s.phase = "retry_wait";
           s.nextAt = tracked.retryAt;
-          this.log("runner_start", `GitHub didn't give the build a Mac. The app ${expiryWords(daysLeft(s.lastUploadAt!, now))}, so Guardian tries again in ${ASAP_RETRY_MIN} minutes, all night.`, run.html_url);
+          const why = tracked.manual || tracked.asked ? "You asked for this build" : `The app ${expiryWords(daysLeft(s.lastUploadAt!, now))}`;
+          this.log("runner_start", `GitHub didn't give the build a Mac. ${why}, so Guardian tries again in ${ASAP_RETRY_MIN} minutes, all night.`, run.html_url);
           return;
         }
         const delays = retryDelays(s, tracked, now);
@@ -912,7 +916,7 @@ export class Engine {
       s.lastUploadAt = (await this.findLastUpload(s, app, gh, runs, wf.id)) ?? s.lastUploadAt;
       const running = runs.find((r) => r.status !== "completed" && r.head_branch === branch);
       if (running) {
-        s.run = { id: running.id, url: running.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
+        s.run = { id: running.id, url: running.html_url, startedBy: "fork", retries: 0, firstSeenAt: now, ...(running.event === "workflow_dispatch" ? { asked: true } : {}) };
         s.phase = "following";
         s.nextAt = now + FOLLOW_EVERY;
         this.log("found_recent_run", "A build is running now. Guardian is following it.", running.html_url);
@@ -1193,10 +1197,10 @@ export function nearExpiry(s: RepoState, now: number): boolean {
   return left !== null && left <= EXPIRING_SOON_DAYS && left > -14;
 }
 
-// Minutes between attempts. Builds someone started, and any build for an app
-// close to expiry, get the longer ladder.
-export function retryDelays(s: RepoState, r: { manual?: boolean }, now: number): number[] {
-  return r.manual || nearExpiry(s, now) ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
+// Minutes between attempts. Builds someone scheduled or started with a button,
+// and any build for an app close to expiry, get the longer ladder.
+export function retryDelays(s: RepoState, r: { manual?: boolean; asked?: boolean }, now: number): number[] {
+  return r.manual || r.asked || nearExpiry(s, now) ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
 }
 
 // When the next round starts. With enough data, the earliest hour 1 to 4 hours
@@ -1263,11 +1267,13 @@ export function requestAsap(s: RepoState, now: number): boolean {
   return true;
 }
 
-// An app close to expiry gets the overnight pace of Build as soon as possible
-// without anyone asking: during the overnight window, when a try gets no Mac,
-// the next starts 5 minutes later instead of following the slower ladder.
-export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean }, now: number): boolean {
-  return !r.asap && !r.othersRetry && s.autoBuilds !== false && nearExpiry(s, now) && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now);
+// Builds a person asked for, and apps close to expiry, get the overnight pace of
+// Build as soon as possible: during the overnight window, when a try gets no
+// Mac, the next starts 5 minutes later instead of following the slower ladder.
+export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean; manual?: boolean; asked?: boolean }, now: number): boolean {
+  if (r.asap || r.othersRetry || !inNight(now) || now + ASAP_TRY_LENGTH > nightEnd(now)) return false;
+  // A build a person asked for (scheduled, or started with a button), or an app close to expiry.
+  return Boolean(r.manual || r.asked) || (s.autoBuilds !== false && nearExpiry(s, now));
 }
 
 // The person asked for a build ASAP while Guardian was already following or
