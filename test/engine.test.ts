@@ -1269,16 +1269,36 @@ describe("living alongside other helpers", () => {
     return s;
   }
 
-  it("stops showing building soon after someone else's attempt ends with no new one", async () => {
+  it("takes over the retries soon after someone else's attempt ends with no new one", async () => {
     let s = await othersAttemptGotNoMac(utc("2026-12-13T20:00:00"));
     s = await engine().wake({ ...s, nextAt: now }, "alarm");
     expect(s.phase).toBe("following"); // still waiting for their next attempt
     now += 31 * MINUTE;
     const e = engine();
     s = await e.wake({ ...s, nextAt: now }, "alarm");
-    expect(kinds(e)).toContain("left_to_others");
-    expect(publicStatus(s)).toBe("protected");
-    expect(s.run).toBeUndefined();
+    expect(kinds(e)).toContain("took_over");
+    expect(kinds(e)).not.toContain("left_to_others");
+    expect(s.run?.othersRetry).toBeFalsy();
+    expect(s.phase).toBe("retry_wait");
+    const before = gh.mutations().length;
+    now = s.nextAt;
+    s = await engine().wake(s, "alarm");
+    expect(gh.mutations().slice(before)).toEqual(["rerun 500"]);
+    expect(s.run?.othersRetry).toBeFalsy();
+  });
+
+  it("at night, takes over 10 minutes after someone else's attempt ends and retries every 5 minutes", async () => {
+    now = utc("2027-01-10T05:00:00");
+    let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    s.run = { ...s.run!, othersRetry: true, firstSeenAt: now };
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure", run_attempt: 2, updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [job({ conclusion: "cancelled", runner_name: null, steps: [] })]);
+    now += 11 * MINUTE;
+    const e = engine();
+    s = await e.wake({ ...s, nextAt: now }, "alarm");
+    expect(kinds(e)).toContain("took_over");
+    expect(s.phase).toBe("retry_wait");
+    expect(s.nextAt).toBe(now + 5 * MINUTE);
   });
 
   it("takes over the retries when someone else stops and the app expires soon", async () => {
