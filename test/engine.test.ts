@@ -280,7 +280,7 @@ describe("weekly check", () => {
 
 describe("runner recovery", () => {
   async function startedBuild(): Promise<RepoState> {
-    now = utc("2027-01-10T08:43:00");
+    now = utc("2027-01-10T14:43:00"); // in the day: overnight every build retries every 5 minutes instead
     return engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
   }
   function failNoRunner() {
@@ -1645,12 +1645,18 @@ describe("an app about to expire", () => {
     expect(s.run?.retryAt).toBe(now + 5 * MINUTE);
     expect(e.events.find((x) => x.kind === "runner_start")?.detail).toContain("5 minutes, all night");
     expect(progressOf(s, now)).toBeNull();
-    // An app with time left keeps the ladder.
+    // Every build gets it overnight, even one for an app with plenty of time left.
     const e2 = engine();
     gh.runs = [run({ id: 896, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:40:00Z" })];
     failNoRunner();
     const s2 = await e2.wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 896, url: "https://gh/runs/896", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
-    expect(s2.run?.retryAt).toBe(now + 30 * MINUTE);
+    expect(s2.run?.retryAt).toBe(now + 5 * MINUTE);
+    // In the day the ladder stays.
+    now = utc("2026-12-24T16:00:00");
+    gh.runs = [run({ id: 899, status: "completed", conclusion: "failure", created_at: "2026-12-24T15:40:00Z" })];
+    failNoRunner();
+    const s3 = await engine().wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 899, url: "https://gh/runs/899", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
+    expect(s3.run?.retryAt).toBe(now + 30 * MINUTE);
   });
 
   it("does the same overnight for a build a person asked for, even with plenty of time left", async () => {

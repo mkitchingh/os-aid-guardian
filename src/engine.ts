@@ -690,8 +690,7 @@ export class Engine {
           tracked.retryAt = now + ASAP_RETRY_MIN * MINUTE;
           s.phase = "retry_wait";
           s.nextAt = tracked.retryAt;
-          const why = tracked.manual || tracked.asked ? "You asked for this build" : `The app ${expiryWords(daysLeft(s.lastUploadAt!, now))}`;
-          this.log("runner_start", `GitHub didn't give the build a Mac. ${why}, so Guardian tries again in ${ASAP_RETRY_MIN} minutes, all night.`, run.html_url);
+          this.log("runner_start", `GitHub didn't give the build a Mac. Guardian tries again in ${ASAP_RETRY_MIN} minutes, all night.`, run.html_url);
           return;
         }
         const delays = retryDelays(s, tracked, now);
@@ -702,11 +701,11 @@ export class Engine {
           if (nearExpiry(s, now) && s.autoBuilds !== false) {
             const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
             s.run = undefined;
-            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts. The app ${expiryWords(left!)}, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
+            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts. The app ${expiryWords(left!)}, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
             s.scheduled = { at, setAt: now, auto: true };
             return this.settle(s);
           }
-          this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${delays.length + 1} attempts.`, run.html_url);
+          this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`, run.html_url);
           s.run = undefined;
           return this.settle(s);
         }
@@ -1159,6 +1158,7 @@ export function progressOf(s: RepoState, now = Date.now()): Progress | null {
   if (r.asap || nightRush(s, r, now)) return null; // no fixed number of tries overnight
   const delays = retryDelays(s, r, now);
   const attempts = delays.length + 1;
+  if (r.retries + 1 > attempts) return null; // past the ladder after a night of 5-minute tries
   if (s.phase === "retry_wait" && r.retryAt) {
     const later = delays.slice(r.retries + 1).reduce((a, b) => a + b, 0);
     return { state: "waiting_retry", attempt: r.retries + 1, attempts, retryAt: r.retryAt, giveUpBy: r.retryAt + later * MINUTE };
@@ -1267,13 +1267,12 @@ export function requestAsap(s: RepoState, now: number): boolean {
   return true;
 }
 
-// Builds a person asked for, and apps close to expiry, get the overnight pace of
-// Build as soon as possible: during the overnight window, when a try gets no
-// Mac, the next starts 5 minutes later instead of following the slower ladder.
-export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean; manual?: boolean; asked?: boolean }, now: number): boolean {
-  if (r.asap || r.othersRetry || !inNight(now) || now + ASAP_TRY_LENGTH > nightEnd(now)) return false;
-  // A build a person asked for (scheduled, or started with a button), or an app close to expiry.
-  return Boolean(r.manual || r.asked) || (s.autoBuilds !== false && nearExpiry(s, now));
+// Every build Guardian follows gets the overnight pace of Build as soon as
+// possible: during the overnight window, when a try gets no Mac, the next
+// starts 5 minutes later instead of following the slower ladder. Overnight,
+// US time, is when GitHub most often has a Mac free.
+export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean }, now: number): boolean {
+  return !r.asap && !r.othersRetry && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now);
 }
 
 // The person asked for a build ASAP while Guardian was already following or
