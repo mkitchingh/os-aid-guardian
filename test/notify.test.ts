@@ -210,3 +210,16 @@ describe("an app that has already expired", () => {
     expect(renderEmail("expiry_warning", attention("expiry_warning", { lastUploadAt: now - 89 * DAY - DAY / 2 }), now).subject).toBe("Trio expires today");
   });
 });
+
+describe("the expiry email when Guardian is already building", () => {
+  it("doesn't ask the person to press anything", () => {
+    const s = attention("expiry_warning", { lastUploadAt: now - 85 * DAY, scheduled: { at: now, setAt: now, auto: true } });
+    const m = renderEmail("expiry_warning", s, now);
+    expect(m.text).toContain("Guardian has started a build for you");
+    expect(m.text).not.toContain("press Build now");
+  });
+  it("asks for Build now otherwise", () => {
+    const m = renderEmail("expiry_warning", attention("expiry_warning", { lastUploadAt: now - 85 * DAY }), now);
+    expect(m.text).toContain("press Build now");
+  });
+});

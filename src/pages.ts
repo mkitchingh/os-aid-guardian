@@ -1,7 +1,7 @@
 import { WORDS } from "./words";
 import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
-import { type Progress } from "./engine";
+import { BUILD_ON_CHECK, type Progress } from "./engine";
 import { DAY } from "./time";
 
 // Public and signed-in pages, in the look of the approved mockup. Server
@@ -355,6 +355,13 @@ export function checkCard(r: RepoRow, now: number): string {
 </article>`;
 }
 
+// The main button. All three run a check; for a problem a build fixes, the
+// check starts a new build, so the label says that.
+function checkLabel(r: RepoRow, tone: string): string {
+  if (tone !== "warn" || r.status !== "attention" || !BUILD_ON_CHECK.has(r.last_outcome ?? "")) return "Check now";
+  return r.last_outcome === "build_failed" ? "I fixed it, try again" : "Build now";
+}
+
 function card(r: RepoRow, now: number): string {
   if (r.check_only) return checkCard(r, now);
   const m = cardModel(r, now);
@@ -370,7 +377,7 @@ function card(r: RepoRow, now: number): string {
       ? action("resume", "Resume", "Resuming...", true)
       : m.tone === "busy"
         ? action("pause", "Pause", "Pausing...")
-        : action("check", m.tone === "warn" ? "I fixed it, try again" : "Check now", "Checking...", true) + action("pause", "Pause", "Pausing...");
+        : action("check", checkLabel(r, m.tone), "Checking...", true) + action("pause", "Pause", "Pausing...");
   return `<article class="card${m.tone === "warn" ? " warn" : ""}">
   <div class="row"><div style="display:flex;gap:12px;align-items:center">${marker}<h2 style="margin:0;font-size:22px">${esc(m.headline)}</h2></div>
   <span class="muted" style="font-size:14px">${esc(r.full_name)}${r.mode === "live" ? "" : " · dry run"}</span></div>

@@ -50,6 +50,8 @@ export function errorsFirst(log: string): string {
 
 // Problems a later successful build makes moot.
 const FIXED_BY_A_BUILD = new Set(["build_failed", "runner_retries_exhausted", "expiry_warning", "stuck", "dispatch_unconfirmed"]);
+// Problems where Check now (I fixed it, try again / Build now) starts a new build.
+export const BUILD_ON_CHECK = new Set([...FIXED_BY_A_BUILD, "expiring_retrying"]);
 
 export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
 // 2: the warning only counts when the job printed it, not its script.
@@ -370,7 +372,7 @@ export class Engine {
     // "I fixed it, try again" after a failed build: the person wants a new
     // build, not another look at the one that failed.
     // The same goes for any problem a new build clears (no Mac, expiring).
-    const fixedRetry = reason === "check_now" && s.phase === "attention" && (FIXED_BY_A_BUILD.has(s.lastOutcome ?? "") || s.lastOutcome === "expiring_retrying");
+    const fixedRetry = reason === "check_now" && s.phase === "attention" && BUILD_ON_CHECK.has(s.lastOutcome ?? "");
     // Each weekly check starts fresh. Anything still wrong is raised again.
     if (s.phase === "attention") s.phase = "idle";
     const repo = await gh.getRepo(s.fullName);
