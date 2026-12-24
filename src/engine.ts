@@ -13,6 +13,7 @@ import {
   RETRY_DELAYS_MIN,
   recentRun,
   type ForkSettings,
+  type DueReason,
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
 import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts, type Failure } from "./failure";
@@ -326,6 +327,9 @@ export class Engine {
   private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number, reason: "alarm" | "check_now" = "alarm") {
     const now = this.deps.now();
     s.lastCheckAt = now;
+    // "I fixed it, try again" after a failed build: the person wants a new
+    // build, not another look at the one that failed.
+    const fixedRetry = reason === "check_now" && s.phase === "attention" && s.lastOutcome === "build_failed";
     // Each weekly check starts fresh. Anything still wrong is raised again.
     if (s.phase === "attention") s.phase = "idle";
     const repo = await gh.getRepo(s.fullName);
@@ -346,7 +350,7 @@ export class Engine {
     }
 
     const recent = recentRun(runs, branch, now);
-    if (recent) {
+    if (recent && !(fixedRetry && recent.status === "completed")) {
       this.log("found_recent_run", `A run started ${recent.event === "schedule" ? "by the fork's schedule" : "recently"} is being followed.`, recent.html_url);
       s.run = { id: recent.id, url: recent.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
       s.phase = "following";
@@ -374,7 +378,7 @@ export class Engine {
     }
 
     if (ahead === 0 || settings.scheduledSync === "false") s.syncBlocked = false;
-    let due = buildDue({ slotAt, now, lastUploadAt: s.lastUploadAt, upstreamAhead: ahead, settings });
+    let due: DueReason | "fixed_retry" | null = buildDue({ slotAt, now, lastUploadAt: s.lastUploadAt, upstreamAhead: ahead, settings });
     // A build won't pull in the updates until the person fixes their token, so
     // don't rebuild every week for nothing. Check now still tries.
     if (due === "upstream_updates" && s.syncBlocked && reason !== "check_now") {
@@ -386,8 +390,9 @@ export class Engine {
       this.log("built_recently", "The monthly build is due, but a build reached TestFlight in the last few days.");
       due = null;
     }
+    if (!due && fixedRetry) due = "fixed_retry";
     this.checkExpiry(s);
-    if (due && s.noSchedule && s.autoBuilds === false) {
+    if (due && due !== "fixed_retry" && s.noSchedule && s.autoBuilds === false) {
       this.log("auto_builds_off", "A build is due, but you turned off the builds Guardian starts for you. Start one on GitHub or schedule one here.");
       if ((s.phase as Phase) !== "attention") s.lastOutcome = "not_due";
       return this.settle(s);
@@ -477,6 +482,8 @@ export class Engine {
       return this.settle(s);
     }
     const run = await gh.getRun(s.fullName, runId);
+    // A build is starting, so Guardian's own extra try isn't needed any more.
+    if (s.scheduled?.auto) s.scheduled = undefined;
     this.log("dispatched", `Started a build (${reason}).`, run.html_url);
     s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, reason, reenabled, ...(manual ? { manual: true } : {}) };
     s.phase = "following";
