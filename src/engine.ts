@@ -205,7 +205,8 @@ export class Engine {
     }
     if (s.checkOnly) return this.checkOnlyLook(s);
     // Asked for a build ASAP while Guardian was already on one (also from before this rule).
-    if (s.asap && s.run && !s.run.asap && !s.run.othersRetry && (s.phase === "following" || s.phase === "retry_wait")) adoptForAsap(s, now);
+    // Only at night: in the day the build's own retries carry on, and the overnight tries take over when the window opens.
+    if (s.asap && s.run && !s.run.asap && !s.run.othersRetry && (s.phase === "following" || s.phase === "retry_wait") && inNight(now)) adoptForAsap(s, now);
     try {
       const gh = await this.deps.client(s.installationId);
       await this.fillMissingCause(s, app, gh);

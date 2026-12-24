@@ -397,7 +397,7 @@ export class RepoGuardian extends DurableObject<Env> {
         if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, s.asap!.nextAt);
         // A build Guardian is already retrying becomes the build they asked for:
         // its next try follows the overnight rules instead of the slower ladder.
-        else if (s.run && !s.run.othersRetry) adoptForAsap(s, now);
+        else if (s.run && !s.run.othersRetry && inNight(now)) adoptForAsap(s, now);
         await this.persist(s, [{ kind: "asap", detail: "You asked Guardian to build as soon as possible." }]);
       }
       return { ok: true as const, startsAt: inNight(now) ? now : nextNightStart(now), already: !fresh };
