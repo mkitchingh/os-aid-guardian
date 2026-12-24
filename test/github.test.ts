@@ -57,6 +57,23 @@ describe("RepoClient", () => {
     expect(await c.getVariable("o/r", "SCHEDULED_SYNC")).toBeNull();
   });
 
+  it("reads no organization variables as not set for a repo under a personal account", async () => {
+    const { f } = fakeFetch({
+      "GET /repos/o/r/actions/organization-variables?per_page=30": () => new Response("forbidden", { status: 403 }),
+    });
+    expect(await new RepoClient("t", f).getVariable("o/r", "SCHEDULED_BUILD")).toBeNull();
+    const none = fakeFetch({});
+    expect(await new RepoClient("t", none.f).getVariable("o/r", "SCHEDULED_BUILD")).toBeNull();
+  });
+
+  it("lists successful runs on every branch", async () => {
+    const { f, calls } = fakeFetch({
+      "GET /repos/o/r/actions/workflows/9/runs?status=success&per_page=50": () => Response.json({ workflow_runs: [{ id: 1 }] }),
+    });
+    expect((await new RepoClient("t", f).listSuccessfulRuns("o/r", 9)).map((r) => r.id)).toEqual([1]);
+    expect(calls[0]!.url).not.toContain("branch=");
+  });
+
   it("compares the fork against upstream from the fork's side", async () => {
     const { f, calls } = fakeFetch({
       "GET /repos/o/Trio/compare/main...nightscout:main": () => Response.json({ ahead_by: 4 }),

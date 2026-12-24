@@ -574,6 +574,7 @@ const EVENT_LABEL: Record<string, string> = {
   asap: "User asked for a build ASAP",
   expiring_start: "Started tries: app expiring",
   run_gone: "Build deleted on GitHub",
+  upload_found: "Found a newer TestFlight build",
   asap_cancelled: "User stopped the ASAP build",
   asap_done: "ASAP build not needed (a build landed)",
   asap_night: "ASAP: night of tries started",

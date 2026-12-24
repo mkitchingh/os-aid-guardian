@@ -50,6 +50,8 @@ export function errorsFirst(log: string): string {
 
 // Problems a later successful build makes moot.
 const FIXED_BY_A_BUILD = new Set(["build_failed", "runner_retries_exhausted", "expiry_warning", "stuck", "dispatch_unconfirmed"]);
+// Problems where Check now (I fixed it, try again / Build now) starts a new build.
+export const BUILD_ON_CHECK = new Set([...FIXED_BY_A_BUILD, "expiring_retrying"]);
 
 export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
 // 2: the warning only counts when the job printed it, not its script.
@@ -105,6 +107,7 @@ export interface RepoState {
   failEmailed?: string; // the failed run the last failure email was about
   tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
   tokenReread?: number; // TOKEN_RULES the GH_PAT warning was last re-checked with
+  uploadReread?: number; // UPLOAD_RULES the last upload was last looked for with
   lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
   weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
   weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
@@ -138,6 +141,7 @@ export interface Client {
   getRepo(full: string): Promise<Repo>;
   getWorkflow(full: string, file: string): Promise<Workflow>;
   listRuns(full: string, workflowId: number, branch: string, perPage?: number): Promise<Run[]>;
+  listSuccessfulRuns?(full: string, workflowId: number, perPage?: number): Promise<Run[]>; // any branch
   getRun(full: string, runId: number): Promise<Run>;
   listJobs(full: string, runId: number): Promise<Job[]>;
   getVariable(full: string, name: string): Promise<string | null>;
@@ -157,6 +161,11 @@ export interface Deps {
 }
 
 export const FOLLOW_EVERY = 15 * MINUTE;
+// How far back, and how many successful runs, Guardian reads to find the last build that reached TestFlight.
+const UPLOAD_LOOKBACK = 100 * DAY;
+const UPLOAD_MAX_CHECKS = 15;
+// Bump when the way the last upload is found changes, so every repo is looked at again.
+export const UPLOAD_RULES = 1;
 export const STUCK_AFTER = 10 * HOUR;
 
 export class Engine {
@@ -232,7 +241,7 @@ export class Engine {
     const gh = await this.deps.client(s.installationId);
     const repo = await gh.getRepo(s.fullName);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10));
+    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10), wf.id);
     if (landed !== null && landed > (s.lastUploadAt ?? 0)) {
       s.lastUploadAt = landed;
       s.lastOutcome = "built";
@@ -289,7 +298,7 @@ export class Engine {
     const a = s.asap!;
     const repo = await gh.getRepo(s.fullName);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).catch(() => null);
+    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10), wf.id).catch(() => null);
     if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
     if (s.lastUploadAt && s.lastUploadAt > a.setAt) {
       s.asap = undefined;
@@ -346,7 +355,7 @@ export class Engine {
     const repo = await gh.getRepo(s.fullName);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
     // A build may have landed since the last check, for example one the person started.
-    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).catch(() => null);
+    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10), wf.id).catch(() => null);
     if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
     if (s.lastUploadAt && (now - s.lastUploadAt < 6 * HOUR || s.lastUploadAt > setAt)) {
       this.log("scheduled_skipped", auto ? "Guardian's extra try was skipped: a build already reached TestFlight." : "Your scheduled build was skipped: a build already reached TestFlight after you scheduled it.");
@@ -363,7 +372,7 @@ export class Engine {
     // "I fixed it, try again" after a failed build: the person wants a new
     // build, not another look at the one that failed.
     // The same goes for any problem a new build clears (no Mac, expiring).
-    const fixedRetry = reason === "check_now" && s.phase === "attention" && (FIXED_BY_A_BUILD.has(s.lastOutcome ?? "") || s.lastOutcome === "expiring_retrying");
+    const fixedRetry = reason === "check_now" && s.phase === "attention" && BUILD_ON_CHECK.has(s.lastOutcome ?? "");
     // Each weekly check starts fresh. Anything still wrong is raised again.
     if (s.phase === "attention") s.phase = "idle";
     const repo = await gh.getRepo(s.fullName);
@@ -376,12 +385,9 @@ export class Engine {
     await this.detectSchedule(s, app, gh, branch, wf);
     const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
 
-    if (s.lastUploadAt === null) s.lastUploadAt = await this.findLastUpload(s, app, gh, runs);
-    else if (s.noSchedule) {
-      // Builds on these forks are started by hand, so look for one Guardian didn't see.
-      const latest = await this.findLastUpload(s, app, gh, runs);
-      if (latest !== null && latest > s.lastUploadAt) s.lastUploadAt = latest;
-    }
+    // A build may have landed that Guardian didn't follow, for example one the person started.
+    const latest = await this.findLastUpload(s, app, gh, runs, wf.id);
+    if (latest !== null && latest > (s.lastUploadAt ?? 0)) s.lastUploadAt = latest;
 
     const recent = recentRun(runs, branch, now);
     if (recent && !(fixedRetry && recent.status === "completed")) {
@@ -463,11 +469,27 @@ export class Engine {
     return { scheduledSync: await read("SCHEDULED_SYNC"), scheduledBuild: await read("SCHEDULED_BUILD") };
   }
 
-  private async findLastUpload(s: RepoState, app: AppConfig, gh: Client, runs: Run[]): Promise<number | null> {
-    const candidates = runs.filter((r) => r.status === "completed" && r.conclusion === "success").slice(0, 3);
+  // When the newest build that reached TestFlight finished, if it's newer than
+  // the one Guardian knows. Looks at every successful run of the build
+  // workflow, on any branch, newest first: a run that succeeded without
+  // building (nothing to build) doesn't hide an older one that did. Returns
+  // null when there's nothing newer.
+  private async findLastUpload(s: RepoState, app: AppConfig, gh: Client, runs: Run[], workflowId?: number): Promise<number | null> {
+    const now = this.deps.now();
+    const known = s.lastUploadAt ?? 0;
+    const seen = new Map<number, Run>();
+    for (const r of runs) if (r.status === "completed" && r.conclusion === "success") seen.set(r.id, r);
+    if (workflowId !== undefined && gh.listSuccessfulRuns) {
+      for (const r of await gh.listSuccessfulRuns(s.fullName, workflowId, 50)) seen.set(r.id, r);
+    }
+    const at = (r: Run) => Date.parse(r.updated_at ?? r.created_at);
+    const candidates = [...seen.values()]
+      .filter((r) => at(r) > known && now - at(r) < UPLOAD_LOOKBACK)
+      .sort((a, b) => at(b) - at(a))
+      .slice(0, UPLOAD_MAX_CHECKS);
     for (const r of candidates) {
       const jobs = await gh.listJobs(s.fullName, r.id);
-      if (classifyRun(r, jobs, app.buildJob) === "built") return Date.parse(r.updated_at ?? r.created_at);
+      if (classifyRun(r, jobs, app.buildJob) === "built") return at(r);
     }
     return null;
   }
@@ -678,6 +700,7 @@ export class Engine {
       const gh = await this.deps.client(s.installationId);
       await this.fillMissingCause(s, app, gh);
       await this.recheckToken(s, app, gh);
+      await this.recheckUpload(s, app, gh);
     } catch {
       return input;
     }
@@ -706,6 +729,31 @@ export class Engine {
       if (next.cause && next.cause !== f.cause) this.log("cause_found", `Found why the last build failed: ${failureSummary(next)}`, f.runUrl);
     } catch {
       // Leave it as it was.
+    }
+  }
+
+  // The last upload found by older rules may be too old: they only looked at a
+  // few recent runs. Look again once per UPLOAD_RULES, and clear an expiry
+  // problem the newer build fixes. Nothing is sent from here.
+  private async recheckUpload(s: RepoState, app: AppConfig, gh: Client) {
+    if (s.uploadReread === UPLOAD_RULES) return;
+    try {
+      const repo = await gh.getRepo(s.fullName);
+      const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+      const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 20), wf.id);
+      s.uploadReread = UPLOAD_RULES;
+      if (landed === null) return;
+      const now = this.deps.now();
+      s.lastUploadAt = landed;
+      this.log("upload_found", `Found a newer build on TestFlight, from ${new Date(landed).toISOString().slice(0, 10)}. The app ${expiryWords(daysLeft(landed, now))}.`);
+      if (s.scheduled?.auto && !nearExpiry(s, now)) s.scheduled = undefined;
+      if (s.phase === "attention" && (s.lastOutcome === "expiry_warning" || s.lastOutcome === "expiring_retrying") && daysLeft(landed, now) > 30) {
+        s.phase = "idle";
+        s.lastOutcome = "built";
+        s.warned = undefined;
+      }
+    } catch {
+      // Leave it as it was; the next sweep tries again.
     }
   }
 
@@ -788,7 +836,7 @@ export class Engine {
       await this.detectSchedule(s, app, gh, branch, wf);
       const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
       // Keep a date Guardian already knows when the build that set it is too far back to see.
-      s.lastUploadAt = (await this.findLastUpload(s, app, gh, runs)) ?? s.lastUploadAt;
+      s.lastUploadAt = (await this.findLastUpload(s, app, gh, runs, wf.id)) ?? s.lastUploadAt;
       const running = runs.find((r) => r.status !== "completed" && r.head_branch === branch);
       if (running) {
         s.run = { id: running.id, url: running.html_url, startedBy: "fork", retries: 0, firstSeenAt: now };
@@ -890,9 +938,12 @@ export class Engine {
       const repo = await gh.getRepo(s.fullName);
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       const since = Date.parse(older.created_at);
-      const runs = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).filter(
-        (r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since,
-      );
+      // Any branch counts: a build the person started elsewhere still reached TestFlight.
+      const listed = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).concat(wf.id !== undefined && gh.listSuccessfulRuns ? await gh.listSuccessfulRuns(s.fullName, wf.id, 20) : []);
+      const runs = [...new Map(listed.map((r) => [r.id, r])).values()]
+        .filter((r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since)
+        .sort((a, b) => Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at))
+        .slice(0, UPLOAD_MAX_CHECKS);
       for (const r of runs) {
         if (classifyRun(r, await gh.listJobs(s.fullName, r.id), app.buildJob) !== "built") continue;
         const at = Date.parse(r.updated_at ?? r.created_at);

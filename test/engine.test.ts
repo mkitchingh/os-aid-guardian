@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, holdForCheck, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES } from "../src/engine";
+import { Engine, holdForCheck, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
@@ -39,6 +39,11 @@ class FakeGitHub implements Client {
     this.calls.push("listRuns");
     return [...this.runs];
   }
+  async listSuccessfulRuns() {
+    this.calls.push("listSuccessfulRuns");
+    return [...this.runs, ...this.olderRuns].filter((r) => r.status === "completed" && r.conclusion === "success");
+  }
+  olderRuns: Run[] = []; // runs too far back for listRuns to show
   async getRun(_f: string, id: number) {
     this.calls.push(`getRun ${id}`);
     const r = this.runs.find((x) => x.id === id);
@@ -1034,6 +1039,7 @@ describe("the first look when a repo is added", () => {
       nextAt: now + 3 * DAY,
       // Read tonight under the earlier rules: an excerpt but no cause.
       failure: { job: "Build", step: "Fastlane Build & Archive", cause: null, fix: [], excerpt: "ERROR:  exit 1", runUrl: "https://gh/runs/703", reread: true },
+      uploadReread: UPLOAD_RULES,
     });
     let e = engine();
     const s = await e.fillCause(old);
@@ -1074,6 +1080,7 @@ describe("the first look when a repo is added", () => {
       lastOutcome: "build_failed",
       nextAt: now + 3 * DAY,
       failure: { job: "Build", step: "Check certificates after a failed build", cause: null, fix: [], excerpt: null, runUrl: "https://gh/runs/703" },
+      uploadReread: UPLOAD_RULES,
     });
     const e = engine();
     const s = await e.fillCause(before);
@@ -1287,6 +1294,65 @@ describe("living alongside other helpers", () => {
     const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "expiry_warning", lastUploadAt: Date.parse("2026-09-27T15:21:00Z"), nextAt: now + DAY }));
     expect(s.lastOutcome).toBe("expiry_warning");
     expect(kinds(e)).not.toContain("fixed_by_build");
+  });
+});
+
+describe("finding the last build that reached TestFlight", () => {
+  function setup() {
+    now = utc("2026-12-23T20:00:00");
+    // Newest first: three runs that succeeded without building, then, too far
+    // back for the short list, a build that reached TestFlight on another branch.
+    gh.runs = [
+      run({ id: 903, status: "completed", conclusion: "success", event: "schedule", created_at: "2026-12-20T10:00:00Z", updated_at: "2026-12-20T10:02:00Z" }),
+      run({ id: 902, status: "completed", conclusion: "success", event: "schedule", created_at: "2026-12-13T10:00:00Z", updated_at: "2026-12-13T10:02:00Z" }),
+      run({ id: 901, status: "completed", conclusion: "success", event: "schedule", created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:02:00Z" }),
+    ];
+    for (const id of [901, 902, 903]) gh.jobs.set(id, [job({ id: id * 10, name: "Build", conclusion: "skipped" })]);
+    gh.olderRuns = [run({ id: 850, status: "completed", conclusion: "success", head_branch: "dev", created_at: "2026-11-09T16:38:00Z", updated_at: "2026-11-09T17:10:00Z" })];
+    gh.jobs.set(850, [job({ id: 8500, conclusion: "success" })]);
+  }
+
+  it("looks past runs that built nothing, on any branch, when someone signs in", async () => {
+    setup();
+    const e = engine();
+    const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "expiry_warning", lastUploadAt: utc("2026-09-21T12:34:00"), nextAt: now + DAY }));
+    expect(s.lastUploadAt).toBe(Date.parse("2026-11-09T17:10:00Z"));
+    expect(kinds(e)).not.toContain("expiring_start");
+  });
+
+  it("finds it at the weekly check too, on a fork with its own schedule", async () => {
+    setup();
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-09-21T12:34:00"), nextAt: now }), "check_now");
+    expect(s.lastUploadAt).toBe(Date.parse("2026-11-09T17:10:00Z"));
+  });
+
+  it("doesn't read runs that can't be newer than the one it knows", async () => {
+    setup();
+    const e = engine();
+    await e.lookNow(state("live", { lastUploadAt: Date.parse("2026-12-21T00:00:00Z"), nextAt: now + DAY }));
+    expect(gh.calls.filter((c) => /^listJobs (90[12]|850)$/.test(c))).toEqual([]);
+  });
+});
+
+describe("looking again for the last upload, once", () => {
+  it("finds a build the old rules missed, clears the expiry problem, and doesn't look again", async () => {
+    now = utc("2026-12-23T20:00:00");
+    gh.runs = [run({ id: 903, status: "completed", conclusion: "success", event: "schedule", created_at: "2026-12-20T10:00:00Z", updated_at: "2026-12-20T10:02:00Z" })];
+    gh.jobs.set(903, [job({ id: 9030, name: "Build", conclusion: "skipped" })]);
+    gh.olderRuns = [run({ id: 850, status: "completed", conclusion: "success", created_at: "2026-11-09T16:38:00Z", updated_at: "2026-11-09T17:10:00Z" })];
+    gh.jobs.set(850, [job({ id: 8500, conclusion: "success" })]);
+    const before = state("live", { phase: "attention", lastOutcome: "expiry_warning", lastUploadAt: utc("2026-09-21T12:34:00"), warned: { uploadAt: utc("2026-09-21T12:34:00"), level: 10 }, nextAt: now + DAY });
+    const e = engine();
+    const s = await e.fillCause(before);
+    expect(s.lastUploadAt).toBe(Date.parse("2026-11-09T17:10:00Z"));
+    expect(s.phase).toBe("idle");
+    expect(s.lastOutcome).toBe("built");
+    expect(s.uploadReread).toBe(UPLOAD_RULES);
+    expect(kinds(e)).toEqual(["upload_found"]);
+    expect(gh.mutations()).toEqual([]);
+    const e2 = engine();
+    expect(await e2.fillCause(s)).toEqual(s);
   });
 });
 

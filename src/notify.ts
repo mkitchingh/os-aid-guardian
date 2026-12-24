@@ -242,14 +242,14 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         subject: `${app}: a build has been running for over 10 hours`,
         headline: `Your ${app} build seems stuck`,
         what: `A build of ${repo} has been running for more than 10 hours. Builds normally take about an hour.`,
-        todo: ["Open the Actions tab of your fork on GitHub.", "Cancel the stuck run.", "On your Guardian page, press Check now."],
+        todo: ["Open the Actions tab of your fork on GitHub.", "Cancel the stuck run.", "On your Guardian page, press Build now."],
       };
     case "dispatch_unconfirmed":
       return {
         subject: `${app}: please check that your build started`,
         headline: `Guardian couldn't confirm your ${app} build started`,
         what: `Guardian asked GitHub to start a build of ${repo} but could not confirm it began. To be safe it did not ask twice.`,
-        todo: ["Open the Actions tab of your fork on GitHub and look for a run started in the last hour.", "If there is none, press Check now on your Guardian page."],
+        todo: ["Open the Actions tab of your fork on GitHub and look for a run started in the last hour.", "If there is none, press Build now on your Guardian page."],
       };
     case "access_lost":
       return {
@@ -265,20 +265,26 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         what: `Guardian found that ${repo} was renamed, archived or disabled, so it stopped acting on it.`,
         todo: ["If this was on purpose, you can ignore this.", "Otherwise, check the repo on GitHub."],
       };
-    case "expiry_warning":
+    case "expiry_warning": {
+      // Close to expiry Guardian starts the builds itself; say so instead of asking.
+      const trying = Boolean(s?.run || s?.scheduled?.auto);
+      const todo = trying
+        ? ["Nothing for now. Guardian has started a build for you and keeps trying until one reaches TestFlight.", "You'll get an email if the build needs you."]
+        : ["Open your Guardian page and press Build now.", "If the build fails, the page will say why."];
       if (days !== null && days < 0)
         return {
           subject: `${app} has expired`,
           headline: `Your ${app} TestFlight build has expired`,
           what: `No new build of ${repo} has reached TestFlight recently. Your last build stopped working around ${expires ?? "a few days ago"}, so the app may not open until a new build lands.`,
-          todo: ["Open your Guardian page and press Check now.", "If the build fails, the page will say why."],
+          todo,
         };
       return {
         subject: `${app} ${days === null ? "expires in a few days" : expiryWords(days)}`,
         headline: `Your ${app} TestFlight build ${days === null ? "expires in a few days" : expiryWords(days)}`,
         what: `No new build of ${repo} has reached TestFlight recently. Your current build works until about ${expires ?? "soon"}. After that the app stops opening.`,
-        todo: ["Open your Guardian page and press Check now.", "If the build fails, the page will say why."],
+        todo,
       };
+    }
     default:
       return {
         subject: `${app} needs a look`,

@@ -214,3 +214,22 @@ describe("the alerts page after install", () => {
     expect(pending).toContain("has sent that address");
   });
 });
+
+describe("the main button says what it does", () => {
+  const now = Date.parse("2026-12-23T15:00:00Z");
+  const row = (status: string, last_outcome: string | null) =>
+    ({ repo_id: 4, full_name: "v/Trio", app: "trio", mode: "live", check_only: 0, notify_email: "a@b.co", notify_pending: null, last_upload_at: now - 70 * 86400_000, status, last_outcome }) as never;
+  const label = async (status: string, outcome: string | null) => {
+    const h = await appsPage("v", [row(status, outcome)], null, now, { selfService: true }).text();
+    return h.match(/action="\/apps\/4\/check"[^>]*><button[^>]*>([^<]+)</)?.[1];
+  };
+  it("after a failed build", async () => expect(await label("attention", "build_failed")).toBe("I fixed it, try again"));
+  it("after no Mac, or close to expiry", async () => {
+    expect(await label("attention", "runner_retries_exhausted")).toBe("Build now");
+    expect(await label("attention", "expiry_warning")).toBe("Build now");
+  });
+  it("when a check won't start a build", async () => {
+    expect(await label("attention", "access_lost")).toBe("Check now");
+    expect(await label("protected", "not_due")).toBe("Check now");
+  });
+});
