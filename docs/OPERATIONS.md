@@ -21,6 +21,21 @@ How to operate Guardian at [guardian.mkitchin.com](https://guardian.mkitchin.com
 - **Admin page:** [guardian.mkitchin.com/admin](https://guardian.mkitchin.com/admin) shows totals, anything waiting for your approval, and a searchable table of everyone. Click a repo for its own page and events. Sign-in is a one-time code emailed by Cloudflare Access.
 - **Signup emails:** you get one email for each newly protected repo and one for each repo waiting for your approval.
 
+- **Morning review:** a scheduled task reviews the previous night every morning at 8:40 AM US Central and reports anything that went wrong, with proposed fixes. It changes nothing on its own.
+
+## When a rule changes
+
+Some changes need every repo looked at again, not just repos as they next wake. Bump the matching number in the same change:
+
+| Number | Where | Bump it when |
+|---|---|---|
+| `SCHEDULE_VERSION` | `src/index.ts` | Any change below, or any change that should reach every repo on the next hourly sweep. The sweep walks every repo once per new value. |
+| `RULES_VERSION` | `src/failure.ts` | The rules or fix text for failed builds change. Recorded failures are read again; nothing is emailed. |
+| `TOKEN_RULES` | `src/engine.ts` | The GH_PAT warning rule changes. |
+| `UPLOAD_RULES` | `src/engine.ts` | The way the last TestFlight build is found changes. Every repo's date is worked out again from scratch; nothing is emailed. |
+
+The sweep's look at each repo has to stay inside the Workers Free limit of 50 outside requests per call, so it reads at most 12 runs' jobs per repo.
+
 ## Common tasks
 
 ### Approve or deny a fork of another app
