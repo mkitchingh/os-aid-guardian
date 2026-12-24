@@ -105,8 +105,15 @@ async function sweep(env: Env): Promise<void> {
 
 // Bump this whenever a rule changes that repos already enrolled should pick up
 // without waiting for their next wake. The sweep then walks every repo once,
-// 100 per run, calling refresh() on each (see guardian.ts, and the table in
-// docs/OPERATIONS.md for which change needs which knob).
+// 100 per run, calling refresh() on each (see guardian.ts). Bump it in the
+// same change as any of these:
+//   RULES_VERSION (failure.ts): the rules or fix text for failed builds
+//     change. Recorded failures are read again; nothing is emailed.
+//   TOKEN_RULES (engine.ts): the GH_PAT warning rule changes.
+//   UPLOAD_RULES (engine.ts): the way the last TestFlight build is found
+//     changes. Every repo's date is worked out again; nothing is emailed.
+// refresh() has to stay inside the Workers Free limit of 50 outside requests
+// per call, which is why the upload recheck reads at most 12 runs' jobs.
 const SCHEDULE_VERSION = "19";
 
 async function refreshSchedules(env: Env): Promise<void> {
