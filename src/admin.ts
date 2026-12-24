@@ -597,6 +597,7 @@ const EVENT_LABEL: Record<string, string> = {
   restarted_by_someone_else: "Someone else retried",
   left_to_others: "Left to someone else",
   took_over: "Guardian took over the retries",
+  daily_cap: "Daily restart limit reached",
   access_lost: "Lost access",
   repo_changed: "Repo changed",
   stuck: "Build stuck",
