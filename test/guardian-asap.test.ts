@@ -98,6 +98,27 @@ describe("Build as soon as possible, from the person's page", () => {
     expect(after.phase).toBe("following");
   });
 
+  it("a fault inside the engine is logged and the repo tries again in 15 minutes, not lost", async () => {
+    const { Engine } = await import("../src/engine");
+    const spy = vi.spyOn(Engine.prototype, "wake").mockRejectedValue(new Error("boom"));
+    const look = vi.spyOn(Engine.prototype, "lookNow").mockRejectedValue(new Error("boom"));
+    try {
+      await g.alarm();
+      const after = (await storage.get("state")) as RepoState;
+      expect(after.nextAt).toBe(DAYTIME + 15 * 60_000);
+      expect(after.lastUploadAt).toBe(base().lastUploadAt);
+      const ev = await db.prepare("SELECT kind, detail FROM events WHERE repo_id = 7").all<{ kind: string; detail: string }>();
+      expect(ev.results).toEqual([{ kind: "internal_error", detail: "Error: boom" }]);
+      // A failed look when the person signs in changes nothing.
+      await g.lookNow();
+      expect(((await storage.get("state")) as RepoState).nextAt).toBe(DAYTIME + 15 * 60_000);
+      expect((await db.prepare("SELECT COUNT(*) AS n FROM events WHERE repo_id = 7").first<{ n: number }>())?.n).toBe(1);
+    } finally {
+      spy.mockRestore();
+      look.mockRestore();
+    }
+  });
+
   it("the sweep saves nothing for a repo that's already up to date", async () => {
     const { repoOffsetMinutes } = await import("../src/time");
     await storage.put("state", { ...base(), offsetMinutes: repoOffsetMinutes(7), uploadReread: 4 });
