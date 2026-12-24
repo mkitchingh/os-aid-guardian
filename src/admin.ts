@@ -572,6 +572,7 @@ const EVENT_LABEL: Record<string, string> = {
   check_only: "Signed up to check only",
   protection_on: "User turned on protection",
   asap: "User asked for a build ASAP",
+  expiring_start: "Started tries: app expiring",
   asap_cancelled: "User stopped the ASAP build",
   asap_done: "ASAP build not needed (a build landed)",
   asap_night: "ASAP: night of tries started",

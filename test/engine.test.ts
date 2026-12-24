@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, holdForCheck, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES } from "../src/engine";
+import { Engine, holdForCheck, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
@@ -1290,6 +1290,60 @@ describe("living alongside other helpers", () => {
   });
 });
 
+describe("an app that comes in close to expiry", () => {
+  const left = (days: number) => now - (90 - days) * DAY;
+
+  it("starts tries on sign-in instead of waiting for Sunday", async () => {
+    now = utc("2026-12-22T15:00:00");
+    gh.runs = [run({ id: 950, status: "completed", conclusion: "success", created_at: "2026-09-27T14:00:00Z", updated_at: "2026-09-27T15:21:00Z" })];
+    gh.jobs.set(950, [job({ id: 9501, conclusion: "success" })]);
+    const e = engine();
+    const s = await e.lookNow(state("live", { phase: "attention", lastOutcome: "expiry_warning", lastUploadAt: Date.parse("2026-09-27T15:21:00Z"), nextAt: now + DAY }));
+    expect(kinds(e)).toContain("expiring_start");
+    expect(s.scheduled).toEqual({ at: now, setAt: now, auto: true });
+    expect(nextWake(s, now)).toBe(now);
+    expect(s.lastOutcome).toBe("expiry_warning");
+  });
+
+  it("starts a build on the next wake for an app that already expired, as Guardian's own build", async () => {
+    now = utc("2026-12-23T20:00:00");
+    let s = state("live", { phase: "attention", lastOutcome: "expiry_warning", lastUploadAt: left(-4), nextAt: now + 3 * DAY });
+    expect(startExpiringTries(s, now)).toBe(true);
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(e.events.find((x) => x.kind === "dispatched")?.detail).toContain("expiring_soon");
+    expect(s.phase).toBe("following");
+    expect(s.run?.manual).toBeUndefined();
+    expect(s.scheduled).toBeUndefined();
+  });
+
+  it("leaves alone apps that need a fix, are paused, check-only, dry, have builds turned off, or have time", () => {
+    now = utc("2026-12-23T20:00:00");
+    const base = { lastUploadAt: left(5), nextAt: now + 3 * DAY };
+    expect(startExpiringTries(state("live", { ...base, phase: "attention", lastOutcome: "build_failed" }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, phase: "attention", lastOutcome: "access_lost" }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, paused: true }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, checkOnly: true }), now)).toBe(false);
+    expect(startExpiringTries(state("dry", base), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, autoBuilds: false }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, lastUploadAt: left(11) }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, lastUploadAt: left(-15) }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, asap: { setAt: now, nextAt: now, nights: 0, tries: 0, tonight: 0 } }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, scheduled: { at: now + HOUR, setAt: now, auto: true } }), now)).toBe(false);
+    expect(startExpiringTries(state("live", { ...base, phase: "attention", lastOutcome: "runner_retries_exhausted" }), now)).toBe(true);
+    expect(startExpiringTries(state("live", base), now)).toBe(true);
+  });
+
+  it("says why it built in the success email", () => {
+    now = utc("2026-12-23T20:00:00");
+    const s = state("live", { lastUploadAt: now, justBuilt: { at: now, runUrl: "https://github.com/x/actions/runs/1", reason: "expiring_soon", attempts: 3, reenabled: 0, manual: false } });
+    const mail = renderEmail("built_by_guardian", s, now);
+    const text = JSON.stringify(mail);
+    expect(text).toContain("because your app was close to expiring");
+    expect(text).not.toContain("you scheduled");
+  });
+});
+
 describe("an app about to expire", () => {
   function failNoRunner() {
     Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
@@ -1323,7 +1377,7 @@ describe("an app about to expire", () => {
     const e2 = engine();
     s = await e2.wake(s, "alarm");
     expect(kinds(e2)).toContain("dispatched");
-    expect(e2.events.find((x) => x.kind === "dispatched")?.detail).toContain("another try, because the app expires soon");
+    expect(e2.events.find((x) => x.kind === "dispatched")?.detail).toContain("expiring_soon");
     expect(planEmail(s, first.emailed, now).send).toBeNull();
   });
 
