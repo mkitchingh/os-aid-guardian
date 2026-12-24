@@ -75,7 +75,14 @@ describe("classifyRun", () => {
       job({ name: "Build", conclusion: "skipped", steps: [], runner_name: null }),
     ];
     expect(classifyRun(run({ event: "schedule", conclusion: "cancelled" }), jobs, "Build")).toBe("nothing_due");
-    expect(classifyRun(run({ event: "workflow_dispatch", conclusion: "cancelled" }), jobs, "Build")).toBe("failed");
+    expect(classifyRun(run({ event: "workflow_dispatch", conclusion: "cancelled" }), jobs, "Build")).toBe("nothing_due");
+  });
+
+  it("reads a build someone cancelled as cancelled, not failed, unless a job really failed", () => {
+    const cancelled = [job({ name: "Check status to decide whether to build" }), job({ name: "Build", conclusion: "cancelled", steps: [{ name: "Install Project Dependencies", conclusion: "cancelled" }] })];
+    expect(classifyRun(run({ event: "workflow_dispatch", conclusion: "cancelled" }), cancelled, "Build")).toBe("cancelled");
+    const realFailure = [job({ name: "Validate", conclusion: "failure", steps: [{ name: "x", conclusion: "failure" }] }), job({ name: "Build", conclusion: "cancelled", steps: [{ name: "y", conclusion: "cancelled" }] })];
+    expect(classifyRun(run({ event: "workflow_dispatch", conclusion: "cancelled" }), realFailure, "Build")).toBe("failed");
   });
 });
 

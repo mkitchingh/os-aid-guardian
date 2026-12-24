@@ -130,6 +130,9 @@ export const ASAP_MAX_NIGHTS = 14;
 // GitHub gives up on a run that gets no Mac after about 15 minutes. A try that
 // can't finish before the window ends waits for the next night.
 const ASAP_TRY_LENGTH = 20 * MINUTE;
+// A try that gets no Mac is cancelled by GitHub within about 15 minutes. Looking
+// every 5 minutes starts the next one sooner, so a night holds more tries.
+const ASAP_FOLLOW_EVERY = 5 * MINUTE;
 
 export interface GuardianEvent {
   kind: string;
@@ -315,7 +318,10 @@ export class Engine {
     a.tries += 1;
     a.tonight += 1;
     await this.start(s, gh, wf, repo.default_branch, "you asked for a build", true);
-    if (s.run) s.run.asap = true;
+    if (s.run) {
+      s.run.asap = true;
+      s.nextAt = now + ASAP_FOLLOW_EVERY;
+    }
   }
 
   // A no-Mac result on a build the person asked for: try again in a few
@@ -591,7 +597,7 @@ export class Engine {
           if (s.asap) s.asap.nextAt = nextNightStart(now);
           return this.settle(s);
         }
-        s.nextAt = now + FOLLOW_EVERY;
+        s.nextAt = now + (tracked.asap ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
         return;
       case "built":
         await this.checkToken(s, jobs, gh);
@@ -695,6 +701,16 @@ export class Engine {
         this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in ${delays[tracked.retries]} minutes.`, run.html_url);
         return;
       }
+      case "cancelled": {
+        // Someone stopped it on GitHub, or a newer run replaced it. Not a problem
+        // to fix, and not Guardian's to restart.
+        s.run = undefined;
+        s.phase = "idle";
+        s.lastOutcome = "not_due";
+        this.log("run_cancelled", "The build was cancelled on GitHub, so Guardian stopped following it.", run.html_url);
+        if (tracked.asap && s.asap) s.asap.nextAt = inNight(now) ? now + ASAP_RETRY_MIN * MINUTE : nextNightStart(now);
+        return this.settle(s);
+      }
       case "failed": {
         await this.checkToken(s, jobs, gh);
         if (tracked.asap && s.asap) {
@@ -740,6 +756,14 @@ export class Engine {
     try {
       const run = await gh.getRun(s.fullName, id);
       const jobs = await gh.listJobs(s.fullName, id);
+      // Older rules called a cancelled build a failure. It isn't one.
+      if (classifyRun(run, jobs, app.buildJob) === "cancelled") {
+        s.phase = "idle";
+        s.lastOutcome = "not_due";
+        s.failure = undefined;
+        this.log("cancel_not_failure", "The last build was cancelled on GitHub, not failed, so there's nothing to fix.", f.runUrl);
+        return;
+      }
       const where = failedStep(jobs, app.buildJob);
       if (!where) return;
       const log = await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null);
@@ -914,8 +938,9 @@ export class Engine {
         const keepProblem = s.phase === "attention" && !FIXED_BY_A_BUILD.has(s.lastOutcome ?? "");
         s.lastNoMac = verdict === "runner_start" ? Date.parse(last.created_at) : undefined;
         if (verdict === "failed" && !keepProblem) await this.explainFailed(s, app, gh, last, jobs);
-        else if (verdict === "runner_start") {
-          this.log("first_look_no_mac", "Your last build never got a Mac from GitHub. That's GitHub being busy, not a problem with your setup.", last.html_url);
+        else if (verdict === "runner_start" || verdict === "cancelled") {
+          if (verdict === "runner_start") this.log("first_look_no_mac", "Your last build never got a Mac from GitHub. That's GitHub being busy, not a problem with your setup.", last.html_url);
+          else this.log("first_look_cancelled", "Your last build was cancelled on GitHub before it finished. That isn't a problem with your setup.", last.html_url);
           // Builds that never got a Mac say nothing about the setup. Look past
           // them for the last one that did, in case it failed for a real reason.
           if (!clearFixed && !keepProblem) {
@@ -1043,7 +1068,7 @@ export class Engine {
     tracked.firstSeenAt = now;
     tracked.retryAt = undefined;
     s.phase = "following";
-    s.nextAt = now + FOLLOW_EVERY;
+    s.nextAt = now + (tracked.asap ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
     if (tracked.asap && s.asap) {
       s.asap.tries += 1;
       s.asap.tonight += 1;
@@ -1225,6 +1250,20 @@ export function requestAsap(s: RepoState, now: number): boolean {
   if (s.asap) return false;
   s.asap = { setAt: now, nextAt: firstAsapTry(now), nights: 0, tries: 0, tonight: 0 };
   return true;
+}
+
+// The person asked for a build ASAP while Guardian was already following or
+// retrying one: that build counts as their first try. One waiting to retry
+// tries again now if tonight's window is open.
+export function adoptForAsap(s: RepoState, now: number): void {
+  if (!s.run || !s.asap) return;
+  s.run.asap = true;
+  s.asap.tries = Math.max(s.asap.tries, 1);
+  s.asap.tonight = inNight(now) ? Math.max(s.asap.tonight, 1) : s.asap.tonight;
+  if (s.phase === "retry_wait" && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now)) {
+    s.run.retryAt = Math.min(s.run.retryAt ?? now, now);
+    s.nextAt = s.run.retryAt;
+  }
 }
 
 // Right away if tonight's window is open and a try still fits, otherwise when it opens.

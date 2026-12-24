@@ -3,7 +3,7 @@ import { cfConfig, listDestinations, splitCc } from "./alerts";
 import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { Engine, holdForCheck, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
+import { adoptForAsap, Engine, holdForCheck, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
 import { inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
@@ -395,6 +395,9 @@ export class RepoGuardian extends DurableObject<Env> {
       const fresh = requestAsap(s, now);
       if (fresh) {
         if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, s.asap!.nextAt);
+        // A build Guardian is already retrying becomes the build they asked for:
+        // its next try follows the overnight rules instead of the slower ladder.
+        else if (s.run && !s.run.othersRetry) adoptForAsap(s, now);
         await this.persist(s, [{ kind: "asap", detail: "You asked Guardian to build as soon as possible." }]);
       }
       return { ok: true as const, startsAt: inNight(now) ? now : nextNightStart(now), already: !fresh };

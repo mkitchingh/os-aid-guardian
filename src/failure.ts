@@ -41,7 +41,7 @@ const GH_PAT_REPLACE = [
 ];
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 6;
+export const RULES_VERSION = 7;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
