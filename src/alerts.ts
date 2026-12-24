@@ -118,6 +118,20 @@ export async function requestAlertAddress(
         : "Guardian couldn't add that address just now. Please try again in a few minutes.",
     };
   }
+  // One person, one address: other repos on the same GitHub installation that
+  // have no address yet get it too, even ones that signed up a moment later
+  // and weren't on the page when the address was given.
+  const inMarks = repoIds.map((_, i) => `?${i + 1}`).join(",");
+  const siblings = (
+    await db
+      .prepare(
+        `SELECT repo_id FROM repos WHERE status != 'removed' AND notify_email IS NULL AND notify_pending IS NULL
+         AND installation_id IN (SELECT installation_id FROM repos WHERE repo_id IN (${inMarks}))`,
+      )
+      .bind(...repoIds)
+      .all<{ repo_id: number }>()
+  ).results.map((r) => r.repo_id);
+  repoIds = [...new Set([...repoIds, ...siblings])];
   const marks = repoIds.map((_, i) => `?${i + 3}`).join(",");
   if (d.verified) {
     await db
