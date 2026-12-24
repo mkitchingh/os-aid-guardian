@@ -1359,6 +1359,24 @@ describe("when a build reached TestFlight", () => {
   });
 });
 
+describe("a Loop fork that built with the old Build Loop Auto workflow", () => {
+  it("counts that build too", async () => {
+    now = utc("2026-12-23T20:00:00");
+    gh.runs = [];
+    const auto = run({ id: 870, status: "completed", conclusion: "success", created_at: "2026-11-09T16:38:00Z", updated_at: "2026-11-09T17:10:00Z" });
+    gh.jobs.set(870, [job({ id: 8700, conclusion: "success", completed_at: "2026-11-09T17:05:00Z" })]);
+    const main = gh.workflow;
+    const g = gh as unknown as { getWorkflow: (f: string, file: string) => Promise<Workflow>; listSuccessfulRuns: (f: string, id: number) => Promise<Run[]> };
+    g.getWorkflow = async (_f, file) => (file === "build_loop_auto.yml" ? { ...main, id: 2 } : main);
+    g.listSuccessfulRuns = async (_f, id) => (id === 2 ? [auto] : []);
+    const loop = APPS.find((a) => a.key === "loop")!;
+    const before = { ...state("live", { lastUploadAt: utc("2026-09-21T12:34:00"), phase: "attention", lastOutcome: "expiry_warning", nextAt: now + DAY }), appKey: loop.key };
+    const s = await engine().fillCause(before);
+    expect(s.lastUploadAt).toBe(utc("2026-11-09T17:05:00"));
+    expect(s.phase).toBe("idle");
+  });
+});
+
 describe("looking again for the last upload, once", () => {
   it("clears a date that older rules made up, when no build in 100 days reached TestFlight", async () => {
     now = utc("2026-12-23T20:00:00");

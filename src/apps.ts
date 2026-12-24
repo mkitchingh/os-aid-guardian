@@ -10,6 +10,9 @@ export interface AppConfig {
   // The fork's own weekly schedule, in UTC. Guardian checks after it.
   slot: { weekday: number; hour: number; minute: number }; // weekday: 0 = Sunday
   buildJob: string;
+  // Other build workflows some forks have used. Builds from them reached
+  // TestFlight too, so they count when Guardian looks for the last upload.
+  otherBuildWorkflows?: string[];
 }
 
 export const APPS: AppConfig[] = [
@@ -30,6 +33,8 @@ export const APPS: AppConfig[] = [
     workflowFile: "build_loop.yml",
     slot: { weekday: 0, hour: 7, minute: 33 },
     buildJob: "Build",
+    // LoopWorkspace had a separate "Build Loop Auto" workflow for a while (now "zzz Phasing Out").
+    otherBuildWorkflows: ["build_loop_auto.yml"],
   },
   {
     key: "loopfollow",
