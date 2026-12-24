@@ -20,6 +20,7 @@ import {
   nextWake,
   nightRush,
   noMacGap,
+  planNoMac,
   refreshSchedule,
   retryDelays,
   startExpiringTries,
@@ -146,7 +147,6 @@ export class Engine {
   // The run Guardian was following no longer exists on GitHub (someone
   // deleted it). Stop following it, and pick up any build that landed since.
   private async runGone(s: RepoState, app: AppConfig) {
-    const now = this.deps.now();
     const tracked = s.run!;
     s.run = undefined;
     s.phase = "idle";
@@ -227,19 +227,11 @@ export class Engine {
     }
   }
 
-  // A no-Mac result on a build the person asked for: try again in a few
-  // minutes while the window lasts, otherwise wrap up the night.
-  private asapNoMac(s: RepoState, tracked: TrackedRun, runUrl: string) {
+  // The build the person asked for got no Mac, and no try fits before the
+  // overnight window ends: wrap up the night, or stop after two weeks.
+  private asapNightOver(s: RepoState, runUrl: string) {
     const now = this.deps.now();
     const a = s.asap!;
-    const gap = this.gap(now);
-    if (inNight(now) && now + gap + ASAP_TRY_LENGTH <= nightEnd(now)) {
-      tracked.retryAt = now + gap;
-      s.phase = "retry_wait";
-      s.nextAt = tracked.retryAt;
-      this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in about ${Math.round(gap / MINUTE)} minutes.`, runUrl);
-      return;
-    }
     s.run = undefined;
     const tries = a.tonight;
     a.nights += 1;
@@ -615,10 +607,6 @@ export class Engine {
       this.log("asap_cancelled", "This try didn't get a Mac. You stopped the build you asked for, so Guardian isn't trying again.", run.html_url);
       return this.settle(s);
     }
-    if (tracked.asap && s.asap && !tracked.othersRetry) {
-      if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
-      return this.asapNoMac(s, tracked, run.html_url);
-    }
     // Whether a newer build has already been looked for in this wake.
     let looked = false;
     if (tracked.othersRetry) {
@@ -648,29 +636,32 @@ export class Engine {
       s.run = tracked;
       this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
     }
-    if (nightRush(s, tracked, now)) {
-      if (!looked && (await this.newerBuildLanded(s, app, gh, tracked.id))) return;
-      const gap = this.gap(now);
-      tracked.retryAt = now + gap;
+    const plan = planNoMac(s, tracked, now, this.gap(now));
+    // Before waiting longer or giving up, see whether a build landed meanwhile.
+    if (plan.kind !== "ladder" && !looked && (await this.newerBuildLanded(s, app, gh, tracked.id))) return;
+    const waitUntil = (at: number, note: string) => {
+      tracked.retryAt = at;
       s.phase = "retry_wait";
-      s.nextAt = tracked.retryAt;
-      this.log("runner_start", `GitHub didn't give the build a Mac. Guardian tries again in about ${Math.round(gap / MINUTE)} minutes${inRegularNight(now) ? ", all night" : ""}.`, run.html_url);
-      return;
+      s.nextAt = at;
+      this.log("runner_start", `GitHub didn't give the build a Mac. ${note}`, run.html_url);
+    };
+    const minutes = (at: number) => Math.round((at - now) / MINUTE);
+    switch (plan.kind) {
+      case "asap_soon":
+        return waitUntil(plan.at, `Trying again in about ${minutes(plan.at)} minutes.`);
+      case "asap_night_over":
+        return this.asapNightOver(s, run.html_url);
+      case "soon":
+        return waitUntil(plan.at, `Guardian tries again in about ${minutes(plan.at)} minutes${inRegularNight(now) ? ", all night" : ""}.`);
+      case "ladder":
+        return waitUntil(plan.at, `Trying again in ${plan.minutes} minutes.`);
+      case "ladder_done":
+        // Close to expiry, Sunday is too late: start another round within a few hours.
+        if (nearExpiry(s, now) && s.autoBuilds !== false) return this.newRoundSoon(s, run, `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`);
+        this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`, run.html_url);
+        s.run = undefined;
+        return this.settle(s);
     }
-    const delays = retryDelays(s, tracked, now);
-    if (tracked.retries >= delays.length) {
-      if (!looked && (await this.newerBuildLanded(s, app, gh, tracked.id))) return;
-      // Close to expiry, Sunday is too late: start another round within a few hours.
-      if (nearExpiry(s, now) && s.autoBuilds !== false) return this.newRoundSoon(s, run, `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`);
-      this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`, run.html_url);
-      s.run = undefined;
-      return this.settle(s);
-    }
-    tracked.retryAt = now + delays[tracked.retries]! * MINUTE;
-    s.phase = "retry_wait";
-    s.nextAt = tracked.retryAt;
-    this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in ${delays[tracked.retries]} minutes.`, run.html_url);
-    return;
   }
 
   // An app close to expiry whose round of tries ran out: another round starts

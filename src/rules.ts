@@ -5,7 +5,7 @@
 import type { AppConfig } from "./apps";
 import { daysLeft, MANUAL_RETRY_DELAYS_MIN, RETRY_DELAYS_MIN } from "./decide";
 import { BUILD_CAN_FIX } from "./outcomes";
-import type { RepoState } from "./state";
+import type { RepoState, TrackedRun } from "./state";
 import type { MacOdds } from "./store";
 import { DAY, defaultCheckTime, HOUR, inAllDayWindow, inNight, inRegularNight, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes } from "./time";
 
@@ -76,6 +76,30 @@ export function nextTryAt(now: number, mac?: MacOdds | null): number {
 // US time, is when GitHub most often has a Mac free.
 export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean }, now: number): boolean {
   return !r.asap && !r.othersRetry && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now);
+}
+
+// What happens after a try that got no Mac, for a build nobody else is
+// restarting. gap is the random wait for the overnight pace (noMacGap).
+//   asap_soon:       the build the person asked for: next try in a few minutes
+//   asap_night_over: the same, but no try fits before the window ends
+//   soon:            any other build at night: the overnight pace
+//   ladder:          in the day: the next step of the slower ladder
+//   ladder_done:     in the day, and the ladder ran out
+export type NoMacPlan =
+  | { kind: "asap_soon"; at: number }
+  | { kind: "asap_night_over" }
+  | { kind: "soon"; at: number }
+  | { kind: "ladder"; at: number; minutes: number }
+  | { kind: "ladder_done" };
+
+export function planNoMac(s: RepoState, r: TrackedRun, now: number, gap: number): NoMacPlan {
+  if (r.asap && s.asap && !r.othersRetry) {
+    return inNight(now) && now + gap + ASAP_TRY_LENGTH <= nightEnd(now) ? { kind: "asap_soon", at: now + gap } : { kind: "asap_night_over" };
+  }
+  if (nightRush(s, r, now)) return { kind: "soon", at: now + gap };
+  const delays = retryDelays(s, r, now);
+  if (r.retries >= delays.length) return { kind: "ladder_done" };
+  return { kind: "ladder", at: now + delays[r.retries]! * MINUTE, minutes: delays[r.retries]! };
 }
 
 // ---------- What the person asked for ----------
