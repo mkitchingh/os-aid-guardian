@@ -4,7 +4,7 @@
 // The timing and retry rules it applies are in rules.ts.
 
 import { appByKey, type AppConfig } from "./apps";
-import { buildDue, classifyRun, daysLeft, expiryWords, hasSchedule, recentRun, runStartedAt, uploadTime, type DueReason, type ForkSettings } from "./decide";
+import { buildDue, classifyRun, daysLeft, expiryWords, gotMac, hasSchedule, recentRun, runStartedAt, uploadTime, type DueReason, type ForkSettings } from "./decide";
 import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts } from "./failure";
 import { GitHubError, type Job, type Run, type Workflow } from "./github";
 import { BUILD_ON_CHECK, FIXED_BY_A_BUILD } from "./outcomes";
@@ -496,7 +496,7 @@ export class Engine {
     // A build is starting, so Guardian's own extra try isn't needed any more.
     if (s.scheduled?.auto) s.scheduled = undefined;
     this.log("dispatched", `Started a build (${reason}).`, run.html_url);
-    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, reason, reenabled, ...(manual ? { manual: true } : {}) };
+    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, mac: false, reason, reenabled, ...(manual ? { manual: true } : {}) };
     s.phase = "following";
     s.lastOutcome = "building";
     s.nextAt = now + FOLLOW_EVERY;
@@ -520,6 +520,8 @@ export class Engine {
     const verdict = classifyRun(run, jobs, app.buildJob);
     switch (verdict) {
       case "running":
+        // Until a Mac picks up the build job, the page says it's waiting for one.
+        if (!tracked.mac) tracked.mac = run.status !== "queued" && gotMac(await gh.listJobs(s.fullName, tracked.id), app.buildJob);
         if (now - tracked.firstSeenAt > STUCK_AFTER) {
           this.attention(s, "stuck", "The build has been queued or running for over 10 hours.", tracked.url);
           s.run = undefined;
@@ -1000,6 +1002,7 @@ export class Engine {
       tracked.retryAt = undefined;
       tracked.firstSeenAt = now;
       tracked.othersRetry = true;
+      tracked.mac = false;
       s.phase = "following";
       s.nextAt = now + FOLLOW_EVERY;
       this.log("restarted_by_someone_else", "Someone else already started this build again, so Guardian is only watching it.", tracked.url);
@@ -1014,6 +1017,7 @@ export class Engine {
     }
     await gh.rerunFailedJobs(s.fullName, tracked.id);
     tracked.retries += 1;
+    tracked.mac = false;
     tracked.firstSeenAt = now;
     tracked.retryAt = undefined;
     s.phase = "following";

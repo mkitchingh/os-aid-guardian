@@ -1915,3 +1915,64 @@ describe("learned Mac odds and the Sunday note", () => {
     expect(planEmail(off, null, now).send).toBeNull();
   });
 });
+
+describe("waiting for a Mac", () => {
+  it("says the build is waiting until GitHub gives its build job a Mac, then stops looking", async () => {
+    now = utc("2027-01-10T08:43:00");
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(s.run?.mac).toBe(false); // just started: no Mac yet
+
+    // Queued: no need to ask GitHub about its jobs.
+    now += 15 * MINUTE;
+    gh.calls = [];
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.run?.mac).toBe(false);
+    expect(gh.calls).not.toContain("listJobs 500");
+
+    // Running, but the build job is still waiting for a runner.
+    now += 15 * MINUTE;
+    gh.runs[0]!.status = "in_progress";
+    gh.jobs.set(500, [job({ status: "queued", conclusion: null, runner_name: null, steps: [] })]);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.run?.mac).toBe(false);
+
+    // A Mac picked it up.
+    now += 15 * MINUTE;
+    gh.jobs.set(500, [job({ status: "in_progress", conclusion: null, runner_name: "GitHub Actions 7" })]);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.run?.mac).toBe(true);
+    expect(s.phase).toBe("following");
+
+    // From then on it doesn't look again while the build runs.
+    now += 15 * MINUTE;
+    gh.calls = [];
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.calls).toEqual(["getRun 500"]);
+    expect(s.run?.mac).toBe(true);
+  });
+
+  it("goes back to waiting when Guardian starts another attempt", async () => {
+    now = utc("2027-01-10T08:43:00");
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    s.run!.mac = true; // say an earlier look found one
+    // The attempt ends without a Mac.
+    now += 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ conclusion: "failure", runner_name: null, steps: [] })]);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    now = s.nextAt;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toContain("rerun 500");
+    expect(s.phase).toBe("following");
+    expect(s.run?.mac).toBe(false);
+  });
+});

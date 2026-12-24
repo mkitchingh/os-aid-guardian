@@ -16,6 +16,22 @@ describe("admin table", () => {
   });
 });
 
+describe("waiting for a Mac", () => {
+  it("labels a build that has no Mac yet as waiting, in the table and on its page", async () => {
+    const { adminRepo, sentence } = await import("../src/admin");
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, waiting_mac) VALUES (9, 'someone/Trio', 5, 'trio', 'building', 'live', 0, 1), (10, 'other/Trio', 5, 'trio', 'building', 'live', 0, 0)`);
+    const env = { DB: db } as unknown as Env;
+    const html = await (await adminHome(env, "me@example.com", new URL("https://x/admin"))).text();
+    expect(html).toContain(">waiting for a Mac</span>");
+    expect(html).toContain(">building</span>");
+    expect(html).toContain("Building or waiting");
+    const page = await (await adminRepo(env, "me@example.com", 9, null))!.text();
+    expect(page).toContain("Trio is waiting for GitHub to give its build a Mac.");
+    expect(sentence({ repo_id: 10, full_name: "other/Trio", app: "trio", status: "building", mode: "live", next_check_at: null, last_check_at: null, last_upload_at: null, last_outcome: null, waiting_mac: 0 })).toContain("Trio is building now");
+  });
+});
+
 describe("sent emails", () => {
   it("keeps a copy of each email, lists it, shows it safely, and drops old ones", async () => {
     const { recordSent, pruneSent } = await import("../src/sent");

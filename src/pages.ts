@@ -182,6 +182,7 @@ export interface RepoRow {
   failure_excerpt?: string | null; // the error line from that build's log
   enrolled_at?: number | null;
   last_no_mac?: number | null; // the latest finished build never got a Mac
+  waiting_mac?: number | null; // 1: a build is under way but GitHub hasn't given it a Mac yet
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
@@ -239,6 +240,12 @@ export function cardModel(r: RepoRow, now: number) {
         `Guardian tries again at ${t(p.retryAt, "time")} (attempt ${p.attempt + 1} of ${p.attempts})` +
         (p.giveUpBy ? ` and keeps trying until about ${t(p.giveUpBy, "time")}.` : ".") +
         (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See the last attempt</a>` : "");
+    } else if (r.waiting_mac) {
+      headline = `${app} is waiting for a Mac`;
+      const watch = r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : "";
+      sentence = r.asap_since
+        ? `Guardian is working on the build you asked for, but GitHub hasn't given it a Mac yet. That's GitHub being busy, not a problem with your setup. When a try doesn't get one, Guardian starts the next a few minutes later and keeps going until one does.${watch}`
+        : `${p && p.attempt > 1 ? `Attempt ${p.attempt} of ${p.attempts}` : "Your build"} is waiting for GitHub to give it a Mac. That's GitHub being busy, not a problem with your setup. Once it gets one, a full build takes about 30 to 40 minutes.${watch}`;
     } else if (r.asap_since) {
       headline = `${app} is building now`;
       sentence = `Guardian is working on the build you asked for. Each try waits for GitHub to free up a Mac. When one doesn't get a Mac, Guardian starts the next a few minutes later, through the night.${r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : ""}`;
