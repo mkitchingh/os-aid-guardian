@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { adoptForAsap, Engine, holdForCheck, holidayRetry, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
+import { adoptForAsap, capWait, Engine, holdForCheck, holidayRetry, noMacGap, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
@@ -98,7 +98,7 @@ class FakeGitHub implements Client {
 let now: number;
 let gh: FakeGitHub;
 const engine = () => {
-  const e = new Engine({ now: () => now, client: async () => gh, sleep: async () => {} });
+  const e = new Engine({ now: () => now, client: async () => gh, sleep: async () => {}, random: () => 0.5 }); // the middle of each random range: 10 minutes overnight
   return e;
 };
 function state(mode: "dry" | "live" = "live", over: Partial<RepoState> = {}): RepoState {
@@ -506,7 +506,7 @@ describe("builds the person asked for as soon as possible", () => {
     return s;
   };
 
-  it("asked at night while Guardian waits to retry its own build: that build is tried again now, then every 5 minutes", async () => {
+  it("asked at night while Guardian waits to retry its own build: that build is tried again now, then every 10 minutes or so", async () => {
     now = utc("2026-12-24T04:46:00");
     gh.runs = [run({ id: 880, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:12:00Z" })];
     noMac(880);
@@ -522,7 +522,7 @@ describe("builds the person asked for as soon as possible", () => {
     noMac(880);
     e = engine();
     s = await e.wake(s, "alarm");
-    expect(e.events.find((x) => x.kind === "runner_start")?.detail).toContain("5 minutes");
+    expect(e.events.find((x) => x.kind === "runner_start")?.detail).toContain("about 10 minutes");
   });
 
   it("knows the overnight window: about 10 PM to 7 AM Central, 04:00 to 13:00 UTC", () => {
@@ -584,7 +584,7 @@ describe("builds the person asked for as soon as possible", () => {
     expect(s.lastUploadAt).toBe(utc("2026-12-23T07:40:00"));
   });
 
-  it("tries back to back all night, 5 minutes after each miss, then wraps up with one morning email", async () => {
+  it("tries back to back all night, about 10 minutes after each miss, then wraps up with one morning email", async () => {
     now = utc("2026-12-23T04:00:00");
     let s = await engine().wake(asking(), "alarm");
     let starts = 1;
@@ -598,16 +598,16 @@ describe("builds the person asked for as soon as possible", () => {
         morning = e;
         break;
       }
-      expect(s.nextAt - now).toBe(5 * MINUTE);
+      expect(s.nextAt - now).toBe(10 * MINUTE);
       now = s.nextAt;
       const e2 = engine();
       s = await e2.wake(s, "alarm");
       starts++;
       expect(e2.events.at(-1)?.detail).toBe(`Started try ${starts} tonight.`);
     }
-    // 04:00 to 13:00 UTC with a try every 20 minutes, none starting less than 20 minutes before the end.
-    expect(starts).toBe(27);
-    expect(s.asap).toMatchObject({ tries: 27, tonight: 0, nights: 1, nextAt: utc("2026-12-24T04:00:00") });
+    // 04:00 to 13:00 UTC with a try every 25 minutes, none starting less than 20 minutes before the end.
+    expect(starts).toBe(21);
+    expect(s.asap).toMatchObject({ tries: 21, tonight: 0, nights: 1, nextAt: utc("2026-12-24T04:00:00") });
     expect(now).toBeLessThanOrEqual(utc("2026-12-23T13:00:00"));
     expect(kinds(morning!)).toEqual(["asap_night_over"]);
     expect(s.phase).toBe("idle");
@@ -618,7 +618,7 @@ describe("builds the person asked for as soon as possible", () => {
     expect(planEmail(s, plan.emailed, now).send).toBeNull();
     const mail = renderEmail("asap_morning", s, now);
     expect(mail.subject).toBe("Trio: no Mac last night, trying again tonight");
-    expect(mail.text).toContain("tried your Trio build 27 times overnight");
+    expect(mail.text).toContain("tried your Trio build 21 times overnight");
     expect(mail.text).toContain("tonight, starting around 10 PM US Central");
     expect(mail.text).not.toMatch(/\u2014/);
     // The flag lasts one wake only.
@@ -1287,7 +1287,7 @@ describe("living alongside other helpers", () => {
     expect(s.run?.othersRetry).toBeFalsy();
   });
 
-  it("at night, takes over 10 minutes after someone else's attempt ends and retries every 5 minutes", async () => {
+  it("at night, takes over 10 minutes after someone else's attempt ends and retries about every 10 minutes", async () => {
     now = utc("2027-01-10T05:00:00");
     let s = await engine().wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
     s.run = { ...s.run!, othersRetry: true, firstSeenAt: now };
@@ -1298,7 +1298,7 @@ describe("living alongside other helpers", () => {
     s = await e.wake({ ...s, nextAt: now }, "alarm");
     expect(kinds(e)).toContain("took_over");
     expect(s.phase).toBe("retry_wait");
-    expect(s.nextAt).toBe(now + 5 * MINUTE);
+    expect(s.nextAt).toBe(now + 10 * MINUTE);
   });
 
   it("takes over the retries when someone else stops and the app expires soon", async () => {
@@ -1484,6 +1484,45 @@ describe("a person's own build that Guardian kept restarting", () => {
     gh.jobs.set(901, [job({ id: 9010, conclusion: "success" })]);
     const s = await engine().wake(state("live", { phase: "following", lastUploadAt: now - 50 * DAY, nextAt: now, run: { id: 901, url: "https://gh/runs/901", startedBy: "fork", retries: 0, firstSeenAt: now - 10 * MINUTE } }), "alarm");
     expect(s.justBuilt).toBeUndefined();
+  });
+});
+
+describe("not hammering GitHub", () => {
+  it("waits a random 8 to 12 minutes overnight and 15 to 25 minutes in the day of a holiday window", () => {
+    const night = utc("2027-01-10T06:00:00");
+    expect(noMacGap(night, () => 0)).toBe(8 * MINUTE);
+    expect(noMacGap(night, () => 0.999999)).toBeLessThanOrEqual(12 * MINUTE);
+    const holidayDay = utc("2026-12-24T18:00:00");
+    expect(noMacGap(holidayDay, () => 0)).toBe(15 * MINUTE);
+    expect(noMacGap(holidayDay, () => 0.999999)).toBeLessThanOrEqual(25 * MINUTE);
+    expect(noMacGap(utc("2026-12-25T06:00:00"), () => 0)).toBe(8 * MINUTE); // holiday night is regular night pace
+  });
+
+  it("restarts one repo at most 60 times in any 24 hours", () => {
+    const t = utc("2027-01-10T06:00:00");
+    const s = state("live", { restarts: Array.from({ length: 60 }, (_, i) => t - 23 * HOUR + i * MINUTE) });
+    expect(capWait(s, t)).toBe(t - 23 * HOUR + DAY);
+    s.restarts = s.restarts!.slice(1);
+    expect(capWait(s, t)).toBeNull();
+    expect(capWait(state("live", { restarts: [t - 25 * HOUR] }), t)).toBeNull();
+  });
+
+  it("holds a retry back once the cap is reached, and says so once", async () => {
+    now = utc("2027-01-10T06:00:00");
+    let s = await engine().wake(state("live", { lastUploadAt: now - 80 * DAY, nextAt: now }), "alarm");
+    s.restarts = Array.from({ length: 60 }, (_, i) => now - 2 * HOUR + i * MINUTE);
+    now += 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure", run_attempt: 1 });
+    gh.jobs.set(500, [job({ conclusion: "cancelled", runner_name: null, steps: [] })]);
+    s = await engine().wake(s, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    now = s.nextAt;
+    const before = gh.mutations().length;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations().length).toBe(before);
+    expect(kinds(e)).toContain("daily_cap");
+    expect(s.nextAt).toBe(utc("2027-01-10T06:00:00") - 2 * HOUR + DAY);
   });
 });
 
@@ -1700,7 +1739,7 @@ describe("an app about to expire", () => {
     gh.jobs.set(gh.runs[0]!.id, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
   }
 
-  it("overnight, tries again every 5 minutes instead of following the ladder, without anyone asking", async () => {
+  it("overnight, tries again about every 10 minutes instead of following the ladder, without anyone asking", async () => {
     now = utc("2026-12-24T05:00:00");
     gh.runs = [run({ id: 895, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:40:00Z" })];
     failNoRunner();
@@ -1708,15 +1747,15 @@ describe("an app about to expire", () => {
     const e = engine();
     const s = await e.wake(s0, "alarm");
     expect(s.phase).toBe("retry_wait");
-    expect(s.run?.retryAt).toBe(now + 5 * MINUTE);
-    expect(e.events.find((x) => x.kind === "runner_start")?.detail).toContain("5 minutes, all night");
+    expect(s.run?.retryAt).toBe(now + 10 * MINUTE);
+    expect(e.events.find((x) => x.kind === "runner_start")?.detail).toContain("about 10 minutes, all night");
     expect(progressOf(s, now)).toBeNull();
     // Every build gets it overnight, even one for an app with plenty of time left.
     const e2 = engine();
     gh.runs = [run({ id: 896, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:40:00Z" })];
     failNoRunner();
     const s2 = await e2.wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 896, url: "https://gh/runs/896", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
-    expect(s2.run?.retryAt).toBe(now + 5 * MINUTE);
+    expect(s2.run?.retryAt).toBe(now + 10 * MINUTE);
     // In the day the ladder stays.
     now = utc("2026-12-27T16:00:00");
     gh.runs = [run({ id: 899, status: "completed", conclusion: "failure", created_at: "2026-12-27T15:40:00Z" })];
@@ -1731,7 +1770,7 @@ describe("an app about to expire", () => {
       gh.runs = [run({ id, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:40:00Z" })];
       failNoRunner();
       const s = await engine().wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id, url: `https://gh/runs/${id}`, startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE, ...extra } }), "alarm");
-      expect(s.run?.retryAt).toBe(now + 5 * MINUTE);
+      expect(s.run?.retryAt).toBe(now + 10 * MINUTE);
     }
   });
 

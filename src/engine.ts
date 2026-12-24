@@ -19,7 +19,7 @@ import {
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
 import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts, type Failure } from "./failure";
-import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, inAllDayWindow, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes, type WeeklyTime } from "./time";
+import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, inAllDayWindow, inRegularNight, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
 export type Phase = "idle" | "following" | "retry_wait" | "attention";
@@ -74,6 +74,7 @@ export interface JustBuilt {
 
 export interface RepoState {
   notFork?: boolean; // a copy, not a fork: GitHub can't compare it with upstream
+  restarts?: number[]; // when Guardian restarted or started a no-Mac build in the last 24 hours (for the daily cap)
   repoId: number;
   fullName: string;
   installationId: number;
@@ -127,13 +128,33 @@ export interface Asap {
 
 // Builds a person asks for: the next try after a no-Mac result, and how many
 // nights to keep going before asking them.
-export const ASAP_RETRY_MIN = 5;
+// How long Guardian waits before restarting a build that got no Mac, in the
+// overnight window. A random wait in a range, so restarts across many repos
+// don't all land at the same moment and don't look like a bot hammering GitHub.
+export const NIGHT_GAP_MIN: [number, number] = [8, 12];
+// Daytime inside an all-day holiday window: slower still.
+export const HOLIDAY_DAY_GAP_MIN: [number, number] = [15, 25];
+// At most this many restarts Guardian makes for one repo in any 24 hours.
+export const DAILY_RESTART_CAP = 60;
+
+export function noMacGap(now: number, rand: () => number = Math.random): number {
+  const [lo, hi] = inRegularNight(now) ? NIGHT_GAP_MIN : HOLIDAY_DAY_GAP_MIN;
+  return Math.round((lo + (hi - lo) * rand()) * MINUTE);
+}
+
+// When the repo may be restarted again under the daily cap, or null if now is fine.
+export function capWait(s: RepoState, now: number): number | null {
+  const recent = (s.restarts ?? []).filter((t) => t > now - DAY);
+  s.restarts = recent;
+  if (recent.length < DAILY_RESTART_CAP) return null;
+  return recent[recent.length - DAILY_RESTART_CAP]! + DAY;
+}
 export const ASAP_MAX_NIGHTS = 14;
 // GitHub gives up on a run that gets no Mac after about 15 minutes. A try that
 // can't finish before the window ends waits for the next night.
 const ASAP_TRY_LENGTH = 20 * MINUTE;
 // A try that gets no Mac is cancelled by GitHub within about 15 minutes. Looking
-// every 5 minutes starts the next one sooner, so a night holds more tries.
+// every few minutes starts the next one sooner, so a night holds more tries.
 const ASAP_FOLLOW_EVERY = 5 * MINUTE;
 
 export interface GuardianEvent {
@@ -164,6 +185,7 @@ export interface Deps {
   now(): number;
   client(installationId: number): Promise<Client>;
   sleep(ms: number): Promise<void>;
+  random?(): number; // for the random wait between restarts; tests fix it
   macOdds?(): Promise<MacOdds | null>; // how often each hour gets a Mac, learned across all repos
 }
 
@@ -179,6 +201,25 @@ export class Engine {
   events: GuardianEvent[] = [];
 
   constructor(private deps: Deps) {}
+
+  private gap(now: number): number {
+    return noMacGap(now, this.deps.random ?? Math.random);
+  }
+
+  // Holds a restart back when this repo already had the daily cap of restarts.
+  // Returns true when it was held, after setting when to look again.
+  private capped(s: RepoState, now: number, hold: (at: number) => void): boolean {
+    const at = capWait(s, now);
+    if (at === null) {
+      s.restarts!.push(now);
+      return false;
+    }
+    hold(at);
+    s.nextAt = at;
+    if (s.lastOutcome !== "daily_cap") this.log("daily_cap", `Guardian already restarted this build ${DAILY_RESTART_CAP} times in the last 24 hours, so it waits until ${new Date(at).toISOString()} before trying again, to stay well clear of GitHub's limits.`);
+    s.lastOutcome = "daily_cap";
+    return true;
+  }
 
   private log(kind: string, detail: string, runUrl?: string) {
     this.events.push({ kind, detail, runUrl });
@@ -319,6 +360,7 @@ export class Engine {
       a.nextAt = nextNightStart(now);
       return this.settle(s);
     }
+    if (this.capped(s, now, (at) => { a.nextAt = at; })) return;
     if (a.tonight === 0 && a.tries > 0) this.log("asap_night", `Starting tonight's tries for the build you asked for (night ${a.nights + 1}).`);
     a.tries += 1;
     a.tonight += 1;
@@ -334,11 +376,12 @@ export class Engine {
   private asapNoMac(s: RepoState, tracked: TrackedRun, runUrl: string) {
     const now = this.deps.now();
     const a = s.asap!;
-    if (inNight(now) && now + ASAP_RETRY_MIN * MINUTE + ASAP_TRY_LENGTH <= nightEnd(now)) {
-      tracked.retryAt = now + ASAP_RETRY_MIN * MINUTE;
+    const gap = this.gap(now);
+    if (inNight(now) && now + gap + ASAP_TRY_LENGTH <= nightEnd(now)) {
+      tracked.retryAt = now + gap;
       s.phase = "retry_wait";
       s.nextAt = tracked.retryAt;
-      this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in ${ASAP_RETRY_MIN} minutes.`, runUrl);
+      this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in about ${Math.round(gap / MINUTE)} minutes.`, runUrl);
       return;
     }
     s.run = undefined;
@@ -673,7 +716,7 @@ export class Engine {
           if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
           if (tracked.asap && s.asap) {
             // Nobody is restarting it any more: Guardian carries on with the build the person asked for.
-            s.asap.nextAt = inNight(now) ? now + ASAP_RETRY_MIN * MINUTE : nextNightStart(now);
+            s.asap.nextAt = inNight(now) ? now + this.gap(now) : nextNightStart(now);
             s.phase = "idle";
             this.log("asap_resumed", "Someone else stopped restarting this build. Guardian carries on with the build you asked for.", run.html_url);
             return this.settle(s);
@@ -694,10 +737,11 @@ export class Engine {
         }
         if (nightRush(s, tracked, now)) {
           if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
-          tracked.retryAt = now + ASAP_RETRY_MIN * MINUTE;
+          const gap = this.gap(now);
+          tracked.retryAt = now + gap;
           s.phase = "retry_wait";
           s.nextAt = tracked.retryAt;
-          this.log("runner_start", `GitHub didn't give the build a Mac. Guardian tries again in ${ASAP_RETRY_MIN} minutes, all night.`, run.html_url);
+          this.log("runner_start", `GitHub didn't give the build a Mac. Guardian tries again in about ${Math.round(gap / MINUTE)} minutes, all night.`, run.html_url);
           return;
         }
         const delays = retryDelays(s, tracked, now);
@@ -729,7 +773,7 @@ export class Engine {
         s.phase = "idle";
         s.lastOutcome = "not_due";
         this.log("run_cancelled", "The build was cancelled on GitHub, so Guardian stopped following it.", run.html_url);
-        if (tracked.asap && s.asap) s.asap.nextAt = inNight(now) ? now + ASAP_RETRY_MIN * MINUTE : nextNightStart(now);
+        if (tracked.asap && s.asap) s.asap.nextAt = inNight(now) ? now + this.gap(now) : nextNightStart(now);
         return this.settle(s);
       }
       case "failed": {
@@ -1078,6 +1122,7 @@ export class Engine {
       this.log("restarted_by_someone_else", "Someone else already started this build again, so Guardian is only watching it.", tracked.url);
       return;
     }
+    if (this.capped(s, now, (at) => { tracked.retryAt = at; s.phase = "retry_wait"; })) return;
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
     if (wf.state !== "active") {
       await gh.enableWorkflow(s.fullName, wf.id);
@@ -1280,7 +1325,7 @@ export function requestAsap(s: RepoState, now: number): boolean {
 
 // Every build Guardian follows gets the overnight pace of Build as soon as
 // possible: during the overnight window, when a try gets no Mac, the next
-// starts 5 minutes later instead of following the slower ladder. Overnight,
+// starts 8 to 12 minutes later instead of following the slower ladder. Overnight,
 // US time, is when GitHub most often has a Mac free.
 export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean }, now: number): boolean {
   return !r.asap && !r.othersRetry && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now);

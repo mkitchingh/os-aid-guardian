@@ -81,7 +81,11 @@ function allDay(t: number): [number, number] | undefined {
 }
 
 export function inNight(t: number): boolean {
-  if (allDay(t)) return true;
+  return Boolean(allDay(t)) || inRegularNight(t);
+}
+
+// The usual overnight hours only, without the all-day holiday windows.
+export function inRegularNight(t: number): boolean {
   const h = new Date(t).getUTCHours();
   return h >= NIGHT_START_UTC && h < NIGHT_END_UTC;
 }
