@@ -31,7 +31,8 @@ describe("Build as soon as possible", () => {
     const html = await appsPage("a", [base as never], null, now, { selfService: true }).text();
     expect(html).toContain('action="/apps/1/build"');
     expect(html).toContain("Build as soon as possible");
-    expect(html).toContain("from about 10 PM to 7 AM Central");
+    expect(html).toContain("least busy overnight US time, so that's when Guardian tries hardest");
+    expect(html).not.toMatch(/Central/);
     expect(html).not.toContain("datetime-local");
     expect(html).not.toContain("Schedule a build");
     expect(html).not.toContain("\u2014");
