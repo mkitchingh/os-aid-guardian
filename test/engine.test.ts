@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, holdForCheck, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
+import { adoptForAsap, Engine, holdForCheck, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
@@ -505,6 +505,25 @@ describe("builds the person asked for as soon as possible", () => {
     requestAsap(s, now);
     return s;
   };
+
+  it("asked at night while Guardian waits to retry its own build: that build is tried again now, then every 5 minutes", async () => {
+    now = utc("2026-12-24T04:46:00");
+    gh.runs = [run({ id: 880, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:12:00Z" })];
+    noMac(880);
+    const s0 = state("live", { lastUploadAt: NOT_BUILT, phase: "retry_wait", nextAt: now + 26 * MINUTE, run: { id: 880, url: "https://gh/runs/880", startedBy: "guardian", retries: 1, firstSeenAt: now - 34 * MINUTE, retryAt: now + 26 * MINUTE } });
+    requestAsap(s0, now);
+    adoptForAsap(s0, now);
+    expect(s0.run?.asap).toBe(true);
+    expect(s0.nextAt).toBe(now);
+    let e = engine();
+    let s = await e.wake(s0, "alarm");
+    expect(gh.mutations()).toContain("rerun 880");
+    now += 20 * MINUTE;
+    noMac(880);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(e.events.find((x) => x.kind === "runner_start")?.detail).toContain("5 minutes");
+  });
 
   it("knows the overnight window: about 10 PM to 7 AM Central, 04:00 to 13:00 UTC", () => {
     expect(inNight(utc("2026-12-23T03:59:00"))).toBe(false);
@@ -1453,6 +1472,40 @@ describe("a run deleted on GitHub", () => {
     expect(kinds(e)).toContain("run_gone");
     expect(s.run).toBeUndefined();
     expect(s.phase).toBe("idle");
+  });
+});
+
+describe("a build cancelled on GitHub", () => {
+  it("isn't reported as a failure on the first look", async () => {
+    now = utc("2026-12-24T04:10:00");
+    gh.runs = [run({ id: 890, status: "completed", conclusion: "cancelled", created_at: "2026-12-24T03:00:00Z" })];
+    gh.jobs.set(890, [job({ id: 8900, name: "Build", conclusion: "cancelled", steps: [{ name: "Install Project Dependencies", conclusion: "cancelled" }] })]);
+    const e = engine();
+    const s = await e.firstLook(state("live", { lastUploadAt: now - 20 * DAY }));
+    expect(s.phase).not.toBe("attention");
+    expect(kinds(e)).toContain("first_look_cancelled");
+    expect(kinds(e)).not.toContain("build_failed");
+  });
+
+  it("clears a failure older rules recorded for a cancelled build", async () => {
+    now = utc("2026-12-24T04:10:00");
+    gh.runs = [run({ id: 891, status: "completed", conclusion: "cancelled", created_at: "2026-12-24T03:00:00Z" })];
+    gh.jobs.set(891, [job({ id: 8910, name: "Build", conclusion: "cancelled", steps: [{ name: "Install Project Dependencies", conclusion: "cancelled" }] })]);
+    const s = await engine().fillCause(state("live", { phase: "attention", lastOutcome: "build_failed", lastUploadAt: now - 20 * DAY, uploadReread: UPLOAD_RULES, failure: { job: "Build", step: "Install Project Dependencies", cause: "The build was cancelled", fix: [], excerpt: null, runUrl: "https://gh/runs/891" } }));
+    expect(s.phase).toBe("idle");
+    expect(s.failure).toBeUndefined();
+  });
+
+  it("stops following Guardian's own build that someone cancelled, without retrying it", async () => {
+    now = utc("2026-12-24T04:10:00");
+    gh.runs = [run({ id: 892, status: "completed", conclusion: "cancelled", created_at: "2026-12-24T03:40:00Z" })];
+    gh.jobs.set(892, [job({ id: 8920, name: "Build", conclusion: "cancelled", steps: [{ name: "Fastlane Build & Archive", conclusion: "cancelled" }] })]);
+    const e = engine();
+    const s = await e.wake(state("live", { phase: "following", lastUploadAt: now - 20 * DAY, nextAt: now, run: { id: 892, url: "https://gh/runs/892", startedBy: "guardian", retries: 0, firstSeenAt: now - 30 * MINUTE } }), "alarm");
+    expect(s.run).toBeUndefined();
+    expect(s.phase).toBe("idle");
+    expect(gh.mutations()).toEqual([]);
+    expect(kinds(e)).toContain("run_cancelled");
   });
 });
 

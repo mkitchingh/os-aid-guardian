@@ -6,6 +6,7 @@ export type RunVerdict =
   | "built" // the build job succeeded, so the TestFlight upload step ran
   | "nothing_due" // a scheduled run cancelled itself because nothing needed building
   | "runner_start" // no runner was ever assigned; safe to rerun
+  | "cancelled" // stopped on GitHub (by a person, or by a newer run) with nothing failing: not a problem to fix
   | "failed"; // anything else: needs a person
 
 const FAILED = new Set(["failure", "cancelled", "timed_out"]);
@@ -54,9 +55,12 @@ export function classifyRun(run: Run, jobs: Job[], buildJob: string): RunVerdict
   if (run.conclusion === "success") return build?.conclusion === "success" ? "built" : "nothing_due";
   const failed = jobs.filter((j) => FAILED.has(j.conclusion ?? "") && !isHelperJob(j));
   if (failed.length > 0 && failed.every(neverStarted)) return "runner_start";
-  if (run.conclusion === "cancelled" && run.event === "schedule" && (!build || build.conclusion === "skipped")) {
-    return "nothing_due";
+  if (run.conclusion === "cancelled" && (!build || build.conclusion === "skipped")) {
+    // The fork's own "nothing to build" cancel, or a run stopped before it built anything.
+    if (run.event === "schedule" || jobs.some((j) => /nothing to build/i.test(j.name))) return "nothing_due";
   }
+  // Cancelled, and no job failed on its own: someone (or a newer run) stopped it.
+  if (run.conclusion === "cancelled" && failed.every((j) => j.conclusion === "cancelled")) return "cancelled";
   return "failed";
 }
 
