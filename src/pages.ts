@@ -449,11 +449,11 @@ ${emails.length || pending.length ? `<form method="post" action="/apps/alerts/re
 function buildBlock(r: RepoRow): string {
   if (r.asap_since) {
     return `<details class="sched" open><summary>Build as soon as possible</summary>
-<p class="hint" style="margin-top:8px">Guardian is on it. It tries hardest overnight US time, from about 10 PM to 7 AM Central, starting one try after another. If the build doesn't land by morning, you'll get an email and Guardian keeps going the next night. You don't need to do anything.</p>
+<p class="hint" style="margin-top:8px">Guardian is on it. It tries hardest overnight US time, starting one try after another. If the build doesn't land by morning, you'll get an email and Guardian keeps going the next night. You don't need to do anything.</p>
 <form method="post" action="/apps/${r.repo_id}/stop" data-busy="Stopping..." class="f"><button>Stop trying</button></form></details>`;
   }
   return `<details class="sched"><summary>Need a build?</summary>
-<p class="hint" style="margin-top:8px">Press the button and Guardian takes it from there. GitHub's Macs are least busy overnight US time, so Guardian tries hardest from about 10 PM to 7 AM Central, one try after another. If the build doesn't land by morning, you'll get an email and Guardian tries again the next night, until it does.</p>
+<p class="hint" style="margin-top:8px">Press the button and Guardian takes it from there. GitHub's Macs are least busy overnight US time, so that's when Guardian tries hardest, one try after another. If the build doesn't land by morning, you'll get an email and Guardian tries again the next night, until it does.</p>
 <form method="post" action="/apps/${r.repo_id}/build" data-busy="Starting..." class="f"><button class="primary">Build as soon as possible</button></form></details>`;
 }
 
