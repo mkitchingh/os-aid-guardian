@@ -223,15 +223,20 @@ export async function shareAlertAddress(db: D1Database, repoId: number, installa
   if (!before || before.notify_email || before.notify_pending) return false;
   const other = await db
     .prepare(
-      `SELECT notify_email FROM repos
-       WHERE installation_id = ?1 AND repo_id != ?2 AND status != 'removed' AND notify_email IS NOT NULL
-       ORDER BY updated_at DESC LIMIT 1`,
+      `SELECT notify_email, notify_pending FROM repos
+       WHERE installation_id = ?1 AND repo_id != ?2 AND status != 'removed' AND (notify_email IS NOT NULL OR notify_pending IS NOT NULL)
+       ORDER BY notify_email IS NULL, updated_at DESC LIMIT 1`,
     )
     .bind(installationId, repoId)
-    .first<{ notify_email: string }>();
+    .first<{ notify_email: string | null; notify_pending: string | null }>();
   if (!other) return false;
-  await db.prepare("UPDATE repos SET notify_email = ?2 WHERE repo_id = ?1 AND notify_email IS NULL AND notify_pending IS NULL").bind(repoId, other.notify_email).run();
-  return true;
+  if (other.notify_email) {
+    await db.prepare("UPDATE repos SET notify_email = ?2 WHERE repo_id = ?1 AND notify_email IS NULL AND notify_pending IS NULL").bind(repoId, other.notify_email).run();
+    return true;
+  }
+  // Still waiting for its Cloudflare link: this repo waits for the same one.
+  await db.prepare("UPDATE repos SET notify_pending = ?2 WHERE repo_id = ?1 AND notify_email IS NULL AND notify_pending IS NULL").bind(repoId, other.notify_pending).run();
+  return false;
 }
 
 // The same, for every repo at once: a repo that signed up before its sibling's

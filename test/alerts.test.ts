@@ -51,8 +51,9 @@ describe("alert addresses", () => {
   beforeEach(() => {
     db = makeD1();
     cf = fakeCf();
+    // Repos 1 and 2 are one person's (one GitHub installation); repo 3 is someone else's.
     for (const id of [1, 2, 3]) {
-      db.raw.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (?, ?, 1, 'trio', 'protected', 'dry', 0)").run(id, `u/r${id}`);
+      db.raw.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (?, ?, ?, 'trio', 'protected', 'dry', 0)").run(id, `u/r${id}`, id === 3 ? 2 : 1);
     }
   });
 
@@ -74,6 +75,21 @@ describe("alert addresses", () => {
     expect(await promoteVerified(db, c, [], cf.fetcher)).toBe(1);
     expect(row(1)).toEqual({ notify_email: "mom@example.com", notify_pending: null });
     expect(row(2)).toEqual({ notify_email: "mom@example.com", notify_pending: null });
+  });
+
+  it("gives the address to the person's other repos too, even one that wasn't on the page", async () => {
+    await requestAlertAddress(db, c, [1], "kid@example.com", cf.fetcher);
+    expect(row(2).notify_pending).toBe("kid@example.com");
+    expect(row(3).notify_pending).toBeNull();
+  });
+
+  it("a repo that signs up while the person's address still waits for its link waits for the same one", async () => {
+    const { shareAlertAddress } = await import("../src/enroll");
+    db.raw.prepare("UPDATE repos SET notify_pending = 'kid@example.com' WHERE repo_id = 1").run();
+    expect(await shareAlertAddress(db, 2, 1)).toBe(false);
+    expect(row(2).notify_pending).toBe("kid@example.com");
+    expect(await shareAlertAddress(db, 3, 2)).toBe(false);
+    expect(row(3).notify_pending).toBeNull();
   });
 
   it("uses an address straight away when Cloudflare already verified it", async () => {
