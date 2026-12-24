@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1-shim";
 import { APPS } from "../src/apps";
-import { initialState, type RepoState } from "../src/engine";
+import { initialState, type RepoState } from "../src/state";
 import { freshForCheck } from "../src/check";
 
 vi.mock("cloudflare:workers", () => ({

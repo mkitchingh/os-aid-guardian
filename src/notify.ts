@@ -1,9 +1,10 @@
 import { wordsIn } from "./words";
 import { appByKey } from "./apps";
 import { ERRORS_PAGE } from "./failure";
-import type { GuardianEvent, RepoState } from "./engine";
+import type { GuardianEvent, RepoState } from "./state";
 import { DAY } from "./time";
 import { expiryWords } from "./decide";
+import { HEALTHY } from "./outcomes";
 
 // Alert emails. One email per problem, never a reminder for the same one,
 // except that an expiring app gets a second note when it gets closer.
@@ -12,8 +13,6 @@ import { expiryWords } from "./decide";
 
 export const SITE = "https://guardian.mkitchin.com";
 export const FROM = { email: "guardian@notify.mkitchin.com", name: "OS-AID Guardian" };
-
-const HEALTHY = new Set(["not_due", "built", "building", "would_dispatch", "enrolled"]);
 
 // How long a note about something that just happened stays worth sending.
 export const STALE_NOTE = 12 * 60 * 60_000;

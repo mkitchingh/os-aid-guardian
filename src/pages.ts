@@ -1,7 +1,8 @@
 import { WORDS } from "./words";
 import { ICON_LINKS } from "./icons";
 import { appByKey } from "./apps";
-import { BUILD_ON_CHECK, type Progress } from "./engine";
+import { BUILD_ON_CHECK } from "./outcomes";
+import type { Progress } from "./rules";
 import { DAY } from "./time";
 
 // Public and signed-in pages, in the look of the approved mockup. Server
