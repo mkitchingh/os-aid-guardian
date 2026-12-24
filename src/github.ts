@@ -59,6 +59,7 @@ export interface Job {
   runner_name: string | null;
   labels: string[];
   started_at?: string | null;
+  completed_at?: string | null;
   steps?: { name: string; conclusion: string | null }[];
 }
 

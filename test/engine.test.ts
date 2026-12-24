@@ -262,7 +262,7 @@ describe("weekly check", () => {
   it("learns the last upload date from history on its first check", async () => {
     now = utc("2026-12-20T08:43:00");
     gh.runs = [run({ id: 40, created_at: "2026-12-13T16:32:00Z", updated_at: "2026-12-14T00:54:00Z" })];
-    gh.jobs.set(40, [job()]);
+    gh.jobs.set(40, [job({ completed_at: "2026-12-14T00:54:00Z" })]);
     const e = engine();
     const s = await e.wake(state("live", { nextAt: now }), "alarm");
     expect(s.lastUploadAt).toBe(utc("2026-12-14T00:54:00"));
@@ -1335,7 +1335,41 @@ describe("finding the last build that reached TestFlight", () => {
   });
 });
 
+describe("when a build reached TestFlight", () => {
+  it("goes by the build job's finish, not the run's updated_at, which GitHub changes months later", async () => {
+    now = utc("2026-12-23T20:00:00");
+    // Built on Aug 30; GitHub touched the run on Dec 21.
+    gh.runs = [run({ id: 860, status: "completed", conclusion: "success", created_at: "2026-08-30T11:00:00Z", updated_at: "2026-12-21T21:12:00Z" })];
+    gh.jobs.set(860, [job({ id: 8600, conclusion: "success", completed_at: "2026-08-30T11:40:00Z" })]);
+    const e = engine();
+    const s = await e.lookNow(state("live", { lastUploadAt: utc("2026-10-13T22:02:00"), nextAt: now + DAY }));
+    expect(s.lastUploadAt).toBe(utc("2026-10-13T22:02:00"));
+    gh.runs = [run({ id: 862, status: "completed", conclusion: "success", created_at: "2026-10-01T11:00:00Z", updated_at: "2026-12-21T21:12:00Z" })];
+    gh.jobs.set(862, [job({ id: 8620, conclusion: "success", completed_at: "2026-10-01T11:40:00Z" })]);
+    const fresh = await engine().lookNow(state("live", { lastUploadAt: null, nextAt: now + DAY }));
+    expect(fresh.lastUploadAt).toBe(utc("2026-10-01T11:40:00"));
+  });
+
+  it("without the job's finish, doesn't trust an updated_at long after the start", async () => {
+    now = utc("2026-12-23T20:00:00");
+    gh.runs = [run({ id: 861, status: "completed", conclusion: "success", created_at: "2026-06-26T05:31:00Z", updated_at: "2026-12-07T01:25:00Z" })];
+    gh.jobs.set(861, [job({ id: 8610, conclusion: "success" })]);
+    const s = await engine().lookNow(state("live", { lastUploadAt: utc("2026-09-24T06:35:00"), nextAt: now + DAY }));
+    expect(s.lastUploadAt).toBe(utc("2026-09-24T06:35:00"));
+  });
+});
+
 describe("looking again for the last upload, once", () => {
+  it("corrects a date that older rules set too late", async () => {
+    now = utc("2026-12-23T20:00:00");
+    gh.runs = [run({ id: 862, status: "completed", conclusion: "success", created_at: "2026-10-13T21:20:00Z", updated_at: "2026-12-21T21:12:00Z" })];
+    gh.jobs.set(862, [job({ id: 8620, conclusion: "success", completed_at: "2026-10-13T22:02:00Z" })]);
+    const e = engine();
+    const s = await e.fillCause(state("live", { lastUploadAt: utc("2026-12-21T21:12:00"), nextAt: now + DAY }));
+    expect(s.lastUploadAt).toBe(utc("2026-10-13T22:02:00"));
+    expect(e.events[0]?.detail).toContain("Corrected");
+  });
+
   it("finds a build the old rules missed, clears the expiry problem, and doesn't look again", async () => {
     now = utc("2026-12-23T20:00:00");
     gh.runs = [run({ id: 903, status: "completed", conclusion: "success", event: "schedule", created_at: "2026-12-20T10:00:00Z", updated_at: "2026-12-20T10:02:00Z" })];
