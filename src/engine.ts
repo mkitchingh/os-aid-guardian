@@ -936,9 +936,12 @@ export class Engine {
       const repo = await gh.getRepo(s.fullName);
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       const since = Date.parse(older.created_at);
-      const runs = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).filter(
-        (r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since,
-      );
+      // Any branch counts: a build the person started elsewhere still reached TestFlight.
+      const listed = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).concat(wf.id !== undefined && gh.listSuccessfulRuns ? await gh.listSuccessfulRuns(s.fullName, wf.id, 20) : []);
+      const runs = [...new Map(listed.map((r) => [r.id, r])).values()]
+        .filter((r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since)
+        .sort((a, b) => Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at))
+        .slice(0, UPLOAD_MAX_CHECKS);
       for (const r of runs) {
         if (classifyRun(r, await gh.listJobs(s.fullName, r.id), app.buildJob) !== "built") continue;
         const at = Date.parse(r.updated_at ?? r.created_at);

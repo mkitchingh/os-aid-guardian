@@ -269,10 +269,17 @@ export class RepoClient {
     } catch (e) {
       if (!(e instanceof GitHubError) || e.status !== 404) throw e;
     }
-    const org = await this.get<{ variables: { name: string; value: string }[] }>(
-      `/repos/${full}/actions/organization-variables?per_page=30`,
-    );
-    return org.variables.find((v) => v.name === name)?.value ?? null;
+    // A repo under a personal account has no organization variables, and
+    // GitHub answers 404 or 403 for the list: that means not set.
+    try {
+      const org = await this.get<{ variables: { name: string; value: string }[] }>(
+        `/repos/${full}/actions/organization-variables?per_page=30`,
+      );
+      return org.variables.find((v) => v.name === name)?.value ?? null;
+    } catch (e) {
+      if (e instanceof GitHubError && (e.status === 404 || e.status === 403)) return null;
+      throw e;
+    }
   }
 
   // Number of upstream commits the fork does not have yet.
