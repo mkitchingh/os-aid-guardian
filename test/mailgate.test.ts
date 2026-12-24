@@ -12,7 +12,7 @@ describe("which addresses an email can go to", () => {
   });
 
   it("holds back an address verified a minute ago, and wakes when it has settled", () => {
-    // What happened to vincentkoeter: emailed about a minute after verifying, and refused.
+    // What happened to one person: emailed about a minute after verifying, and refused.
     const at = now - 1 * MIN;
     const g = gate(["v@me.com"], verified([["v@me.com", at]]), {}, "k", now);
     expect(g.ready).toEqual([]);
