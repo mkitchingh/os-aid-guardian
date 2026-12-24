@@ -29,7 +29,6 @@ import {
 import type { Client, Deps, GuardianEvent, Phase, RepoState, TrackedRun } from "./state";
 import { DAY, FORK_RUN_GRACE, HOUR, inNight, inRegularNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd } from "./time";
 
-// the owner can be told what Guardian did.
 // The app's own explanation is often an error line far above the end of the log
 // (Trio 1.1.0 checks the App Group, then runs a certificate check that ends the log).
 // Error lines from the whole log come first, then the last part of the log.
@@ -52,6 +51,7 @@ const UPLOAD_LOOKBACK = 100 * DAY;
 const UPLOAD_MAX_CHECKS = 15;
 // Bump when the way the last upload is found changes, so every repo is looked at again.
 export const UPLOAD_RULES = 4;
+// A build queued or running longer than this is reported as stuck.
 export const STUCK_AFTER = 10 * HOUR;
 // How long Guardian waits for someone else's next attempt on a run they've
 // been restarting, once the last attempt has finished.
@@ -1030,7 +1030,8 @@ export class Engine {
     else this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
 
-  // A build that never got a Mac, for the same learning. Not shown as an event.
+  // A build that never got a Mac, for learning which hours have Macs free (see
+  // recordRunnerWait). Not shown as an event.
   private recordRunnerMiss(run: Run) {
     const queued = Date.parse(run.run_started_at ?? run.created_at);
     if (!Number.isFinite(queued)) return;
