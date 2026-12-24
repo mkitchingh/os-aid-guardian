@@ -167,7 +167,7 @@ export const FOLLOW_EVERY = 15 * MINUTE;
 const UPLOAD_LOOKBACK = 100 * DAY;
 const UPLOAD_MAX_CHECKS = 15;
 // Bump when the way the last upload is found changes, so every repo is looked at again.
-export const UPLOAD_RULES = 3;
+export const UPLOAD_RULES = 4;
 export const STUCK_AFTER = 10 * HOUR;
 
 export class Engine {
@@ -483,10 +483,19 @@ export class Engine {
     for (const r of runs) if (r.status === "completed" && r.conclusion === "success") seen.set(r.id, r);
     let listedAll = false;
     if (workflowId !== undefined && gh.listSuccessfulRuns) {
-      const listed = await gh.listSuccessfulRuns(s.fullName, workflowId, 50);
-      for (const r of listed) seen.set(r.id, r);
-      // Every successful run in the window was listed: fewer than a page, or the page reaches past it.
-      listedAll = listed.length < 50 || listed.some((r) => now - runStartedAt(r) >= UPLOAD_LOOKBACK);
+      const ids = [workflowId];
+      for (const file of app.otherBuildWorkflows ?? []) {
+        // Most forks don't have it: GitHub answers 404.
+        const other = await gh.getWorkflow(s.fullName, file).catch(() => null);
+        if (other && !ids.includes(other.id)) ids.push(other.id);
+      }
+      listedAll = true;
+      for (const id of ids) {
+        const listed = await gh.listSuccessfulRuns(s.fullName, id, 50);
+        for (const r of listed) seen.set(r.id, r);
+        // Every successful run in the window was listed: fewer than a page, or the page reaches past it.
+        if (!(listed.length < 50 || listed.some((r) => now - runStartedAt(r) >= UPLOAD_LOOKBACK))) listedAll = false;
+      }
     }
     // A build that started before the known one can't be newer (a few hours'
     // slack for a long build).
