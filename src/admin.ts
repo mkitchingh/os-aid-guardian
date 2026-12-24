@@ -33,6 +33,7 @@ interface RepoRow {
   failure_fix?: string | null;
   failure_excerpt?: string | null;
   token_no_workflow?: number | null;
+  waiting_mac?: number | null;
 }
 
 interface EventRow {
@@ -81,7 +82,7 @@ export function sentence(r: RepoRow): string {
   const upload = r.last_upload_at ? `Last TestFlight build ${fmt(r.last_upload_at)}.` : "Last TestFlight build not known yet.";
   switch (r.status) {
     case "building":
-      return `${app} is building now and Guardian is watching it. ${upload}`;
+      return r.waiting_mac ? `${app} is waiting for GitHub to give its build a Mac. ${upload}` : `${app} is building now and Guardian is watching it. ${upload}`;
     case "attention":
       return `${app} needs a look: ${PROBLEMS[r.last_outcome ?? ""] ?? "see the events below"}. ${upload}`;
     case "paused":
@@ -130,6 +131,7 @@ const day = (ms: number | null | undefined) =>
   ms ? new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "2-digit" }).format(ms) : "";
 
 const STATUS_LABEL: Record<string, string> = { protected: "protected", building: "building", attention: "needs a look", paused: "paused" };
+const statusLabel = (r: RepoRow) => (r.status === "building" && r.waiting_mac ? "waiting for a Mac" : STATUS_LABEL[r.status] ?? r.status);
 const PAGE = 50;
 const SORTS: Record<string, string> = {
   attention: "CASE r.status WHEN 'attention' THEN 0 WHEN 'building' THEN 1 WHEN 'paused' THEN 3 ELSE 2 END, r.full_name",
@@ -233,7 +235,7 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
     `<div class="tile"><div class="k">${k}</div><div class="v">${href ? `<a href="${href}" style="color:inherit">${v}</a>` : v}</div></div>`;
   const tiles = `<div class="tiles">
 ${tile("People", people)}${tile("Repos protected", totalRepos)}${tile("Needs a look", counts.attention ?? 0, "/admin?status=attention")}
-${tile("Building now", counts.building ?? 0, "/admin?status=building")}${tile("Paused", counts.paused ?? 0, "/admin?status=paused")}
+${tile("Building or waiting", counts.building ?? 0, "/admin?status=building")}${tile("Paused", counts.paused ?? 0, "/admin?status=paused")}
 ${tile("New this week", week, "/admin?sort=newest")}${tile("Waiting for you", pending.length)}</div>`;
 
   const appOptions = APPS.map((a) => `<option value="${a.key}">${a.name}</option>`).join("");
@@ -267,7 +269,7 @@ ${rows
     const expires = r.last_upload_at ? r.last_upload_at + TESTFLIGHT_DAYS * DAY : null;
     return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.check_only ? ' <span class="muted">(check only)</span>' : ""}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
 <td>${esc(r.account_login ?? "")}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
-<td><span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span></td>
+<td><span class="pill ${esc(r.status)}">${esc(statusLabel(r))}</span></td>
 <td class="t">${day(r.last_upload_at)}</td><td class="t">${day(expires)}</td><td>${esc(r.notify_email ?? "")}</td>
 <td class="t">${day(r.enrolled_at)}</td><td class="t">${day(r.last_signin)}</td></tr>`;
   })
@@ -351,7 +353,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
     .join("");
   const body = `<p><a href="/admin">Everyone</a></p>
 <div class="box">
-<h2 style="margin-top:0">${esc(r.full_name)} <span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span> <span class="muted" style="font-size:13px;font-weight:normal">${r.check_only ? "check only · " : ""}${r.mode === "live" ? "live" : "dry run"}${r.account_login ? ` · account ${esc(r.account_login)}` : ""}</span></h2>
+<h2 style="margin-top:0">${esc(r.full_name)} <span class="pill ${esc(r.status)}">${esc(statusLabel(r))}</span> <span class="muted" style="font-size:13px;font-weight:normal">${r.check_only ? "check only · " : ""}${r.mode === "live" ? "live" : "dry run"}${r.account_login ? ` · account ${esc(r.account_login)}` : ""}</span></h2>
 <p>${esc(sentence(r))}${r.scheduled_at ? ` Guardian's extra try set for ${esc(fmt(r.scheduled_at))}.` : ""}${r.asap_since ? ` Build ASAP asked ${esc(fmt(r.asap_since))}; next try ${esc(fmt(r.asap_next ?? r.asap_since))}${r.asap_nights ? `, ${r.asap_nights} night${r.asap_nights === 1 ? "" : "s"} without a Mac` : ""}.` : ""}</p>
 <form method="post" action="/admin/repos/${r.repo_id}/email" class="inline" style="flex-wrap:wrap;margin:0 0 12px">
 <label for="e${r.repo_id}" class="muted">Alerts go to</label>

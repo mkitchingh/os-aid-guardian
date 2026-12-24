@@ -30,6 +30,11 @@ export function neverStarted(job: Job): boolean {
   );
 }
 
+// GitHub gave the build job a Mac: it has a runner, or is running.
+export function gotMac(jobs: Job[], buildJob: string): boolean {
+  return jobs.some((j) => isBuildJob(j, buildJob) && (Boolean(j.runner_name) || j.status === "in_progress"));
+}
+
 // When a run (its latest attempt) started. A run's updated_at is no use for
 // this: GitHub changes it long after the run, for example when its logs or
 // artifacts expire, so a build from August can look like one from December.

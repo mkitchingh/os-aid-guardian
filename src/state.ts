@@ -24,6 +24,7 @@ export interface TrackedRun {
   reason?: string; // why Guardian started it
   reenabled?: number; // how many times Guardian turned the workflow back on for it
   asked?: boolean; // a person started it: Check now, I fixed it, Build now, or the Run workflow button on GitHub
+  mac?: boolean; // GitHub gave the current attempt's build job a Mac (false: not yet; unset: not looked yet)
 }
 
 // A build Guardian started (or kept restarting) that just reached TestFlight.

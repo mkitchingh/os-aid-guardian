@@ -86,6 +86,19 @@ describe("app cards", () => {
     expect(waiting.sentence).toContain("See the last attempt");
     const second = cardModel({ ...base, status: "building", progress: JSON.stringify({ state: "running", attempt: 2, attempts: 9 }) }, now);
     expect(second.sentence).toContain("Attempt 2 of 9 is running");
+    const queued = cardModel({ ...base, status: "building", waiting_mac: 1, run_url: "https://gh/run/1", progress: JSON.stringify({ state: "running", attempt: 2, attempts: 9 }) }, now);
+    expect(queued.headline).toBe("Trio is waiting for a Mac");
+    expect(queued.sentence).toContain("Attempt 2 of 9 is waiting for GitHub to give it a Mac.");
+    expect(queued.sentence).toContain("Watch it on GitHub");
+    expect(cardModel({ ...base, status: "building", waiting_mac: 1 }, now).sentence).toMatch(/^Your build is waiting for GitHub to give it a Mac\./);
+    const asap = cardModel({ ...base, status: "building", waiting_mac: 1, asap_since: now - 3_600_000 }, now);
+    expect(asap.headline).toBe("Trio is waiting for a Mac");
+    expect(asap.sentence).toContain("the build you asked for, but GitHub hasn't given it a Mac yet");
+    // Between tries the retry wording still wins.
+    const between = cardModel({ ...base, status: "building", waiting_mac: 1, progress: JSON.stringify({ state: "waiting_retry", attempt: 1, attempts: 9, retryAt: now + 600_000 }) }, now);
+    expect(between.sentence).toContain("Attempt 1 didn't get a Mac from GitHub");
+    // Once it has a Mac: building now.
+    expect(cardModel({ ...base, status: "building", waiting_mac: 0, asap_since: now - 3_600_000 }, now).headline).toBe("Trio is building now");
     const warn = cardModel({ ...base, status: "attention", last_outcome: "runner_retries_exhausted" }, now);
     expect(warn.headline).toBe("Trio needs a look");
     expect(warn.sentence).toContain("could not find a Mac");
