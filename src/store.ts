@@ -1,4 +1,5 @@
-import { progressOf, publicStatus, type GuardianEvent, type RepoState } from "./engine";
+import { progressOf, publicStatus } from "./rules";
+import type { GuardianEvent, RepoState } from "./state";
 
 export async function saveRepo(db: D1Database, s: RepoState, now: number): Promise<void> {
   await db
@@ -44,11 +45,6 @@ export async function setMeta(db: D1Database, entries: Record<string, string | n
       : db.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(k, v),
   );
   if (stmts.length) await db.batch(stmts);
-}
-
-export async function activeRepoIds(db: D1Database): Promise<number[]> {
-  const res = await db.prepare("SELECT repo_id FROM repos WHERE status != 'removed'").all<{ repo_id: number }>();
-  return res.results.map((r) => r.repo_id);
 }
 
 export async function overdueRepoIds(db: D1Database, before: number): Promise<number[]> {

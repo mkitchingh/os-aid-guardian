@@ -1,9 +1,11 @@
 import { wordsIn } from "./words";
 import { appByKey } from "./apps";
 import { ERRORS_PAGE } from "./failure";
-import type { GuardianEvent, RepoState } from "./engine";
+import type { GuardianEvent, RepoState } from "./state";
 import { DAY } from "./time";
-import { expiryWords } from "./decide";
+import { daysLeft, expiryWords, TESTFLIGHT_DAYS } from "./decide";
+import { HEALTHY } from "./outcomes";
+import { esc } from "./html";
 
 // Alert emails. One email per problem, never a reminder for the same one,
 // except that an expiring app gets a second note when it gets closer.
@@ -13,8 +15,6 @@ import { expiryWords } from "./decide";
 export const SITE = "https://guardian.mkitchin.com";
 export const FROM = { email: "guardian@notify.mkitchin.com", name: "OS-AID Guardian" };
 
-const HEALTHY = new Set(["not_due", "built", "building", "would_dispatch", "enrolled"]);
-
 // How long a note about something that just happened stays worth sending.
 export const STALE_NOTE = 12 * 60 * 60_000;
 
@@ -23,8 +23,8 @@ export interface EmailPlan {
   kind: string;
 }
 
-function daysLeft(s: RepoState, now: number): number | null {
-  return s.lastUploadAt ? Math.floor((s.lastUploadAt + 90 * DAY - now) / DAY) : null;
+function daysLeftOf(s: RepoState, now: number): number | null {
+  return s.lastUploadAt ? daysLeft(s.lastUploadAt, now) : null;
 }
 
 // Decide whether this wake deserves an email. `emailed` is the key of the last
@@ -53,7 +53,7 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
   if (next.phase === "attention" && next.lastOutcome) {
     let key = `problem:${next.lastOutcome}`;
     if (next.lastOutcome === "expiry_warning") {
-      const d = daysLeft(next, now);
+      const d = daysLeftOf(next, now);
       key = `expiry:${d !== null && d <= 10 ? 10 : d !== null && d <= 20 ? 20 : 30}`;
     }
     if (key === emailed) return { send: null, emailed };
@@ -304,12 +304,10 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
   }
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
 export function renderEmail(kind: string, s: RepoState, now: number) {
   const app = appByKey(s.appKey)?.name ?? s.appKey;
-  const days = daysLeft(s, now);
-  const expires = s.lastUploadAt ? fmtDate(s.lastUploadAt + 90 * DAY) : null;
+  const days = daysLeftOf(s, now);
+  const expires = s.lastUploadAt ? fmtDate(s.lastUploadAt + TESTFLIGHT_DAYS * DAY) : null;
   const c = copyFor(kind, app, s.fullName, days, expires, s);
   return layout(c);
 }

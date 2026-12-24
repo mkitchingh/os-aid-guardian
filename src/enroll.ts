@@ -1,4 +1,5 @@
 import { appByKey, recognize, APPS } from "./apps";
+import { SITE } from "./notify";
 import { GitHubError, type Installation, type Repo, type RepoClient, type WorkflowEntry } from "./github";
 
 // Who gets protected, and how repos arrive.
@@ -43,7 +44,6 @@ export interface EnrollDeps {
 export const PROCESS_PER_REQUEST = 5;
 export const PROCESS_PER_SWEEP = 10;
 export const RECONCILE_PER_SWEEP = 2;
-const SITE = "https://guardian.mkitchin.com";
 
 // ---------- Installations ----------
 

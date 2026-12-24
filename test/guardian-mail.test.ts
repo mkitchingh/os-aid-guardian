@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1-shim";
 import { APPS } from "../src/apps";
-import { initialState, type RepoState } from "../src/engine";
+import { initialState, type RepoState } from "../src/state";
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -191,7 +191,7 @@ describe("sending an alert email", () => {
   });
 
   it("a flag left from before the fix, never marked sent, is dropped instead of sent days late", async () => {
-    // AnnieF-org's state after the repeat email on Dec 23: flag still set, nothing recorded as sent.
+    // A real repo's state after a repeat email: flag still set, nothing recorded as sent.
     const st = failedState();
     st.phase = "idle";
     st.lastOutcome = "built";

@@ -1,47 +1,34 @@
-import type { MacOdds } from "./store";
-// The per-repo state machine. It is pure logic over a small client interface so
-// it can be tested without Cloudflare or GitHub.
+// The per-repo state machine: one wake of a repo's timer, the read-only
+// looks, and the GitHub actions they lead to. Pure logic over a small client
+// interface (see state.ts), so it can be tested without Cloudflare or GitHub.
+// The timing and retry rules it applies are in rules.ts.
 
 import { appByKey, type AppConfig } from "./apps";
+import { buildDue, classifyRun, daysLeft, expiryWords, hasSchedule, recentRun, runStartedAt, uploadTime, type DueReason, type ForkSettings } from "./decide";
+import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts } from "./failure";
+import { GitHubError, type Job, type Run, type Workflow } from "./github";
+import { BUILD_ON_CHECK, FIXED_BY_A_BUILD } from "./outcomes";
 import {
-  buildDue,
-  classifyRun,
-  hasSchedule,
-  daysLeft,
-  expiryWords,
-  MANUAL_RETRY_DELAYS_MIN,
-  RETRY_DELAYS_MIN,
-  recentRun,
-  type ForkSettings,
-  type DueReason,
-  runStartedAt,
-  uploadTime,
-} from "./decide";
-import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
-import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts, type Failure } from "./failure";
-import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, inAllDayWindow, inRegularNight, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes, type WeeklyTime } from "./time";
+  adoptForAsap,
+  ASAP_MAX_NIGHTS,
+  ASAP_TRY_LENGTH,
+  capWait,
+  DAILY_RESTART_CAP,
+  migrateScheduled,
+  nearExpiry,
+  nextTryAt,
+  nextWake,
+  nightRush,
+  noMacGap,
+  planNoMac,
+  refreshSchedule,
+  retryDelays,
+  startExpiringTries,
+  holdForCheck,
+} from "./rules";
+import type { Client, Deps, GuardianEvent, Phase, RepoState, TrackedRun } from "./state";
+import { DAY, FORK_RUN_GRACE, HOUR, inNight, inRegularNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd } from "./time";
 
-export type Mode = "dry" | "live";
-export type Phase = "idle" | "following" | "retry_wait" | "attention";
-
-export interface TrackedRun {
-  id: number;
-  url: string;
-  startedBy: "guardian" | "fork";
-  retries: number;
-  firstSeenAt: number;
-  retryAt?: number;
-  othersRetry?: boolean; // another app or the person is restarting this run; Guardian only watches
-  manual?: boolean; // a build the person scheduled: retried harder
-  asap?: boolean; // part of a build the person asked for as soon as possible
-  stop?: boolean; // the person stopped it: watched to the end, not tried again
-  reason?: string; // why Guardian started it
-  reenabled?: number; // how many times Guardian turned the workflow back on for it
-  asked?: boolean; // a person started it: Check now, I fixed it, Build now, or the Run workflow button on GitHub
-}
-
-// A build Guardian started that just reached TestFlight. Set for one wake so
-// the owner can be told what Guardian did.
 // The app's own explanation is often an error line far above the end of the log
 // (Trio 1.1.0 checks the App Group, then runs a certificate check that ends the log).
 // Error lines from the whole log come first, then the last part of the log.
@@ -51,151 +38,26 @@ export function errorsFirst(log: string): string {
   return [...errors, ...lines.slice(-600)].join("\n");
 }
 
-// Problems a later successful build makes moot.
-const FIXED_BY_A_BUILD = new Set(["build_failed", "runner_retries_exhausted", "expiry_warning", "stuck", "dispatch_unconfirmed"]);
-// Problems where Check now (I fixed it, try again / Build now) starts a new build.
-export const BUILD_ON_CHECK = new Set([...FIXED_BY_A_BUILD, "expiring_retrying"]);
-
 export const TOKEN_NO_WORKFLOW = /The GH_PAT secret has repo \(but not workflow\) permissions/;
 // 2: the warning only counts when the job printed it, not its script.
 export const TOKEN_RULES = 2;
 
-export interface JustBuilt {
-  at: number;
-  runUrl: string;
-  reason: string | null;
-  attempts: number;
-  reenabled: number;
-  manual: boolean;
-  syncBlocked?: boolean; // built, but the fork still didn't have the app's updates
-  asap?: boolean; // the build the person asked for as soon as possible
-  restarted?: boolean; // the person started it; Guardian restarted it until it got a Mac
-}
-
-export interface RepoState {
-  notFork?: boolean; // a copy, not a fork: GitHub can't compare it with upstream
-  restarts?: number[]; // when Guardian restarted or started a no-Mac build in the last 24 hours (for the daily cap)
-  repoId: number;
-  fullName: string;
-  installationId: number;
-  appKey: string;
-  check: WeeklyTime;
-  offsetMinutes: number;
-  mode: Mode;
-  paused: boolean;
-  phase: Phase;
-  run?: TrackedRun;
-  lastUploadAt: number | null;
-  lastCheckAt: number | null;
-  nextAt: number;
-  lastOutcome: string;
-  warned?: { uploadAt: number; level: number };
-  scheduled?: { at: number; setAt: number; auto?: boolean; reason?: string }; // a one-off build the person asked for, or (auto) another try Guardian set because the app expires soon
-  // The person asked for a build as soon as possible. Guardian tries back to
-  // back overnight, US time, night after night, until one lands.
-  asap?: Asap;
-  // Signed up through "Check why my build failed": Guardian looks but changes
-  // nothing on GitHub and sends no alerts until the person turns on protection.
-  checkOnly?: boolean;
-  protectionChosen?: boolean; // the person pressed Turn on protection: a later check never undoes it
-  lastNoMac?: number; // the latest finished build never got a Mac (when it was queued); cleared by one that did
-  // Set for one wake when a night of tries ended without a Mac: the morning email.
-  asapMorning?: { at: number; tries: number; nextAt: number };
-  justBuilt?: JustBuilt;
-  // Set by the first look when a build is already running but an earlier build
-  // that got a Mac failed for a real reason: one heads-up email with the fix.
-  headsUp?: { at: number };
-  failure?: Failure & { runUrl: string; reread?: number | boolean }; // reread: the RULES_VERSION that last read the log // why the last build failed, for the alert email
-  noSchedule?: boolean; // the fork's build workflow has no schedule of its own
-  autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
-  syncBlocked?: boolean; // the last update build didn't bring the fork up to date
-  failEmailed?: string; // the failed run the last failure email was about
-  tokenNoWorkflow?: boolean; // the last build log said GH_PAT has repo but not workflow permission
-  tokenReread?: number; // TOKEN_RULES the GH_PAT warning was last re-checked with
-  uploadReread?: number; // UPLOAD_RULES the last upload was last looked for with
-  lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
-  weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
-  weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
-}
-
-export interface Asap {
-  setAt: number; // when the person asked
-  nextAt: number; // when to start the next try
-  nights: number; // nights that ended without a Mac
-  tries: number; // tries in all
-  tonight: number; // tries in the current night
-}
-
-// Builds a person asks for: the next try after a no-Mac result, and how many
-// nights to keep going before asking them.
-// How long Guardian waits before restarting a build that got no Mac, in the
-// overnight window. A random wait in a range, so restarts across many repos
-// don't all land at the same moment and don't look like a bot hammering GitHub.
-export const NIGHT_GAP_MIN: [number, number] = [8, 12];
-// Daytime inside an all-day holiday window: slower still.
-export const HOLIDAY_DAY_GAP_MIN: [number, number] = [15, 25];
-// At most this many restarts Guardian makes for one repo in any 24 hours.
-export const DAILY_RESTART_CAP = 60;
-
-export function noMacGap(now: number, rand: () => number = Math.random): number {
-  const [lo, hi] = inRegularNight(now) ? NIGHT_GAP_MIN : HOLIDAY_DAY_GAP_MIN;
-  return Math.round((lo + (hi - lo) * rand()) * MINUTE);
-}
-
-// When the repo may be restarted again under the daily cap, or null if now is fine.
-export function capWait(s: RepoState, now: number): number | null {
-  const recent = (s.restarts ?? []).filter((t) => t > now - DAY);
-  s.restarts = recent;
-  if (recent.length < DAILY_RESTART_CAP) return null;
-  return recent[recent.length - DAILY_RESTART_CAP]! + DAY;
-}
-export const ASAP_MAX_NIGHTS = 14;
-// GitHub gives up on a run that gets no Mac after about 15 minutes. A try that
-// can't finish before the window ends waits for the next night.
-const ASAP_TRY_LENGTH = 20 * MINUTE;
 // A try that gets no Mac is cancelled by GitHub within about 15 minutes. Looking
 // every few minutes starts the next one sooner, so a night holds more tries.
 const ASAP_FOLLOW_EVERY = 5 * MINUTE;
-
-export interface GuardianEvent {
-  kind: string;
-  detail: string;
-  runUrl?: string;
-  data?: Record<string, number>;
-}
-
-// The subset of the GitHub client the engine uses.
-export interface Client {
-  getRepo(full: string): Promise<Repo>;
-  getWorkflow(full: string, file: string): Promise<Workflow>;
-  listRuns(full: string, workflowId: number, branch: string, perPage?: number): Promise<Run[]>;
-  listSuccessfulRuns?(full: string, workflowId: number, perPage?: number): Promise<Run[]>; // any branch
-  getRun(full: string, runId: number): Promise<Run>;
-  listJobs(full: string, runId: number): Promise<Job[]>;
-  getVariable(full: string, name: string): Promise<string | null>;
-  upstreamAhead(full: string, branch: string, upstreamOwner: string): Promise<number>;
-  enableWorkflow(full: string, workflowId: number): Promise<void>;
-  workflowSource(full: string, branch: string, path: string): Promise<string | null>;
-  dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
-  rerunFailedJobs(full: string, runId: number): Promise<void>;
-  jobLogTail(full: string, jobId: number, bytes?: number): Promise<string>;
-}
-
-export interface Deps {
-  now(): number;
-  client(installationId: number): Promise<Client>;
-  sleep(ms: number): Promise<void>;
-  random?(): number; // for the random wait between restarts; tests fix it
-  macOdds?(): Promise<MacOdds | null>; // how often each hour gets a Mac, learned across all repos
-}
-
 export const FOLLOW_EVERY = 15 * MINUTE;
 // How far back, and how many successful runs, Guardian reads to find the last build that reached TestFlight.
 const UPLOAD_LOOKBACK = 100 * DAY;
 const UPLOAD_MAX_CHECKS = 15;
 // Bump when the way the last upload is found changes, so every repo is looked at again.
 export const UPLOAD_RULES = 4;
+// A build queued or running longer than this is reported as stuck.
 export const STUCK_AFTER = 10 * HOUR;
+// How long Guardian waits for someone else's next attempt on a run they've
+// been restarting, once the last attempt has finished.
+export const OTHERS_GRACE = 30 * MINUTE;
+// At night every minute counts, so Guardian waits less before taking over.
+export const OTHERS_GRACE_NIGHT = 10 * MINUTE;
 
 export class Engine {
   events: GuardianEvent[] = [];
@@ -216,8 +78,10 @@ export class Engine {
     }
     hold(at);
     s.nextAt = at;
-    if (s.lastOutcome !== "daily_cap") this.log("daily_cap", `Guardian already restarted this build ${DAILY_RESTART_CAP} times in the last 24 hours, so it waits until ${new Date(at).toISOString()} before trying again, to stay well clear of GitHub's limits.`);
-    s.lastOutcome = "daily_cap";
+    // Said once per hold. The repo's outcome stays what it was: holding back
+    // isn't a problem for the person, and the status and emails shouldn't change.
+    if (s.capUntil !== at) this.log("daily_cap", `Guardian already restarted this build ${DAILY_RESTART_CAP} times in the last 24 hours, so it waits until ${new Date(at).toISOString()} before trying again, to stay well clear of GitHub's limits.`);
+    s.capUntil = at;
     return true;
   }
 
@@ -283,26 +147,20 @@ export class Engine {
   // The run Guardian was following no longer exists on GitHub (someone
   // deleted it). Stop following it, and pick up any build that landed since.
   private async runGone(s: RepoState, app: AppConfig) {
-    const now = this.deps.now();
     const tracked = s.run!;
     s.run = undefined;
     s.phase = "idle";
     s.lastOutcome = "not_due";
     this.log("run_gone", "The build Guardian was following was deleted on GitHub, so Guardian stopped following it.", tracked.url);
     const gh = await this.deps.client(s.installationId);
-    const repo = await gh.getRepo(s.fullName);
-    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10), wf.id);
+    const { landed } = await this.lookForUpload(s, app, gh, false);
     if (landed !== null && landed > (s.lastUploadAt ?? 0)) {
       s.lastUploadAt = landed;
       s.lastOutcome = "built";
       s.failure = undefined;
       this.log("newer_build", "A newer build reached TestFlight.");
       if (s.scheduled && s.scheduled.setAt < landed) s.scheduled = undefined;
-      if (s.asap && s.asap.setAt < landed) {
-        s.asap = undefined;
-        this.log("asap_done", "A build reached TestFlight since you asked, so Guardian stopped trying.");
-      }
+      this.asapDoneIfLanded(s, landed);
     }
     this.expiringTries(s);
     this.settle(s);
@@ -347,9 +205,7 @@ export class Engine {
   private async runAsap(s: RepoState, app: AppConfig, gh: Client) {
     const now = this.deps.now();
     const a = s.asap!;
-    const repo = await gh.getRepo(s.fullName);
-    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10), wf.id).catch(() => null);
+    const { repo, wf, landed } = await this.lookForUpload(s, app, gh, true);
     if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
     if (s.lastUploadAt && s.lastUploadAt > a.setAt) {
       s.asap = undefined;
@@ -361,7 +217,7 @@ export class Engine {
       return this.settle(s);
     }
     if (this.capped(s, now, (at) => { a.nextAt = at; })) return;
-    if (a.tonight === 0 && a.tries > 0) this.log("asap_night", `Starting tonight's tries for the build you asked for (night ${a.nights + 1}).`);
+    if (a.tonight === 0 && a.tries > 0) this.log("asap_night", inRegularNight(now) ? `Starting tonight's tries for the build you asked for (night ${a.nights + 1}).` : "Trying the build you asked for again today, since GitHub is likely quiet.");
     a.tries += 1;
     a.tonight += 1;
     await this.start(s, gh, wf, repo.default_branch, "you asked for a build", true);
@@ -371,19 +227,11 @@ export class Engine {
     }
   }
 
-  // A no-Mac result on a build the person asked for: try again in a few
-  // minutes while the window lasts, otherwise wrap up the night.
-  private asapNoMac(s: RepoState, tracked: TrackedRun, runUrl: string) {
+  // The build the person asked for got no Mac, and no try fits before the
+  // overnight window ends: wrap up the night, or stop after two weeks.
+  private asapNightOver(s: RepoState, runUrl: string) {
     const now = this.deps.now();
     const a = s.asap!;
-    const gap = this.gap(now);
-    if (inNight(now) && now + gap + ASAP_TRY_LENGTH <= nightEnd(now)) {
-      tracked.retryAt = now + gap;
-      s.phase = "retry_wait";
-      s.nextAt = tracked.retryAt;
-      this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in about ${Math.round(gap / MINUTE)} minutes.`, runUrl);
-      return;
-    }
     s.run = undefined;
     const tries = a.tonight;
     a.nights += 1;
@@ -401,26 +249,23 @@ export class Engine {
     return this.settle(s);
   }
 
-  // A build the person scheduled. Skipped only if a build already landed in
-  // the last 6 hours, so nobody gets two builds for one need.
+  // Another try Guardian set for itself (the app expires soon, or a quiet
+  // holiday). Builds people scheduled became builds as soon as possible
+  // (migrateScheduled runs first), so only Guardian's own tries get here.
+  // Skipped if a build already landed in the last 6 hours or since it was set.
   private async runScheduled(s: RepoState, app: AppConfig, gh: Client) {
     const now = this.deps.now();
     const setAt = s.scheduled?.setAt ?? now;
-    const auto = Boolean(s.scheduled?.auto);
     const autoReason = s.scheduled?.reason ?? "expiring_soon";
     s.scheduled = undefined;
-    const repo = await gh.getRepo(s.fullName);
-    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
     // A build may have landed since the last check, for example one the person started.
-    const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10), wf.id).catch(() => null);
+    const { repo, wf, landed } = await this.lookForUpload(s, app, gh, true);
     if (landed) s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, landed);
     if (s.lastUploadAt && (now - s.lastUploadAt < 6 * HOUR || s.lastUploadAt > setAt)) {
-      this.log("scheduled_skipped", auto ? "Guardian's extra try was skipped: a build already reached TestFlight." : "Your scheduled build was skipped: a build already reached TestFlight after you scheduled it.");
+      this.log("scheduled_skipped", "Guardian's extra try was skipped: a build already reached TestFlight.");
       return this.settle(s);
     }
-    // Guardian's own tries near expiry aren't a build the person scheduled.
-    if (auto) await this.start(s, gh, wf, repo.default_branch, autoReason);
-    else await this.start(s, gh, wf, repo.default_branch, "scheduled by you", true);
+    await this.start(s, gh, wf, repo.default_branch, autoReason);
   }
 
   private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number, reason: "alarm" | "check_now" = "alarm") {
@@ -449,7 +294,7 @@ export class Engine {
     const recent = recentRun(runs, branch, now);
     if (recent && !(fixedRetry && recent.status === "completed")) {
       this.log("found_recent_run", `A run started ${recent.event === "schedule" ? "by the fork's schedule" : "recently"} is being followed.`, recent.html_url);
-      s.run = { id: recent.id, url: recent.html_url, startedBy: "fork", retries: 0, firstSeenAt: now, ...(recent.event === "workflow_dispatch" ? { asked: true } : {}) };
+      s.run = foundRun(recent, now);
       s.phase = "following";
       return this.follow(s, app, gh);
     }
@@ -528,6 +373,27 @@ export class Engine {
     return { scheduledSync: await read("SCHEDULED_SYNC"), scheduledBuild: await read("SCHEDULED_BUILD") };
   }
 
+  // The repo, its build workflow, and when a build newer than the one Guardian
+  // knows reached TestFlight (null if none). With safe, a failure while
+  // reading the runs' jobs counts as none.
+  private async lookForUpload(s: RepoState, app: AppConfig, gh: Client, safe: boolean) {
+    const repo = await gh.getRepo(s.fullName);
+    const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
+    const runs = await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10);
+    const found = this.findLastUpload(s, app, gh, runs, wf.id);
+    const landed = safe ? await found.catch(() => null) : await found;
+    return { repo, wf, landed };
+  }
+
+  // A build that reached TestFlight after the person asked for one: their
+  // request is done.
+  private asapDoneIfLanded(s: RepoState, at: number) {
+    if (s.asap && s.asap.setAt < at) {
+      s.asap = undefined;
+      this.log("asap_done", "A build reached TestFlight since you asked, so Guardian stopped trying.");
+    }
+  }
+
   // When the newest build that reached TestFlight finished, if it's newer than
   // the one Guardian knows. Looks at every successful run of the build
   // workflow, on any branch, newest first: a run that succeeded without
@@ -540,19 +406,9 @@ export class Engine {
     for (const r of runs) if (r.status === "completed" && r.conclusion === "success") seen.set(r.id, r);
     let listedAll = false;
     if (workflowId !== undefined && gh.listSuccessfulRuns) {
-      const ids = [workflowId];
-      for (const file of app.otherBuildWorkflows ?? []) {
-        // Most forks don't have it: GitHub answers 404.
-        const other = await gh.getWorkflow(s.fullName, file).catch(() => null);
-        if (other && !ids.includes(other.id)) ids.push(other.id);
-      }
-      listedAll = true;
-      for (const id of ids) {
-        const listed = await gh.listSuccessfulRuns(s.fullName, id, 50);
-        for (const r of listed) seen.set(r.id, r);
-        // Every successful run in the window was listed: fewer than a page, or the page reaches past it.
-        if (!(listed.length < 50 || listed.some((r) => now - runStartedAt(r) >= UPLOAD_LOOKBACK))) listedAll = false;
-      }
+      const found = await this.successfulRuns(s, app, gh, workflowId, 50);
+      for (const r of found.runs) seen.set(r.id, r);
+      listedAll = found.listedAll;
     }
     // A build that started before the known one can't be newer (a few hours'
     // slack for a long build).
@@ -569,6 +425,28 @@ export class Engine {
       if (at > known) return at;
     }
     return null;
+  }
+
+  // Successful runs of the build workflow on any branch, and of the older
+  // build workflows some forks have (Loop's build_loop_auto.yml), newest first
+  // per workflow. listedAll: every successful run of the last 100 days is in
+  // the list (each workflow had fewer than a page, or its page reached past that).
+  private async successfulRuns(s: RepoState, app: AppConfig, gh: Client, workflowId: number, perPage: number): Promise<{ runs: Run[]; listedAll: boolean }> {
+    const now = this.deps.now();
+    const ids = [workflowId];
+    for (const file of app.otherBuildWorkflows ?? []) {
+      // Most forks don't have it: GitHub answers 404.
+      const other = await gh.getWorkflow(s.fullName, file).catch(() => null);
+      if (other && !ids.includes(other.id)) ids.push(other.id);
+    }
+    const runs: Run[] = [];
+    let listedAll = true;
+    for (const id of ids) {
+      const listed = await gh.listSuccessfulRuns!(s.fullName, id, perPage);
+      runs.push(...listed);
+      if (!(listed.length < perPage || listed.some((r) => now - runStartedAt(r) >= UPLOAD_LOOKBACK))) listedAll = false;
+    }
+    return { runs, listedAll };
   }
 
   private checkExpiry(s: RepoState) {
@@ -691,81 +569,8 @@ export class Engine {
         s.run = undefined;
         this.log("not_due", "The fork's own run found nothing to build.", run.html_url);
         return this.settle(s);
-      case "runner_start": {
-        this.recordRunnerMiss(run);
-        if (tracked.stop) {
-          s.run = undefined;
-          s.phase = "idle";
-          this.log("asap_cancelled", "This try didn't get a Mac. You stopped the build you asked for, so Guardian isn't trying again.", run.html_url);
-          return this.settle(s);
-        }
-        if (tracked.asap && s.asap && !tracked.othersRetry) {
-          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
-          return this.asapNoMac(s, tracked, run.html_url);
-        }
-        if (tracked.othersRetry) {
-          // Someone else is restarting this run. Give them a little while to start
-          // their next attempt; after that it isn't running, so stop showing it as building.
-          const finishedAt = Date.parse(run.updated_at ?? run.created_at);
-          const grace = inNight(now) ? OTHERS_GRACE_NIGHT : OTHERS_GRACE;
-          if (now - finishedAt < grace && now - tracked.firstSeenAt < 3 * HOUR) {
-            s.nextAt = now + FOLLOW_EVERY;
-            return;
-          }
-          s.run = undefined;
-          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
-          if (tracked.asap && s.asap) {
-            // Nobody is restarting it any more: Guardian carries on with the build the person asked for.
-            s.asap.nextAt = inNight(now) ? now + this.gap(now) : nextNightStart(now);
-            s.phase = "idle";
-            this.log("asap_resumed", "Someone else stopped restarting this build. Guardian carries on with the build you asked for.", run.html_url);
-            return this.settle(s);
-          }
-          // Close to expiry and nobody is trying any more: Guardian takes over.
-          if (nearExpiry(s, now) && s.autoBuilds !== false) {
-            const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
-            const left = daysLeft(s.lastUploadAt!, now);
-            this.attention(s, "expiring_retrying", `Someone else was restarting this build, but it still didn't get a Mac and no new attempt started. The app ${expiryWords(left!)}, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
-            s.scheduled = { at, setAt: now, auto: true };
-            return this.settle(s);
-          }
-          // Nobody is restarting it any more: Guardian takes over the retries itself.
-          tracked.othersRetry = undefined;
-          tracked.firstSeenAt = now;
-          s.run = tracked;
-          this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
-        }
-        if (nightRush(s, tracked, now)) {
-          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
-          const gap = this.gap(now);
-          tracked.retryAt = now + gap;
-          s.phase = "retry_wait";
-          s.nextAt = tracked.retryAt;
-          this.log("runner_start", `GitHub didn't give the build a Mac. Guardian tries again in about ${Math.round(gap / MINUTE)} minutes, all night.`, run.html_url);
-          return;
-        }
-        const delays = retryDelays(s, tracked, now);
-        if (tracked.retries >= delays.length) {
-          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
-          // Close to expiry, Sunday is too late: start another round within a few hours.
-          const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
-          if (nearExpiry(s, now) && s.autoBuilds !== false) {
-            const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
-            s.run = undefined;
-            this.attention(s, "expiring_retrying", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts. The app ${expiryWords(left!)}, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
-            s.scheduled = { at, setAt: now, auto: true };
-            return this.settle(s);
-          }
-          this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`, run.html_url);
-          s.run = undefined;
-          return this.settle(s);
-        }
-        tracked.retryAt = now + delays[tracked.retries]! * MINUTE;
-        s.phase = "retry_wait";
-        s.nextAt = tracked.retryAt;
-        this.log("runner_start", `GitHub didn't give the build a Mac. Trying again in ${delays[tracked.retries]} minutes.`, run.html_url);
-        return;
-      }
+      case "runner_start":
+        return this.noMac(s, app, gh, tracked, run);
       case "cancelled": {
         // Someone stopped it on GitHub, or a newer run replaced it. Not a problem
         // to fix, and not Guardian's to restart.
@@ -788,6 +593,86 @@ export class Engine {
         return this.settle(s);
       }
     }
+  }
+
+  // The build never got a Mac. Depending on who asked for it and when, try
+  // again in a few minutes, follow the slower ladder, leave it to whoever
+  // is restarting it, or stop and say so.
+  private async noMac(s: RepoState, app: AppConfig, gh: Client, tracked: TrackedRun, run: Run) {
+    const now = this.deps.now();
+    this.recordRunnerMiss(run);
+    if (tracked.stop) {
+      s.run = undefined;
+      s.phase = "idle";
+      this.log("asap_cancelled", "This try didn't get a Mac. You stopped the build you asked for, so Guardian isn't trying again.", run.html_url);
+      return this.settle(s);
+    }
+    // Whether a newer build has already been looked for in this wake.
+    let looked = false;
+    if (tracked.othersRetry) {
+      // Someone else is restarting this run. Give them a little while to start
+      // their next attempt; after that it isn't running, so stop showing it as building.
+      const finishedAt = Date.parse(run.updated_at ?? run.created_at);
+      const grace = inNight(now) ? OTHERS_GRACE_NIGHT : OTHERS_GRACE;
+      if (now - finishedAt < grace && now - tracked.firstSeenAt < 3 * HOUR) {
+        s.nextAt = now + FOLLOW_EVERY;
+        return;
+      }
+      s.run = undefined;
+      if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+      looked = true;
+      if (tracked.asap && s.asap) {
+        // Nobody is restarting it any more: Guardian carries on with the build the person asked for.
+        s.asap.nextAt = inNight(now) ? now + this.gap(now) : nextNightStart(now);
+        s.phase = "idle";
+        this.log("asap_resumed", "Someone else stopped restarting this build. Guardian carries on with the build you asked for.", run.html_url);
+        return this.settle(s);
+      }
+      // Close to expiry and nobody is trying any more: Guardian takes over.
+      if (nearExpiry(s, now) && s.autoBuilds !== false) return this.newRoundSoon(s, run, "Someone else was restarting this build, but it still didn't get a Mac and no new attempt started.");
+      // Nobody is restarting it any more: Guardian takes over the retries itself.
+      tracked.othersRetry = undefined;
+      tracked.firstSeenAt = now;
+      s.run = tracked;
+      this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
+    }
+    const plan = planNoMac(s, tracked, now, this.gap(now));
+    // Before waiting longer or giving up, see whether a build landed meanwhile.
+    if (plan.kind !== "ladder" && !looked && (await this.newerBuildLanded(s, app, gh, tracked.id))) return;
+    const waitUntil = (at: number, note: string) => {
+      tracked.retryAt = at;
+      s.phase = "retry_wait";
+      s.nextAt = at;
+      this.log("runner_start", `GitHub didn't give the build a Mac. ${note}`, run.html_url);
+    };
+    const minutes = (at: number) => Math.round((at - now) / MINUTE);
+    switch (plan.kind) {
+      case "asap_soon":
+        return waitUntil(plan.at, `Trying again in about ${minutes(plan.at)} minutes.`);
+      case "asap_night_over":
+        return this.asapNightOver(s, run.html_url);
+      case "soon":
+        return waitUntil(plan.at, `Guardian tries again in about ${minutes(plan.at)} minutes${inRegularNight(now) ? ", all night" : ""}.`);
+      case "ladder":
+        return waitUntil(plan.at, `Trying again in ${plan.minutes} minutes.`);
+      case "ladder_done":
+        // Close to expiry, Sunday is too late: start another round within a few hours.
+        if (nearExpiry(s, now) && s.autoBuilds !== false) return this.newRoundSoon(s, run, `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`);
+        this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`, run.html_url);
+        s.run = undefined;
+        return this.settle(s);
+    }
+  }
+
+  // An app close to expiry whose round of tries ran out: another round starts
+  // within a few hours, at the hour with the best odds of a Mac lately.
+  private async newRoundSoon(s: RepoState, run: Run, why: string) {
+    const now = this.deps.now();
+    const at = nextTryAt(now, await this.deps.macOdds?.().catch(() => null));
+    s.run = undefined;
+    this.attention(s, "expiring_retrying", `${why} The app ${expiryWords(daysLeft(s.lastUploadAt!, now))}, so Guardian will start another round of tries within a few hours. Next try ${new Date(at).toISOString()}.`, run.html_url);
+    s.scheduled = { at, setAt: now, auto: true };
+    this.settle(s);
   }
 
   // Read-only: fill in a missing failure cause without running a check.
@@ -829,11 +714,9 @@ export class Engine {
         this.log("cancel_not_failure", "The last build was cancelled on GitHub, not failed, so there's nothing to fix.", f.runUrl);
         return;
       }
-      const where = failedStep(jobs, app.buildJob);
-      if (!where) return;
-      const log = await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null);
+      if (!failedStep(jobs, app.buildJob)) return;
+      const { log, failure: next } = await this.readFailure(s, app, gh, jobs, run.conclusion ?? "failure");
       if (!log) return;
-      const next = explainFailure(where.job.name, pointedStep(log) ?? where.step ?? null, log, where.job.conclusion ?? run.conclusion ?? "failure");
       s.failure = { ...next, runUrl: f.runUrl, reread: RULES_VERSION };
       if (next.cause && next.cause !== f.cause) this.log("cause_found", `Found why the last build failed: ${failureSummary(next)}`, f.runUrl);
     } catch {
@@ -894,7 +777,7 @@ export class Engine {
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       for (const run of await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)) {
         const jobs = await gh.listJobs(s.fullName, run.id);
-        if (jobs.some((j) => /^check status/i.test(j.name.trim()) && j.conclusion === "success")) {
+        if (jobs.some(passedCheckStatus)) {
           await this.checkToken(s, jobs, gh);
           return;
         }
@@ -904,11 +787,16 @@ export class Engine {
     }
   }
 
-  private async explainFailed(s: RepoState, app: AppConfig, gh: Client, run: Run, jobs: Job[]) {
+  // Why a build failed: the failed step, the error lines from its log, and
+  // what they most likely mean. A log that can't be read gives a vaguer answer.
+  private async readFailure(s: RepoState, app: AppConfig, gh: Client, jobs: Job[], conclusion: string) {
     const where = failedStep(jobs, app.buildJob);
-    let log: string | null = null;
-    if (where) log = await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null);
-    const f = explainFailure(where?.job.name ?? "", pointedStep(log) ?? where?.step ?? null, log, where?.job.conclusion ?? run.conclusion ?? "failure");
+    const log = where ? await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null) : null;
+    return { log, failure: explainFailure(where?.job.name ?? "", pointedStep(log) ?? where?.step ?? null, log, where?.job.conclusion ?? conclusion) };
+  }
+
+  private async explainFailed(s: RepoState, app: AppConfig, gh: Client, run: Run, jobs: Job[]) {
+    const { failure: f } = await this.readFailure(s, app, gh, jobs, run.conclusion ?? "failure");
     s.failure = { ...f, runUrl: run.html_url };
     this.attention(s, "build_failed", failureSummary(f), run.html_url);
   }
@@ -966,7 +854,7 @@ export class Engine {
       s.lastUploadAt = (await this.findLastUpload(s, app, gh, runs, wf.id)) ?? s.lastUploadAt;
       const running = runs.find((r) => r.status !== "completed" && r.head_branch === branch);
       if (running) {
-        s.run = { id: running.id, url: running.html_url, startedBy: "fork", retries: 0, firstSeenAt: now, ...(running.event === "workflow_dispatch" ? { asked: true } : {}) };
+        s.run = foundRun(running, now);
         s.phase = "following";
         s.nextAt = now + FOLLOW_EVERY;
         this.log("found_recent_run", "A build is running now. Guardian is following it.", running.html_url);
@@ -975,9 +863,7 @@ export class Engine {
         if (!clearFixed) {
           const earlier = await this.lastRealFailure(s, app, gh, runs, branch, running.id);
           if (earlier) {
-            const where = failedStep(earlier.jobs, app.buildJob);
-            const log = where ? await gh.jobLogTail(s.fullName, where.job.id, 4 * 1024 * 1024).then(errorsFirst).catch(() => null) : null;
-            const f = explainFailure(where?.job.name ?? "", pointedStep(log) ?? where?.step ?? null, log, where?.job.conclusion ?? "failure");
+            const { failure: f } = await this.readFailure(s, app, gh, earlier.jobs, "failure");
             s.failure = { ...f, runUrl: earlier.run.html_url };
             s.headsUp = { at: now };
             this.log("heads_up", `An earlier build got a Mac and failed: ${failureSummary(f)} The running build will likely stop on the same thing.`, earlier.run.html_url);
@@ -1044,7 +930,7 @@ export class Engine {
   // in the log when it has repo but not workflow permission. Without workflow the
   // build can't update the fork from upstream.
   private async checkToken(s: RepoState, jobs: Job[], gh: Client) {
-    const job = jobs.find((j) => /^check status/i.test(j.name.trim()) && j.conclusion === "success");
+    const job = jobs.find(passedCheckStatus);
     if (!job) return;
     try {
       const log = await gh.jobLogTail(s.fullName, job.id);
@@ -1067,7 +953,7 @@ export class Engine {
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       const since = Date.parse(older.created_at);
       // Any branch counts: a build the person started elsewhere still reached TestFlight.
-      const listed = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).concat(wf.id !== undefined && gh.listSuccessfulRuns ? await gh.listSuccessfulRuns(s.fullName, wf.id, 20) : []);
+      const listed = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).concat(gh.listSuccessfulRuns ? (await this.successfulRuns(s, app, gh, wf.id, 20)).runs : []);
       const runs = [...new Map(listed.map((r) => [r.id, r])).values()]
         .filter((r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since)
         .sort((a, b) => runStartedAt(b) - runStartedAt(a))
@@ -1086,10 +972,7 @@ export class Engine {
           s.scheduled = undefined;
           this.log("scheduled_cancelled", "Cancelled your scheduled build, because a newer build already reached TestFlight.");
         }
-        if (s.asap && s.asap.setAt < at) {
-          s.asap = undefined;
-          this.log("asap_done", "A build reached TestFlight since you asked, so Guardian stopped trying.");
-        }
+        this.asapDoneIfLanded(s, at);
         this.settle(s);
         return true;
       }
@@ -1147,7 +1030,8 @@ export class Engine {
     else this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
 
-  // A build that never got a Mac, for the same learning. Not shown as an event.
+  // A build that never got a Mac, for learning which hours have Macs free (see
+  // recordRunnerWait). Not shown as an event.
   private recordRunnerMiss(run: Run) {
     const queued = Date.parse(run.run_started_at ?? run.created_at);
     if (!Number.isFinite(queued)) return;
@@ -1170,63 +1054,6 @@ export class Engine {
   }
 }
 
-export function initialState(opts: {
-  repoId: number;
-  fullName: string;
-  installationId: number;
-  app: AppConfig;
-  check: WeeklyTime;
-  offsetMinutes: number;
-  mode: Mode;
-  now: number;
-}): RepoState {
-  return {
-    repoId: opts.repoId,
-    fullName: opts.fullName,
-    installationId: opts.installationId,
-    appKey: opts.app.key,
-    check: opts.check,
-    offsetMinutes: opts.offsetMinutes,
-    mode: opts.mode,
-    paused: false,
-    phase: "idle",
-    lastUploadAt: null,
-    lastCheckAt: null,
-    nextAt: nextWeekly(opts.now, opts.check, opts.offsetMinutes),
-    lastOutcome: "enrolled",
-  };
-}
-
-export interface Progress {
-  state: "running" | "waiting_retry";
-  attempt: number; // 1 for the first try
-  attempts: number; // most attempts Guardian will make
-  retryAt?: number; // when the next attempt starts
-  giveUpBy?: number; // roughly when Guardian stops retrying
-}
-
-// Where the current build stands, for the person's page.
-export function progressOf(s: RepoState, now = Date.now()): Progress | null {
-  const r = s.run;
-  if (!r || (s.phase !== "following" && s.phase !== "retry_wait")) return null;
-  if (r.asap || nightRush(s, r, now)) return null; // no fixed number of tries overnight
-  const delays = retryDelays(s, r, now);
-  const attempts = delays.length + 1;
-  if (r.retries + 1 > attempts) return null; // past the ladder after a night of 5-minute tries
-  if (s.phase === "retry_wait" && r.retryAt) {
-    const later = delays.slice(r.retries + 1).reduce((a, b) => a + b, 0);
-    return { state: "waiting_retry", attempt: r.retries + 1, attempts, retryAt: r.retryAt, giveUpBy: r.retryAt + later * MINUTE };
-  }
-  return { state: "running", attempt: r.retries + 1, attempts };
-}
-
-export function publicStatus(s: RepoState): "protected" | "building" | "attention" | "paused" {
-  if (s.paused) return "paused";
-  if (s.phase === "attention") return "attention";
-  if (s.phase === "following" || s.phase === "retry_wait") return "building";
-  return "protected";
-}
-
 // Trio's build step keeps going when it fails, so the step after it, which
 // checks the certificates, is the one marked failed. When that check's error
 // says the real problem is in another step, name that step instead.
@@ -1235,161 +1062,11 @@ export function pointedStep(log: string | null): string | null {
   return m ? m[1]! : null;
 }
 
-// The next time this repo needs to wake: its weekly check, or a scheduled
-// build if that comes first.
-// How close to expiry an app has to be for Guardian to push harder: the longer
-// retry ladder for every build, and another round of tries within a few hours
-// when a round runs out, instead of waiting for the next weekly check.
-export const EXPIRING_SOON_DAYS = 10;
-
-// How long Guardian waits for someone else's next attempt on a run they've
-// been restarting, once the last attempt has finished.
-export const OTHERS_GRACE = 30 * MINUTE;
-// At night every minute counts, so Guardian waits less before taking over.
-export const OTHERS_GRACE_NIGHT = 10 * MINUTE;
-
-export function nearExpiry(s: RepoState, now: number): boolean {
-  const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
-  return left !== null && left <= EXPIRING_SOON_DAYS && left > -14;
+// A run Guardian found on GitHub rather than started. One started with the
+// Run workflow button counts as asked for.
+function foundRun(run: Run, now: number): TrackedRun {
+  return { id: run.id, url: run.html_url, startedBy: "fork", retries: 0, firstSeenAt: now, ...(run.event === "workflow_dispatch" ? { asked: true } : {}) };
 }
 
-// Minutes between attempts. Builds someone scheduled or started with a button,
-// and any build for an app close to expiry, get the longer ladder.
-export function retryDelays(s: RepoState, r: { manual?: boolean; asked?: boolean }, now: number): number[] {
-  return r.manual || r.asked || nearExpiry(s, now) ? MANUAL_RETRY_DELAYS_MIN : RETRY_DELAYS_MIN;
-}
-
-// When the next round starts. With enough data, the earliest hour 1 to 4 hours
-// from now whose odds of getting a Mac are close to the best in that window.
-// Without it, 1 hour from now.
-export function nextTryAt(now: number, mac?: MacOdds | null): number {
-  if (!mac) return now + HOUR;
-  const hours = [1, 2, 3, 4];
-  const slot = (t: number) => {
-    const d = new Date(t);
-    return (d.getUTCDay() === 0 || d.getUTCDay() === 6 ? 24 : 0) + d.getUTCHours();
-  };
-  const odds = hours.map((h) => mac.odds[slot(now + h * HOUR)] ?? 0);
-  const best = Math.max(...odds);
-  return now + hours[odds.findIndex((o) => o >= best * 0.85)]! * HOUR;
-}
-
-export function nextWake(s: RepoState, now: number): number {
-  const weekly = nextWeekly(now, s.check, s.offsetMinutes);
-  let at = s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
-  if (s.asap) at = Math.min(at, Math.max(s.asap.nextAt, now));
-  return at;
-}
-
-// What a build can clear. An app close to expiry with one of these, or
-// nothing wrong, gets tries started on its own. Anything else needs a fix
-// from the person first, and another build would only fail the same way.
-const BUILD_CAN_FIX = new Set(["expiry_warning", "runner_retries_exhausted", "expiring_retrying", "not_due", "built", "building", "enrolled", "asap_waiting"]);
-
-// Sets Guardian's next try to now when the app is close to expiry (or expired
-// in the last two weeks) and nothing is building or waiting to.
-export function startExpiringTries(s: RepoState, now: number): boolean {
-  if (s.paused || s.checkOnly || s.mode === "dry" || s.autoBuilds === false) return false;
-  if (!nearExpiry(s, now) || s.run || s.scheduled || s.asap) return false;
-  if (s.phase === "following" || s.phase === "retry_wait") return false;
-  if (s.phase === "attention" && !BUILD_CAN_FIX.has(s.lastOutcome ?? "")) return false;
-  s.scheduled = { at: now, setAt: now, auto: true };
-  s.nextAt = Math.min(s.nextAt, now);
-  return true;
-}
-
-// Leaves nothing for a check-only repo's timer to act on: no build to follow
-// or retry, no build it asked for, no extra tries. Only the weekly look.
-export function holdForCheck(s: RepoState, now: number): RepoState {
-  s.checkOnly = true;
-  if (s.run) {
-    s.run = undefined;
-    if (s.phase === "following" || s.phase === "retry_wait") {
-      s.phase = "idle";
-      s.lastOutcome = "building";
-    }
-  }
-  s.asap = undefined;
-  s.scheduled = undefined;
-  s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
-  return s;
-}
-
-// A build the person asked for. Starts tonight's tries now if the window is
-// open, otherwise waits for it.
-export function requestAsap(s: RepoState, now: number): boolean {
-  if (s.asap) return false;
-  s.asap = { setAt: now, nextAt: firstAsapTry(now), nights: 0, tries: 0, tonight: 0 };
-  return true;
-}
-
-// Every build Guardian follows gets the overnight pace of Build as soon as
-// possible: during the overnight window, when a try gets no Mac, the next
-// starts 8 to 12 minutes later instead of following the slower ladder. Overnight,
-// US time, is when GitHub most often has a Mac free.
-export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean }, now: number): boolean {
-  return !r.asap && !r.othersRetry && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now);
-}
-
-// During an all-day window (a quiet holiday at GitHub), a build that got no
-// Mac overnight is tried again now instead of waiting for tonight or Sunday:
-// Build as soon as possible's next try moves up, and a repo whose retries ran
-// out gets another round. Returns what changed, for the log.
-export function holidayRetry(s: RepoState, now: number): string | null {
-  if (s.paused || s.checkOnly || s.mode === "dry" || !inAllDayWindow(now)) return null;
-  if (s.asap && !s.run && s.asap.nextAt > now) {
-    s.asap.nextAt = now;
-    s.nextAt = Math.min(s.nextAt, now);
-    return "GitHub is likely quiet today, so Guardian keeps trying your build through the day instead of waiting for tonight.";
-  }
-  if (s.phase === "attention" && (s.lastOutcome === "runner_retries_exhausted" || s.lastOutcome === "expiring_retrying") && !s.run && !s.scheduled && !s.asap) {
-    s.scheduled = { at: now, setAt: now, auto: true, reason: "no_mac_overnight" };
-    s.nextAt = Math.min(s.nextAt, now);
-    return "GitHub is likely quiet today, so Guardian is trying your build again now instead of waiting for the next check.";
-  }
-  return null;
-}
-
-// The person asked for a build ASAP while Guardian was already following or
-// retrying one: that build counts as their first try. One waiting to retry
-// tries again now if tonight's window is open.
-export function adoptForAsap(s: RepoState, now: number): void {
-  if (!s.run || !s.asap) return;
-  s.run.asap = true;
-  s.asap.tries = Math.max(s.asap.tries, 1);
-  s.asap.tonight = inNight(now) ? Math.max(s.asap.tonight, 1) : s.asap.tonight;
-  if (s.phase === "retry_wait" && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now)) {
-    s.run.retryAt = Math.min(s.run.retryAt ?? now, now);
-    s.nextAt = s.run.retryAt;
-  }
-}
-
-// Right away if tonight's window is open and a try still fits, otherwise when it opens.
-export function firstAsapTry(now: number): number {
-  return inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now) ? now : nextNightStart(now);
-}
-
-// Builds people scheduled for a time of their choosing become builds as soon
-// as possible: Guardian now picks the hours that have a chance.
-export function migrateScheduled(s: RepoState, now: number): boolean {
-  if (!s.scheduled || s.scheduled.auto) return false;
-  if (!s.asap) s.asap = { setAt: s.scheduled.setAt, nextAt: firstAsapTry(now), nights: 0, tries: 0, tonight: 0 };
-  s.scheduled = undefined;
-  if (s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, s.asap.nextAt);
-  return true;
-}
-
-// Keeps a repo's weekly check time in step with the current rules, so a
-// change to when Guardian checks applies to repos already enrolled. A check
-// that is already due is left alone, so it still runs this wake.
-export function refreshSchedule(s: RepoState, app: AppConfig, now: number): boolean {
-  const check = defaultCheckTime(app.slot);
-  const offset = repoOffsetMinutes(s.repoId);
-  const same = s.check.weekday === check.weekday && s.check.hour === check.hour && s.check.minute === check.minute && s.offsetMinutes === offset;
-  if (same) return false;
-  s.check = check;
-  s.offsetMinutes = offset;
-  if ((s.phase === "idle" || s.phase === "attention") && now < s.nextAt - MINUTE) s.nextAt = nextWake(s, now);
-  return true;
-}
-
+// The "Check status" job, where every app tests GH_PAT, when it ran to the end.
+const passedCheckStatus = (j: Job) => /^check status/i.test(j.name.trim()) && j.conclusion === "success";

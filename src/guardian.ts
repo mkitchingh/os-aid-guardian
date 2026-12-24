@@ -3,7 +3,9 @@ import { cfConfig, listDestinations, splitCc } from "./alerts";
 import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { adoptForAsap, Engine, holidayRetry, holdForCheck, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
+import { Engine } from "./engine";
+import { adoptForAsap, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap } from "./rules";
+import { initialState, type Mode, type RepoState } from "./state";
 import { inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
@@ -36,9 +38,6 @@ export interface Enrollment {
   copy?: boolean; // not a fork: a copy or import with the official workflows
 }
 
-// One instance per protected repo, named by the repo's numeric ID. It owns that
-// repo's state and wakes itself with an alarm, so a thousand repos are a
-// thousand small independent timers rather than one big loop.
 // How long a new signup waits before Guardian changes anything on GitHub, so
 // someone who came only to check can say so first.
 const ENROLL_GRACE = 10 * 60_000;
@@ -55,6 +54,9 @@ function sent(s: RepoState, kind: string) {
   if ((kind === "build_failed" || kind === "heads_up") && s.failure?.runUrl) s.failEmailed = s.failure.runUrl;
 }
 
+// One instance per protected repo, named by the repo's numeric ID. It owns that
+// repo's state and wakes itself with an alarm, so a thousand repos are a
+// thousand small independent timers rather than one big loop.
 export class RepoGuardian extends DurableObject<Env> {
   private app: GitHubApp | null = null;
   private queue: Promise<unknown> = Promise.resolve();
@@ -98,20 +100,25 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
+  // Runs one engine step. The engine handles GitHub errors itself, so an error
+  // here is a bug or a platform fault: it's logged, and the state is left as
+  // it was (or as fallback says) rather than lost.
+  private async safely(engine: Engine, step: () => Promise<RepoState>, fallback: RepoState): Promise<RepoState> {
+    try {
+      return await step();
+    } catch (err) {
+      engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
+      return fallback;
+    }
+  }
+
   private async run(reason: "alarm" | "check_now"): Promise<RepoState | undefined> {
     const s = await this.load();
     if (!s) return undefined;
     s.mode = this.mode();
     const engine = this.engine();
-    let next: RepoState;
-    try {
-      next = await engine.wake(s, reason);
-    } catch (err) {
-      // Engine handles GitHub errors itself; this is a bug or a platform fault.
-      // Log it and try again in 15 minutes rather than going silent.
-      engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
-      next = { ...s, nextAt: Date.now() + 15 * 60_000 };
-    }
+    // On a fault, try again in 15 minutes rather than going silent.
+    const next = await this.safely(engine, () => engine.wake(s, reason), { ...s, nextAt: Date.now() + 15 * 60_000 });
     await this.notify(next, engine.events);
     await this.persist(next, engine.events);
     return next;
@@ -255,12 +262,7 @@ export class RepoGuardian extends DurableObject<Env> {
         return publicStatus(s);
       }
       const engine = this.engine();
-      let next = s;
-      try {
-        next = await engine.firstLook(s);
-      } catch (err) {
-        engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
-      }
+      const next = await this.safely(engine, () => engine.firstLook(s), s);
       // The person may have come to check, not to protect. They say so when
       // they land back on their page, seconds from now, so nothing on GitHub
       // happens for the first 10 minutes.
@@ -287,8 +289,6 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
-  // Brings the stored weekly check time up to date after a rules change,
-  // without running a check.
   // Sends an alert that was held back because no address was set yet.
   async catchUpEmail(): Promise<void> {
     await this.serial(async () => {
@@ -301,14 +301,18 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
+  // Called by the sweep, once per repo, after a rules change (SCHEDULE_VERSION
+  // in index.ts). Brings the repo up to date without running a check: its
+  // weekly check time, a failure cause or upload date older rules got wrong,
+  // and any tries the new rules start now.
   async refresh(): Promise<void> {
     await this.serial(async () => {
       const s = await this.load();
       if (!s) return;
+      const before = JSON.stringify(s);
       const app = appByKey(s.appKey);
-      const rescheduled = Boolean(app && refreshSchedule(s, app, Date.now()));
-      const migrated = migrateScheduled(s, Date.now());
-      const moved = rescheduled || migrated;
+      if (app) refreshSchedule(s, app, Date.now());
+      migrateScheduled(s, Date.now());
       // Also fill in a failure cause that couldn't be read when it was recorded.
       const engine = this.engine();
       const next = await engine.fillCause(s);
@@ -318,7 +322,8 @@ export class RepoGuardian extends DurableObject<Env> {
       // A quiet holiday at GitHub: a build that got no Mac overnight tries again now.
       const holiday = holidayRetry(next, Date.now());
       if (holiday) engine.events.push({ kind: "holiday_retry", detail: holiday });
-      if (holiday || kicked || moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread || next.uploadReread !== s.uploadReread) await this.persist(next, engine.events);
+      // Saved whenever anything changed, so a new rule never needs adding here.
+      if (kicked || holiday || engine.events.length || JSON.stringify(next) !== before) await this.persist(next, engine.events);
     });
   }
 
@@ -329,12 +334,7 @@ export class RepoGuardian extends DurableObject<Env> {
       if (!s) return;
       s.mode = this.mode();
       const engine = this.engine();
-      let next = s;
-      try {
-        next = await engine.lookNow(s);
-      } catch (err) {
-        engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
-      }
+      const next = await this.safely(engine, () => engine.lookNow(s), s);
       if (next === s) return;
       await this.notify(next, engine.events);
       await this.persist(next, engine.events);
@@ -385,8 +385,6 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
-  // A one-off build at a time the person picks. One per repo; a new one
-  // replaces the old.
   // The person asked for a build as soon as possible. Guardian picks the
   // hours: it starts now if the overnight window is open, otherwise tonight.
   async buildAsap(): Promise<{ ok: true; startsAt: number; already: boolean } | { ok: false; error: string }> {
@@ -452,12 +450,7 @@ export class RepoGuardian extends DurableObject<Env> {
       s.mode = this.mode();
       await this.ctx.storage.delete("graceUntil"); // they've decided: no more waiting
       const engine = this.engine();
-      let next = s;
-      try {
-        next = await engine.firstLook(s);
-      } catch (err) {
-        engine.events.push({ kind: "internal_error", detail: String(err).slice(0, 300) });
-      }
+      const next = await this.safely(engine, () => engine.firstLook(s), s);
       const events = [{ kind: "protection_on", detail: quiet ? "Protection turned on for you." : "You turned on protection." }, ...engine.events];
       if (!quiet) await this.notify(next, events);
       await this.persist(next, events);

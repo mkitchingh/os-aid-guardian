@@ -4,6 +4,9 @@ import { cfConfig, DESTINATION_LIMIT, ensureDestination, listDestinations, split
 import { appByKey, APPS } from "./apps";
 import type { Env } from "./guardian";
 import { FROM, noteEmail, testEmail } from "./notify";
+import { esc } from "./html";
+import { TESTFLIGHT_DAYS } from "./decide";
+import { DAY } from "./time";
 
 // The operator's pages: totals, the approval queue, a searchable table of
 // everyone, a page per repo, and setup details. Built to stay usable with
@@ -39,8 +42,6 @@ interface EventRow {
   run_url: string | null;
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
 const fmt = (ms: number | null) =>
   ms === null
     ? "never"
@@ -54,7 +55,7 @@ const fmt = (ms: number | null) =>
         timeZoneName: "short",
       }).format(ms);
 
-const PROBLEMS: Record<string, string> = {
+export const PROBLEMS: Record<string, string> = {
   build_failed: "the last build failed and needs a person to fix it",
   runner_retries_exhausted: "GitHub could not find a Mac after all retries",
   stuck: "a build has been running for more than 10 hours",
@@ -64,6 +65,7 @@ const PROBLEMS: Record<string, string> = {
   repo_changed: "the repo was renamed, archived or disabled",
   expiry_warning: "the TestFlight build expires soon with no new build",
   expiring_retrying: "the app expires soon and GitHub had no Mac, so Guardian keeps starting new rounds of tries",
+  asap_gave_up: "Build as soon as possible got no Mac on any night for two weeks, so Guardian stopped trying",
 };
 
 const RESULTS: Record<string, string> = {
@@ -262,7 +264,7 @@ ${pending
       }).join("")}</tr>
 ${rows
   .map((r) => {
-    const expires = r.last_upload_at ? r.last_upload_at + 90 * 86_400_000 : null;
+    const expires = r.last_upload_at ? r.last_upload_at + TESTFLIGHT_DAYS * DAY : null;
     return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.check_only ? ' <span class="muted">(check only)</span>' : ""}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
 <td>${esc(r.account_login ?? "")}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
 <td><span class="pill ${esc(r.status)}">${esc(STATUS_LABEL[r.status] ?? r.status)}</span></td>

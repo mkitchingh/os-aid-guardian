@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RepoState } from "../src/engine";
+import type { RepoState } from "../src/state";
 import { emailEvent, planEmail, renderEmail } from "../src/notify";
 import { DAY } from "../src/time";
 
@@ -176,7 +176,7 @@ describe("a license-agreement failure", () => {
   it("doesn't also say the log names a secret", async () => {
     const { renderEmail } = await import("../src/notify");
     const { APPS } = await import("../src/apps");
-    const { initialState } = await import("../src/engine");
+    const { initialState } = await import("../src/state");
     const now = Date.parse("2026-12-23T15:00:00Z");
     const s = {
       ...initialState({ repoId: 1, fullName: "n/Trio", installationId: 1, app: APPS[0]!, check: { weekday: 0, hour: 6, minute: 48 }, offsetMinutes: 0, mode: "live", now }),
