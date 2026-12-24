@@ -67,7 +67,21 @@ export function inMonthlyWindow(at: number): boolean {
 export const NIGHT_START_UTC = 4; // about 10 PM Central
 export const NIGHT_END_UTC = 13; // about 7 AM Central
 
+// Days when GitHub is likely quiet all day, so the overnight pace runs around
+// the clock: from the end of one night to the end of the last night, in UTC.
+// Christmas Eve and Christmas Day 2026.
+export const ALL_DAY_WINDOWS: [number, number][] = [[Date.parse("2026-12-24T13:00:00Z"), Date.parse("2026-12-26T13:00:00Z")]];
+
+export function inAllDayWindow(t: number): boolean {
+  return Boolean(allDay(t));
+}
+
+function allDay(t: number): [number, number] | undefined {
+  return ALL_DAY_WINDOWS.find(([a, b]) => t >= a && t < b);
+}
+
 export function inNight(t: number): boolean {
+  if (allDay(t)) return true;
   const h = new Date(t).getUTCHours();
   return h >= NIGHT_START_UTC && h < NIGHT_END_UTC;
 }
@@ -78,12 +92,18 @@ export function nextNightStart(t: number): number {
   d.setUTCHours(NIGHT_START_UTC, 0, 0, 0);
   let s = d.getTime();
   while (s <= t) s += DAY;
-  return s;
+  // An all-day window that opens sooner counts as the next night.
+  const sooner = ALL_DAY_WINDOWS.find(([a]) => a > t && a < s);
+  return sooner ? sooner[0] : s;
 }
 
 // When the window that t falls in ends (t must be inside one).
 export function nightEnd(t: number): number {
+  const day = allDay(t);
+  if (day) return day[1];
   const d = new Date(t);
   d.setUTCHours(NIGHT_END_UTC, 0, 0, 0);
-  return d.getTime();
+  const end = d.getTime();
+  // A night that runs straight into an all-day window ends when that window does.
+  return ALL_DAY_WINDOWS.find(([a]) => a === end)?.[1] ?? end;
 }

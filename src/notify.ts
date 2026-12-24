@@ -157,6 +157,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         upstream_updates: `${app} has updates your fork didn't have yet`,
         expiring_soon: "your app was close to expiring",
         fixed_retry: "you said you fixed the problem",
+        no_mac_overnight: "GitHub had no Mac for it overnight",
       };
       const reason = b?.reason ? why[b.reason] : undefined;
       steps.push(

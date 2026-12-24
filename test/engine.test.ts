@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { adoptForAsap, Engine, holdForCheck, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
+import { adoptForAsap, Engine, holdForCheck, holidayRetry, startExpiringTries, initialState, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, type Client, type RepoState, progressOf, refreshSchedule, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
@@ -1467,6 +1467,31 @@ describe("a person's own build that Guardian kept restarting", () => {
   });
 });
 
+describe("a quiet holiday at GitHub", () => {
+  it("runs the overnight pace all day on Christmas Eve and Christmas Day, and ends Dec 26 at 7 AM Central", () => {
+    expect(inNight(utc("2026-12-24T18:00:00"))).toBe(true);
+    expect(inNight(utc("2026-12-25T20:00:00"))).toBe(true);
+    expect(nightEnd(utc("2026-12-24T18:00:00"))).toBe(utc("2026-12-26T13:00:00"));
+    expect(inNight(utc("2026-12-26T18:00:00"))).toBe(false);
+    expect(inNight(utc("2026-12-23T18:00:00"))).toBe(false);
+  });
+
+  it("moves up a Build as soon as possible try that was waiting for tonight, and gives a repo whose retries ran out another round", () => {
+    now = utc("2026-12-24T14:30:00");
+    const a = state("live", { lastUploadAt: now - 16 * DAY, nextAt: utc("2026-12-25T04:00:00"), asap: { setAt: now - DAY, nextAt: utc("2026-12-25T04:00:00"), nights: 1, tries: 21, tonight: 0 } });
+    expect(holidayRetry(a, now)).toContain("through the day");
+    expect(a.asap?.nextAt).toBe(now);
+    expect(nextWake(a, now)).toBe(now);
+    const b = state("live", { phase: "attention", lastOutcome: "runner_retries_exhausted", lastUploadAt: now - 40 * DAY, nextAt: now + 3 * DAY });
+    expect(holidayRetry(b, now)).toContain("trying your build again now");
+    expect(b.scheduled).toEqual({ at: now, setAt: now, auto: true, reason: "no_mac_overnight" });
+    // Not for a failure someone has to fix, a paused repo, or outside the window.
+    expect(holidayRetry(state("live", { phase: "attention", lastOutcome: "build_failed", nextAt: now }), now)).toBeNull();
+    expect(holidayRetry(state("live", { ...b, paused: true }), now)).toBeNull();
+    expect(holidayRetry(state("live", { phase: "attention", lastOutcome: "runner_retries_exhausted", nextAt: now }), utc("2026-12-27T15:00:00"))).toBeNull();
+  });
+});
+
 describe("a run deleted on GitHub", () => {
   it("stops following it and picks up a build that landed since", async () => {
     now = utc("2026-12-23T22:00:00");
@@ -1673,8 +1698,8 @@ describe("an app about to expire", () => {
     const s2 = await e2.wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 896, url: "https://gh/runs/896", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
     expect(s2.run?.retryAt).toBe(now + 5 * MINUTE);
     // In the day the ladder stays.
-    now = utc("2026-12-24T16:00:00");
-    gh.runs = [run({ id: 899, status: "completed", conclusion: "failure", created_at: "2026-12-24T15:40:00Z" })];
+    now = utc("2026-12-27T16:00:00");
+    gh.runs = [run({ id: 899, status: "completed", conclusion: "failure", created_at: "2026-12-27T15:40:00Z" })];
     failNoRunner();
     const s3 = await engine().wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 899, url: "https://gh/runs/899", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
     expect(s3.run?.retryAt).toBe(now + 30 * MINUTE);
