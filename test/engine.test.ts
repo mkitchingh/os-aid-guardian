@@ -1290,6 +1290,61 @@ describe("living alongside other helpers", () => {
   });
 });
 
+describe("I fixed it, try again", () => {
+  function failedRun(minutesAgo: number) {
+    gh.runs = [run({ id: 700, status: "completed", conclusion: "failure", created_at: new Date(now - minutesAgo * MINUTE).toISOString(), html_url: "https://gh/runs/700" })];
+    gh.jobs.set(700, [job({ id: 7001, name: "Build", conclusion: "failure" })]);
+  }
+  const failedState = () => state("live", { phase: "attention", lastOutcome: "build_failed", lastUploadAt: now - 10 * DAY, nextAt: now + 3 * DAY, failure: { cause: "watch", summary: "x", runUrl: "https://gh/runs/700" } as unknown as RepoState["failure"] });
+
+  it("starts a new build instead of reading the failed one again, even when no build is due", async () => {
+    now = utc("2026-12-23T20:30:00");
+    failedRun(120);
+    gh.ahead = 0;
+    const e = engine();
+    const s = await e.wake(failedState(), "check_now");
+    expect(kinds(e)).not.toContain("found_recent_run");
+    expect(e.events.find((x) => x.kind === "dispatched")?.detail).toContain("fixed_retry");
+    expect(s.phase).toBe("following");
+    expect(s.run?.id).not.toBe(700);
+  });
+
+  it("still follows a build that's running", async () => {
+    now = utc("2026-12-23T20:30:00");
+    failedRun(120);
+    gh.runs[0] = { ...gh.runs[0]!, status: "in_progress", conclusion: null };
+    const e = engine();
+    const s = await e.wake(failedState(), "check_now");
+    expect(kinds(e)).toContain("found_recent_run");
+    expect(gh.mutations()).not.toContain("dispatch");
+    expect(s.run?.id).toBe(700);
+  });
+
+  it("leaves the weekly check as it was", async () => {
+    now = utc("2026-12-23T20:30:00");
+    failedRun(120);
+    const e = engine();
+    await e.wake({ ...failedState(), nextAt: now }, "alarm");
+    expect(kinds(e)).toContain("found_recent_run");
+    expect(gh.mutations()).not.toContain("dispatch");
+  });
+
+  it("drops Guardian's own extra try once a build starts another way", async () => {
+    now = utc("2026-12-23T20:30:00");
+    gh.runs = [];
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: now - 88 * DAY, nextAt: now + 3 * DAY, scheduled: { at: now - MINUTE, setAt: now - 5 * MINUTE, auto: true } }), "check_now");
+    expect(kinds(e)).toContain("dispatched");
+    expect(s.scheduled).toBeUndefined();
+  });
+
+  it("says why it built in the success email", () => {
+    now = utc("2026-12-23T20:00:00");
+    const s = state("live", { lastUploadAt: now, justBuilt: { at: now, runUrl: "https://gh/runs/1", reason: "fixed_retry", attempts: 1, reenabled: 0, manual: false } });
+    expect(renderEmail("built_by_guardian", s, now).text).toContain("because you said you fixed the problem");
+  });
+});
+
 describe("an app that comes in close to expiry", () => {
   const left = (days: number) => now - (90 - days) * DAY;
 

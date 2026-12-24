@@ -152,6 +152,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         monthly_overdue: "your last build was more than 35 days old",
         upstream_updates: `${app} has updates your fork didn't have yet`,
         expiring_soon: "your app was close to expiring",
+        fixed_retry: "you said you fixed the problem",
       };
       const reason = b?.reason ? why[b.reason] : undefined;
       steps.push(b?.asap ? "Guardian started the build you asked for" : b?.manual ? "Guardian started the build you scheduled" : `Guardian started the build${reason ? ` because ${reason}` : ""}`);
