@@ -65,7 +65,7 @@ Sign in with GitHub at [guardian.mkitchin.com](https://guardian.mkitchin.com) to
 
 - **Its status**: protected, building now, needs a look, or paused. If something needs you, the card tells you what.
 - **Three dates**: your last TestFlight build, about when that build expires (TestFlight builds last 90 days), and your next monthly build.
-- **Check now**, which runs Guardian's check immediately. After a failed build, this button says **I fixed it, try again**.
+- **Check now**, which runs Guardian's check immediately. After a failed build, this button says **I fixed it, try again** and starts a new build. When GitHub had no Mac or the app is close to expiring, it says **Build now** and starts a build.
 - **Pause**, which stops Guardian for that app until you press **Resume**.
 - **Build as soon as possible**, for when you need a build (see below).
 
