@@ -41,7 +41,7 @@ const GH_PAT_REPLACE = [
 ];
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 5;
+export const RULES_VERSION = 6;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -66,7 +66,7 @@ const RULES: Rule[] = [
     match: /assign the trio app group|provisioning profile "match appstore [^"]*\.trio\.watchkitapp[^"]*" doesn'?t (include|support) the .*app group/i,
     cause: "Trio 1.1.0's Apple Watch app needs the Trio App Group, and it isn't on all of your Trio identifiers yet.",
     fix: [
-      "On developer.apple.com, open Identifiers and add your Trio App Group to Trio Watch App and Trio Watch Complication (the error line below names the ones that are missing), then Save. You only need to do this once.",
+      "On developer.apple.com, open Identifiers and add your Trio App Group to Trio Watch App and Trio Watch Complication (the error line from the build log names the ones that are missing), then Save. You only need to do this once.",
       "Steps: https://triodocs.org/install/build/browser/actions/prepare-app/#add-trio-app-group-to-identifiers",
       RUN_AGAIN,
     ],
