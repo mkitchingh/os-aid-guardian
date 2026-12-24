@@ -227,7 +227,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       return {
         subject: `${app}: no Mac last night, trying again tonight`,
         headline: `GitHub didn't have a Mac for your ${app} build last night`,
-        what: `Guardian tried your ${app} build ${tries} overnight, and GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup. Guardian will keep going tonight, overnight US time, and every night after until your build lands.${expiryLine}`,
+        what: `Guardian tried your ${app} build ${tries} overnight, and GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup. Guardian will try again tonight, and every night after, until your build lands.${expiryLine}`,
         todo: ["Nothing. You'll get an email as soon as your build is on TestFlight."],
         footer: "You get one of these each morning Guardian is still trying. To stop, press Stop trying on your Guardian page.",
       };
