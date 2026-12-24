@@ -1,6 +1,6 @@
 # Running the hosted service
 
-How to operate Guardian at [guardian.mkitchin.com](https://guardian.mkitchin.com). For what Guardian does and how it is built, see the [README](../README.md).
+How to operate Guardian at [guardian.mkitchin.com](https://guardian.mkitchin.com). For what Guardian does, see the [README](../README.md). For how it is built, see [TECHNICAL.md](TECHNICAL.md).
 
 ## Where everything lives
 
