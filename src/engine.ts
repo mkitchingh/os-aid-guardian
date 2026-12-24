@@ -14,6 +14,8 @@ import {
   recentRun,
   type ForkSettings,
   type DueReason,
+  runStartedAt,
+  uploadTime,
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
 import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts, type Failure } from "./failure";
@@ -165,7 +167,7 @@ export const FOLLOW_EVERY = 15 * MINUTE;
 const UPLOAD_LOOKBACK = 100 * DAY;
 const UPLOAD_MAX_CHECKS = 15;
 // Bump when the way the last upload is found changes, so every repo is looked at again.
-export const UPLOAD_RULES = 1;
+export const UPLOAD_RULES = 2;
 export const STUCK_AFTER = 10 * HOUR;
 
 export class Engine {
@@ -474,22 +476,25 @@ export class Engine {
   // workflow, on any branch, newest first: a run that succeeded without
   // building (nothing to build) doesn't hide an older one that did. Returns
   // null when there's nothing newer.
-  private async findLastUpload(s: RepoState, app: AppConfig, gh: Client, runs: Run[], workflowId?: number): Promise<number | null> {
+  private async findLastUpload(s: RepoState, app: AppConfig, gh: Client, runs: Run[], workflowId?: number, opts: { from?: number; max?: number } = {}): Promise<number | null> {
     const now = this.deps.now();
-    const known = s.lastUploadAt ?? 0;
+    const known = opts.from ?? s.lastUploadAt ?? 0;
     const seen = new Map<number, Run>();
     for (const r of runs) if (r.status === "completed" && r.conclusion === "success") seen.set(r.id, r);
     if (workflowId !== undefined && gh.listSuccessfulRuns) {
       for (const r of await gh.listSuccessfulRuns(s.fullName, workflowId, 50)) seen.set(r.id, r);
     }
-    const at = (r: Run) => Date.parse(r.updated_at ?? r.created_at);
+    // A build that started before the known one can't be newer (a few hours'
+    // slack for a long build).
     const candidates = [...seen.values()]
-      .filter((r) => at(r) > known && now - at(r) < UPLOAD_LOOKBACK)
-      .sort((a, b) => at(b) - at(a))
-      .slice(0, UPLOAD_MAX_CHECKS);
+      .filter((r) => runStartedAt(r) > known - 6 * HOUR && now - runStartedAt(r) < UPLOAD_LOOKBACK)
+      .sort((a, b) => runStartedAt(b) - runStartedAt(a))
+      .slice(0, opts.max ?? UPLOAD_MAX_CHECKS);
     for (const r of candidates) {
       const jobs = await gh.listJobs(s.fullName, r.id);
-      if (classifyRun(r, jobs, app.buildJob) === "built") return at(r);
+      if (classifyRun(r, jobs, app.buildJob) !== "built") continue;
+      const at = uploadTime(r, jobs, app.buildJob);
+      if (at > known) return at;
     }
     return null;
   }
@@ -576,7 +581,7 @@ export class Engine {
       case "built":
         await this.checkToken(s, jobs, gh);
         this.recordRunnerWait(run, jobs);
-        s.lastUploadAt = Date.parse(run.updated_at ?? run.created_at);
+        s.lastUploadAt = uploadTime(run, jobs, app.buildJob);
         s.phase = "idle";
         s.lastOutcome = "built";
         s.failure = undefined;
@@ -740,12 +745,14 @@ export class Engine {
     try {
       const repo = await gh.getRepo(s.fullName);
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
-      const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 20), wf.id);
+      // From scratch, so a date set wrong by older rules is corrected either way.
+      const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 20), wf.id, { from: 0, max: 25 });
       s.uploadReread = UPLOAD_RULES;
-      if (landed === null) return;
+      if (landed === null || landed === s.lastUploadAt) return;
       const now = this.deps.now();
+      const was = s.lastUploadAt;
       s.lastUploadAt = landed;
-      this.log("upload_found", `Found a newer build on TestFlight, from ${new Date(landed).toISOString().slice(0, 10)}. The app ${expiryWords(daysLeft(landed, now))}.`);
+      this.log("upload_found", `${was !== null && landed < was ? "Corrected the date of the last build on TestFlight" : "Found a newer build on TestFlight"}, from ${new Date(landed).toISOString().slice(0, 10)}. The app ${expiryWords(daysLeft(landed, now))}.`);
       if (s.scheduled?.auto && !nearExpiry(s, now)) s.scheduled = undefined;
       if (s.phase === "attention" && (s.lastOutcome === "expiry_warning" || s.lastOutcome === "expiring_retrying") && daysLeft(landed, now) > 30) {
         s.phase = "idle";
@@ -866,7 +873,7 @@ export class Engine {
         const jobs = await gh.listJobs(s.fullName, last.id);
         await this.checkToken(s, jobs, gh);
         const verdict = classifyRun(last, jobs, app.buildJob);
-        const newer = !knownUpload || Date.parse(last.updated_at ?? last.created_at) > knownUpload;
+        const newer = !knownUpload || runStartedAt(last) > knownUpload;
         if (verdict === "built" && newer && clearFixed && s.phase === "attention" && FIXED_BY_A_BUILD.has(s.lastOutcome ?? "")) {
           s.phase = "idle";
           s.lastOutcome = "built";
@@ -942,11 +949,12 @@ export class Engine {
       const listed = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).concat(wf.id !== undefined && gh.listSuccessfulRuns ? await gh.listSuccessfulRuns(s.fullName, wf.id, 20) : []);
       const runs = [...new Map(listed.map((r) => [r.id, r])).values()]
         .filter((r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since)
-        .sort((a, b) => Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at))
+        .sort((a, b) => runStartedAt(b) - runStartedAt(a))
         .slice(0, UPLOAD_MAX_CHECKS);
       for (const r of runs) {
-        if (classifyRun(r, await gh.listJobs(s.fullName, r.id), app.buildJob) !== "built") continue;
-        const at = Date.parse(r.updated_at ?? r.created_at);
+        const jobs = await gh.listJobs(s.fullName, r.id);
+        if (classifyRun(r, jobs, app.buildJob) !== "built") continue;
+        const at = uploadTime(r, jobs, app.buildJob);
         s.lastUploadAt = Math.max(s.lastUploadAt ?? 0, at);
         s.run = undefined;
         s.phase = "idle";

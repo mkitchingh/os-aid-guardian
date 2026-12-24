@@ -29,6 +29,25 @@ export function neverStarted(job: Job): boolean {
   );
 }
 
+// When a run (its latest attempt) started. A run's updated_at is no use for
+// this: GitHub changes it long after the run, for example when its logs or
+// artifacts expire, so a build from August can look like one from December.
+export function runStartedAt(run: Run): number {
+  return Date.parse(run.run_started_at ?? run.created_at);
+}
+
+// When a build reached TestFlight: when its build job finished, or failing
+// that, when the run started.
+export function uploadTime(run: Run, jobs: Job[], buildJob: string): number {
+  const done = jobs.find((j) => isBuildJob(j, buildJob))?.completed_at;
+  if (done) return Date.parse(done);
+  // Without the job's time, updated_at only counts when it's within a build's
+  // length of the start: later than that, GitHub changed the run afterwards.
+  const started = runStartedAt(run);
+  const updated = run.updated_at ? Date.parse(run.updated_at) : NaN;
+  return updated >= started && updated - started < 6 * 60 * 60_000 ? updated : started;
+}
+
 export function classifyRun(run: Run, jobs: Job[], buildJob: string): RunVerdict {
   if (run.status !== "completed") return "running";
   const build = jobs.find((j) => isBuildJob(j, buildJob));
