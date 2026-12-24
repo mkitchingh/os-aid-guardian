@@ -1360,6 +1360,25 @@ describe("when a build reached TestFlight", () => {
 });
 
 describe("looking again for the last upload, once", () => {
+  it("clears a date that older rules made up, when no build in 100 days reached TestFlight", async () => {
+    now = utc("2026-12-23T20:00:00");
+    // Built in May; GitHub touched the run on Dec 3, and older rules took that as the build date.
+    gh.runs = [run({ id: 863, status: "completed", conclusion: "success", created_at: "2026-05-08T01:52:00Z", updated_at: "2026-12-03T00:49:00Z" })];
+    gh.jobs.set(863, [job({ id: 8630, conclusion: "success", completed_at: "2026-05-08T02:30:00Z" })]);
+    const e = engine();
+    const s = await e.fillCause(state("live", { lastUploadAt: utc("2026-12-03T00:49:00"), nextAt: now + DAY }));
+    expect(s.lastUploadAt).toBeNull();
+    expect(kinds(e)).toEqual(["upload_found"]);
+  });
+
+  it("keeps the date when it couldn't read every run", async () => {
+    now = utc("2026-12-23T20:00:00");
+    gh.runs = Array.from({ length: 30 }, (_, i) => run({ id: 1000 + i, status: "completed", conclusion: "success", event: "schedule", created_at: new Date(now - (i + 1) * DAY).toISOString() }));
+    for (let i = 0; i < 30; i++) gh.jobs.set(1000 + i, [job({ id: 20000 + i, name: "Build", conclusion: "skipped" })]);
+    const s = await engine().fillCause(state("live", { lastUploadAt: utc("2026-11-01T00:00:00"), nextAt: now + DAY }));
+    expect(s.lastUploadAt).toBe(utc("2026-11-01T00:00:00"));
+  });
+
   it("corrects a date that older rules set too late", async () => {
     now = utc("2026-12-23T20:00:00");
     gh.runs = [run({ id: 862, status: "completed", conclusion: "success", created_at: "2026-10-13T21:20:00Z", updated_at: "2026-12-21T21:12:00Z" })];

@@ -167,7 +167,7 @@ export const FOLLOW_EVERY = 15 * MINUTE;
 const UPLOAD_LOOKBACK = 100 * DAY;
 const UPLOAD_MAX_CHECKS = 15;
 // Bump when the way the last upload is found changes, so every repo is looked at again.
-export const UPLOAD_RULES = 2;
+export const UPLOAD_RULES = 3;
 export const STUCK_AFTER = 10 * HOUR;
 
 export class Engine {
@@ -476,20 +476,26 @@ export class Engine {
   // workflow, on any branch, newest first: a run that succeeded without
   // building (nothing to build) doesn't hide an older one that did. Returns
   // null when there's nothing newer.
-  private async findLastUpload(s: RepoState, app: AppConfig, gh: Client, runs: Run[], workflowId?: number, opts: { from?: number; max?: number } = {}): Promise<number | null> {
+  private async findLastUpload(s: RepoState, app: AppConfig, gh: Client, runs: Run[], workflowId?: number, opts: { from?: number; max?: number; result?: { complete: boolean } } = {}): Promise<number | null> {
     const now = this.deps.now();
     const known = opts.from ?? s.lastUploadAt ?? 0;
     const seen = new Map<number, Run>();
     for (const r of runs) if (r.status === "completed" && r.conclusion === "success") seen.set(r.id, r);
+    let listedAll = false;
     if (workflowId !== undefined && gh.listSuccessfulRuns) {
-      for (const r of await gh.listSuccessfulRuns(s.fullName, workflowId, 50)) seen.set(r.id, r);
+      const listed = await gh.listSuccessfulRuns(s.fullName, workflowId, 50);
+      for (const r of listed) seen.set(r.id, r);
+      // Every successful run in the window was listed: fewer than a page, or the page reaches past it.
+      listedAll = listed.length < 50 || listed.some((r) => now - runStartedAt(r) >= UPLOAD_LOOKBACK);
     }
     // A build that started before the known one can't be newer (a few hours'
     // slack for a long build).
-    const candidates = [...seen.values()]
+    const inWindow = [...seen.values()]
       .filter((r) => runStartedAt(r) > known - 6 * HOUR && now - runStartedAt(r) < UPLOAD_LOOKBACK)
-      .sort((a, b) => runStartedAt(b) - runStartedAt(a))
-      .slice(0, opts.max ?? UPLOAD_MAX_CHECKS);
+      .sort((a, b) => runStartedAt(b) - runStartedAt(a));
+    const max = opts.max ?? UPLOAD_MAX_CHECKS;
+    const candidates = inWindow.slice(0, max);
+    if (opts.result) opts.result.complete = listedAll && inWindow.length <= max;
     for (const r of candidates) {
       const jobs = await gh.listJobs(s.fullName, r.id);
       if (classifyRun(r, jobs, app.buildJob) !== "built") continue;
@@ -746,10 +752,25 @@ export class Engine {
       const repo = await gh.getRepo(s.fullName);
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       // From scratch, so a date set wrong by older rules is corrected either way.
-      const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 20), wf.id, { from: 0, max: 25 });
+      const result = { complete: false };
+      const landed = await this.findLastUpload(s, app, gh, await gh.listRuns(s.fullName, wf.id, repo.default_branch, 20), wf.id, { from: 0, max: 25, result });
       s.uploadReread = UPLOAD_RULES;
-      if (landed === null || landed === s.lastUploadAt) return;
       const now = this.deps.now();
+      // Every successful run of the last 100 days was read and none built, yet
+      // Guardian has a date inside that window: the date came from older rules
+      // and is wrong. Without a known build the app is treated as not built yet.
+      if (landed === null && result.complete && s.lastUploadAt !== null && now - s.lastUploadAt < UPLOAD_LOOKBACK) {
+        this.log("upload_found", "No build on TestFlight in the last 100 days, so the date Guardian had was wrong. It has been cleared.");
+        s.lastUploadAt = null;
+        s.warned = undefined;
+        if (s.phase === "attention" && (s.lastOutcome === "expiry_warning" || s.lastOutcome === "expiring_retrying")) {
+          s.phase = "idle";
+          s.lastOutcome = "not_due";
+        }
+        if (s.scheduled?.auto) s.scheduled = undefined;
+        return;
+      }
+      if (landed === null || landed === s.lastUploadAt) return;
       const was = s.lastUploadAt;
       s.lastUploadAt = landed;
       this.log("upload_found", `${was !== null && landed < was ? "Corrected the date of the last build on TestFlight" : "Found a newer build on TestFlight"}, from ${new Date(landed).toISOString().slice(0, 10)}. The app ${expiryWords(daysLeft(landed, now))}.`);
