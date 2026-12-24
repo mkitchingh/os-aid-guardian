@@ -600,7 +600,7 @@ export class Engine {
           if (s.asap) s.asap.nextAt = nextNightStart(now);
           return this.settle(s);
         }
-        s.nextAt = now + (tracked.asap ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
+        s.nextAt = now + (tracked.asap || nightRush(s, tracked, now) ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
         return;
       case "built":
         await this.checkToken(s, jobs, gh);
@@ -681,6 +681,14 @@ export class Engine {
           s.phase = "idle";
           this.log("left_to_others", "Someone else was restarting this build, and no new attempt started, so Guardian stopped watching it. It will look again at the next check.", run.html_url);
           return this.settle(s);
+        }
+        if (nightRush(s, tracked, now)) {
+          if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+          tracked.retryAt = now + ASAP_RETRY_MIN * MINUTE;
+          s.phase = "retry_wait";
+          s.nextAt = tracked.retryAt;
+          this.log("runner_start", `GitHub didn't give the build a Mac. The app ${expiryWords(daysLeft(s.lastUploadAt!, now))}, so Guardian tries again in ${ASAP_RETRY_MIN} minutes, all night.`, run.html_url);
+          return;
         }
         const delays = retryDelays(s, tracked, now);
         if (tracked.retries >= delays.length) {
@@ -1071,7 +1079,7 @@ export class Engine {
     tracked.firstSeenAt = now;
     tracked.retryAt = undefined;
     s.phase = "following";
-    s.nextAt = now + (tracked.asap ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
+    s.nextAt = now + (tracked.asap || nightRush(s, tracked, now) ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
     if (tracked.asap && s.asap) {
       s.asap.tries += 1;
       s.asap.tonight += 1;
@@ -1144,7 +1152,7 @@ export interface Progress {
 export function progressOf(s: RepoState, now = Date.now()): Progress | null {
   const r = s.run;
   if (!r || (s.phase !== "following" && s.phase !== "retry_wait")) return null;
-  if (r.asap) return null; // no fixed number of tries; the page explains the overnight tries instead
+  if (r.asap || nightRush(s, r, now)) return null; // no fixed number of tries overnight
   const delays = retryDelays(s, r, now);
   const attempts = delays.length + 1;
   if (s.phase === "retry_wait" && r.retryAt) {
@@ -1253,6 +1261,13 @@ export function requestAsap(s: RepoState, now: number): boolean {
   if (s.asap) return false;
   s.asap = { setAt: now, nextAt: firstAsapTry(now), nights: 0, tries: 0, tonight: 0 };
   return true;
+}
+
+// An app close to expiry gets the overnight pace of Build as soon as possible
+// without anyone asking: during the overnight window, when a try gets no Mac,
+// the next starts 5 minutes later instead of following the slower ladder.
+export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean }, now: number): boolean {
+  return !r.asap && !r.othersRetry && s.autoBuilds !== false && nearExpiry(s, now) && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now);
 }
 
 // The person asked for a build ASAP while Guardian was already following or

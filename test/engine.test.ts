@@ -1634,8 +1634,27 @@ describe("an app about to expire", () => {
     gh.jobs.set(gh.runs[0]!.id, [job({ name: "Build", conclusion: "cancelled", runner_name: null, steps: [] })]);
   }
 
+  it("overnight, tries again every 5 minutes instead of following the ladder, without anyone asking", async () => {
+    now = utc("2026-12-24T05:00:00");
+    gh.runs = [run({ id: 895, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:40:00Z" })];
+    failNoRunner();
+    const s0 = state("live", { lastUploadAt: now - 88 * DAY, phase: "following", nextAt: now, run: { id: 895, url: "https://gh/runs/895", startedBy: "guardian", retries: 8, firstSeenAt: now - 20 * MINUTE } });
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    expect(s.run?.retryAt).toBe(now + 5 * MINUTE);
+    expect(e.events.find((x) => x.kind === "runner_start")?.detail).toContain("5 minutes, all night");
+    expect(progressOf(s, now)).toBeNull();
+    // An app with time left keeps the ladder.
+    const e2 = engine();
+    gh.runs = [run({ id: 896, status: "completed", conclusion: "failure", created_at: "2026-12-24T04:40:00Z" })];
+    failNoRunner();
+    const s2 = await e2.wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 896, url: "https://gh/runs/896", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
+    expect(s2.run?.retryAt).toBe(now + 30 * MINUTE);
+  });
+
   it("keeps trying after the retries run out, with one email", async () => {
-    now = utc("2027-01-10T08:43:00"); // a Sunday
+    now = utc("2027-01-10T14:43:00"); // a Sunday, in the day (overnight, an expiring app retries every 5 minutes instead)
     let s = await engine().wake(state("live", { lastUploadAt: utc("2026-10-17T20:00:00"), nextAt: now }), "alarm");
     // About 5 days left, so the longer ladder.
     for (let i = 0; i < MANUAL_RETRY_DELAYS_MIN.length; i++) {
