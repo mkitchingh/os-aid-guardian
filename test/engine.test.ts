@@ -1277,11 +1277,14 @@ describe("living alongside other helpers", () => {
     expect(s.phase).toBe("following"); // still waiting for their next attempt
     now += 31 * MINUTE;
     const e = engine();
+    const c0 = gh.calls.length;
     s = await e.wake({ ...s, nextAt: now }, "alarm");
     expect(kinds(e)).toContain("took_over");
     expect(kinds(e)).not.toContain("left_to_others");
     expect(s.run?.othersRetry).toBeFalsy();
     expect(s.phase).toBe("retry_wait");
+    // Looked for a newer build once, not twice: GitHub calls are limited per wake.
+    expect(gh.calls.slice(c0).filter((c) => c === "listSuccessfulRuns").length).toBe(1);
     const before = gh.mutations().length;
     now = s.nextAt;
     s = await engine().wake(s, "alarm");
@@ -1418,6 +1421,55 @@ describe("a Loop fork that built with the old Build Loop Auto workflow", () => {
   });
 });
 
+describe("a newer build from Loop's older build workflow", () => {
+  it("stops retrying an older run when a build_loop_auto.yml build reached TestFlight since", async () => {
+    now = utc("2027-01-10T15:00:00");
+    const loop = APPS.find((a) => a.key === "loop")!;
+    gh.runs = [run({ id: 700, status: "completed", conclusion: "failure", created_at: "2027-01-10T09:00:00Z" })];
+    gh.jobs.set(700, [job({ conclusion: "cancelled", runner_name: null, steps: [] })]);
+    const auto = run({ id: 871, status: "completed", conclusion: "success", created_at: "2027-01-10T11:00:00Z", workflow_id: 2 });
+    gh.jobs.set(871, [job({ id: 8710, conclusion: "success", completed_at: "2027-01-10T11:40:00Z" })]);
+    const main = gh.workflow;
+    const g = gh as unknown as { getWorkflow: (f: string, file: string) => Promise<Workflow>; listSuccessfulRuns: (f: string, id: number) => Promise<Run[]> };
+    g.getWorkflow = async (_f, file) => (file === "build_loop_auto.yml" ? { ...main, id: 2 } : main);
+    g.listSuccessfulRuns = async (_f, id) => (id === 2 ? [auto] : []);
+    const s0 = { ...state("live", { lastUploadAt: utc("2026-11-01T00:00:00"), phase: "retry_wait", nextAt: now, run: { id: 700, url: "https://gh/runs/700", startedBy: "guardian", retries: 1, firstSeenAt: now - HOUR, retryAt: now } }), appKey: loop.key } as RepoState;
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(kinds(e)).toContain("newer_build");
+    expect(gh.mutations()).toEqual([]);
+    expect(s.run).toBeUndefined();
+    expect(s.lastUploadAt).toBe(utc("2027-01-10T11:40:00"));
+  });
+});
+
+describe("Build as soon as possible in the day of a holiday window", () => {
+  it("says it's trying again today, not tonight", async () => {
+    now = utc("2026-12-24T16:00:00");
+    const e = engine();
+    await e.wake(state("live", { lastUploadAt: now - 40 * DAY, nextAt: now + DAY, asap: { setAt: now - DAY, nextAt: now, nights: 1, tries: 21, tonight: 0 } }), "alarm");
+    const note = e.events.find((x) => x.kind === "asap_night")!.detail;
+    expect(note).toBe("Trying the build you asked for again today, since GitHub is likely quiet.");
+    expect(gh.mutations()).toContain("dispatch");
+  });
+});
+
+describe("the retry note in the day of a holiday window", () => {
+  it("doesn't say all night", async () => {
+    now = utc("2026-12-24T18:00:00");
+    let s = await engine().wake(state("live", { lastUploadAt: now - 40 * DAY, nextAt: now }), "alarm");
+    now += 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ conclusion: "cancelled", runner_name: null, steps: [] })]);
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    const note = e.events.find((x) => x.kind === "runner_start")!.detail;
+    expect(note).toMatch(/tries again in about 20 minutes\.$/);
+    expect(note).not.toContain("all night");
+    expect(s.run?.retryAt).toBe(now + 20 * MINUTE);
+  });
+});
+
 describe("looking again for the last upload, once", () => {
   it("clears a date that older rules made up, when no build in 100 days reached TestFlight", async () => {
     now = utc("2026-12-23T20:00:00");
@@ -1525,6 +1577,14 @@ describe("not hammering GitHub", () => {
     expect(gh.mutations().length).toBe(before);
     expect(kinds(e)).toContain("daily_cap");
     expect(s.nextAt).toBe(utc("2027-01-10T06:00:00") - 2 * HOUR + DAY);
+    // Holding back isn't a problem for the person: the outcome, status and emails stay as they were.
+    expect(s.lastOutcome).toBe("building");
+    expect(publicStatus(s)).toBe("building");
+    // Woken early while still held: nothing restarted, and not said again.
+    const again = engine();
+    s = await again.wake({ ...s, run: { ...s.run!, retryAt: now } }, "alarm");
+    expect(gh.mutations().length).toBe(before);
+    expect(kinds(again)).not.toContain("daily_cap");
   });
 });
 

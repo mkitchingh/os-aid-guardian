@@ -26,7 +26,7 @@ import {
   holdForCheck,
 } from "./rules";
 import type { Client, Deps, GuardianEvent, Phase, RepoState, TrackedRun } from "./state";
-import { DAY, FORK_RUN_GRACE, HOUR, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd } from "./time";
+import { DAY, FORK_RUN_GRACE, HOUR, inNight, inRegularNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd } from "./time";
 
 // the owner can be told what Guardian did.
 // The app's own explanation is often an error line far above the end of the log
@@ -77,8 +77,10 @@ export class Engine {
     }
     hold(at);
     s.nextAt = at;
-    if (s.lastOutcome !== "daily_cap") this.log("daily_cap", `Guardian already restarted this build ${DAILY_RESTART_CAP} times in the last 24 hours, so it waits until ${new Date(at).toISOString()} before trying again, to stay well clear of GitHub's limits.`);
-    s.lastOutcome = "daily_cap";
+    // Said once per hold. The repo's outcome stays what it was: holding back
+    // isn't a problem for the person, and the status and emails shouldn't change.
+    if (s.capUntil !== at) this.log("daily_cap", `Guardian already restarted this build ${DAILY_RESTART_CAP} times in the last 24 hours, so it waits until ${new Date(at).toISOString()} before trying again, to stay well clear of GitHub's limits.`);
+    s.capUntil = at;
     return true;
   }
 
@@ -215,7 +217,7 @@ export class Engine {
       return this.settle(s);
     }
     if (this.capped(s, now, (at) => { a.nextAt = at; })) return;
-    if (a.tonight === 0 && a.tries > 0) this.log("asap_night", `Starting tonight's tries for the build you asked for (night ${a.nights + 1}).`);
+    if (a.tonight === 0 && a.tries > 0) this.log("asap_night", inRegularNight(now) ? `Starting tonight's tries for the build you asked for (night ${a.nights + 1}).` : "Trying the build you asked for again today, since GitHub is likely quiet.");
     a.tries += 1;
     a.tonight += 1;
     await this.start(s, gh, wf, repo.default_branch, "you asked for a build", true);
@@ -412,19 +414,9 @@ export class Engine {
     for (const r of runs) if (r.status === "completed" && r.conclusion === "success") seen.set(r.id, r);
     let listedAll = false;
     if (workflowId !== undefined && gh.listSuccessfulRuns) {
-      const ids = [workflowId];
-      for (const file of app.otherBuildWorkflows ?? []) {
-        // Most forks don't have it: GitHub answers 404.
-        const other = await gh.getWorkflow(s.fullName, file).catch(() => null);
-        if (other && !ids.includes(other.id)) ids.push(other.id);
-      }
-      listedAll = true;
-      for (const id of ids) {
-        const listed = await gh.listSuccessfulRuns(s.fullName, id, 50);
-        for (const r of listed) seen.set(r.id, r);
-        // Every successful run in the window was listed: fewer than a page, or the page reaches past it.
-        if (!(listed.length < 50 || listed.some((r) => now - runStartedAt(r) >= UPLOAD_LOOKBACK))) listedAll = false;
-      }
+      const found = await this.successfulRuns(s, app, gh, workflowId, 50);
+      for (const r of found.runs) seen.set(r.id, r);
+      listedAll = found.listedAll;
     }
     // A build that started before the known one can't be newer (a few hours'
     // slack for a long build).
@@ -441,6 +433,28 @@ export class Engine {
       if (at > known) return at;
     }
     return null;
+  }
+
+  // Successful runs of the build workflow on any branch, and of the older
+  // build workflows some forks have (Loop's build_loop_auto.yml), newest first
+  // per workflow. listedAll: every successful run of the last 100 days is in
+  // the list (each workflow had fewer than a page, or its page reached past that).
+  private async successfulRuns(s: RepoState, app: AppConfig, gh: Client, workflowId: number, perPage: number): Promise<{ runs: Run[]; listedAll: boolean }> {
+    const now = this.deps.now();
+    const ids = [workflowId];
+    for (const file of app.otherBuildWorkflows ?? []) {
+      // Most forks don't have it: GitHub answers 404.
+      const other = await gh.getWorkflow(s.fullName, file).catch(() => null);
+      if (other && !ids.includes(other.id)) ids.push(other.id);
+    }
+    const runs: Run[] = [];
+    let listedAll = true;
+    for (const id of ids) {
+      const listed = await gh.listSuccessfulRuns!(s.fullName, id, perPage);
+      runs.push(...listed);
+      if (!(listed.length < perPage || listed.some((r) => now - runStartedAt(r) >= UPLOAD_LOOKBACK))) listedAll = false;
+    }
+    return { runs, listedAll };
   }
 
   private checkExpiry(s: RepoState) {
@@ -605,6 +619,8 @@ export class Engine {
       if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
       return this.asapNoMac(s, tracked, run.html_url);
     }
+    // Whether a newer build has already been looked for in this wake.
+    let looked = false;
     if (tracked.othersRetry) {
       // Someone else is restarting this run. Give them a little while to start
       // their next attempt; after that it isn't running, so stop showing it as building.
@@ -616,6 +632,7 @@ export class Engine {
       }
       s.run = undefined;
       if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+      looked = true;
       if (tracked.asap && s.asap) {
         // Nobody is restarting it any more: Guardian carries on with the build the person asked for.
         s.asap.nextAt = inNight(now) ? now + this.gap(now) : nextNightStart(now);
@@ -632,17 +649,17 @@ export class Engine {
       this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
     }
     if (nightRush(s, tracked, now)) {
-      if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+      if (!looked && (await this.newerBuildLanded(s, app, gh, tracked.id))) return;
       const gap = this.gap(now);
       tracked.retryAt = now + gap;
       s.phase = "retry_wait";
       s.nextAt = tracked.retryAt;
-      this.log("runner_start", `GitHub didn't give the build a Mac. Guardian tries again in about ${Math.round(gap / MINUTE)} minutes, all night.`, run.html_url);
+      this.log("runner_start", `GitHub didn't give the build a Mac. Guardian tries again in about ${Math.round(gap / MINUTE)} minutes${inRegularNight(now) ? ", all night" : ""}.`, run.html_url);
       return;
     }
     const delays = retryDelays(s, tracked, now);
     if (tracked.retries >= delays.length) {
-      if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
+      if (!looked && (await this.newerBuildLanded(s, app, gh, tracked.id))) return;
       // Close to expiry, Sunday is too late: start another round within a few hours.
       if (nearExpiry(s, now) && s.autoBuilds !== false) return this.newRoundSoon(s, run, `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`);
       this.attention(s, "runner_retries_exhausted", `GitHub didn't give the build a Mac after ${tracked.retries + 1} attempts.`, run.html_url);
@@ -945,7 +962,7 @@ export class Engine {
       const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
       const since = Date.parse(older.created_at);
       // Any branch counts: a build the person started elsewhere still reached TestFlight.
-      const listed = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).concat(wf.id !== undefined && gh.listSuccessfulRuns ? await gh.listSuccessfulRuns(s.fullName, wf.id, 20) : []);
+      const listed = (await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10)).concat(gh.listSuccessfulRuns ? (await this.successfulRuns(s, app, gh, wf.id, 20)).runs : []);
       const runs = [...new Map(listed.map((r) => [r.id, r])).values()]
         .filter((r) => r.id !== older.id && r.status === "completed" && r.conclusion === "success" && Date.parse(r.created_at) > since)
         .sort((a, b) => runStartedAt(b) - runStartedAt(a))

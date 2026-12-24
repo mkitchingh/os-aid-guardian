@@ -309,10 +309,10 @@ export class RepoGuardian extends DurableObject<Env> {
     await this.serial(async () => {
       const s = await this.load();
       if (!s) return;
+      const before = JSON.stringify(s);
       const app = appByKey(s.appKey);
-      const rescheduled = Boolean(app && refreshSchedule(s, app, Date.now()));
-      const migrated = migrateScheduled(s, Date.now());
-      const moved = rescheduled || migrated;
+      if (app) refreshSchedule(s, app, Date.now());
+      migrateScheduled(s, Date.now());
       // Also fill in a failure cause that couldn't be read when it was recorded.
       const engine = this.engine();
       const next = await engine.fillCause(s);
@@ -322,7 +322,8 @@ export class RepoGuardian extends DurableObject<Env> {
       // A quiet holiday at GitHub: a build that got no Mac overnight tries again now.
       const holiday = holidayRetry(next, Date.now());
       if (holiday) engine.events.push({ kind: "holiday_retry", detail: holiday });
-      if (holiday || kicked || moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread || next.uploadReread !== s.uploadReread) await this.persist(next, engine.events);
+      // Saved whenever anything changed, so a new rule never needs adding here.
+      if (kicked || holiday || engine.events.length || JSON.stringify(next) !== before) await this.persist(next, engine.events);
     });
   }
 

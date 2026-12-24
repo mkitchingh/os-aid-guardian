@@ -55,7 +55,7 @@ const fmt = (ms: number | null) =>
         timeZoneName: "short",
       }).format(ms);
 
-const PROBLEMS: Record<string, string> = {
+export const PROBLEMS: Record<string, string> = {
   build_failed: "the last build failed and needs a person to fix it",
   runner_retries_exhausted: "GitHub could not find a Mac after all retries",
   stuck: "a build has been running for more than 10 hours",
@@ -65,6 +65,7 @@ const PROBLEMS: Record<string, string> = {
   repo_changed: "the repo was renamed, archived or disabled",
   expiry_warning: "the TestFlight build expires soon with no new build",
   expiring_retrying: "the app expires soon and GitHub had no Mac, so Guardian keeps starting new rounds of tries",
+  asap_gave_up: "Build as soon as possible got no Mac on any night for two weeks, so Guardian stopped trying",
 };
 
 const RESULTS: Record<string, string> = {

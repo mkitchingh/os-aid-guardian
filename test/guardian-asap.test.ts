@@ -98,6 +98,21 @@ describe("Build as soon as possible, from the person's page", () => {
     expect(after.phase).toBe("following");
   });
 
+  it("the sweep saves nothing for a repo that's already up to date", async () => {
+    const { repoOffsetMinutes } = await import("../src/time");
+    await storage.put("state", { ...base(), offsetMinutes: repoOffsetMinutes(7), uploadReread: 4 });
+    let puts = 0;
+    const put = storage.put;
+    storage.put = async (k: string, v: unknown) => {
+      if (k === "state") puts++;
+      return put(k, v);
+    };
+    await g.refresh();
+    expect(puts).toBe(0);
+    const events = await db.prepare("SELECT COUNT(*) AS n FROM events WHERE repo_id = 7").first<{ n: number }>();
+    expect(events?.n ?? 0).toBe(0);
+  });
+
   it("the sweep turns a build someone scheduled for a time into an ASAP build", async () => {
     await storage.put("state", { ...base(), scheduled: { at: Date.parse("2026-12-26T03:07:00Z"), setAt: DAYTIME - 3600_000 } });
     await g.refresh();
