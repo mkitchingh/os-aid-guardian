@@ -19,7 +19,7 @@ import {
 } from "./decide";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "./github";
 import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts, type Failure } from "./failure";
-import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes, type WeeklyTime } from "./time";
+import { DAY, defaultCheckTime, FORK_RUN_GRACE, HOUR, inAllDayWindow, inNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd, repoOffsetMinutes, type WeeklyTime } from "./time";
 
 export type Mode = "dry" | "live";
 export type Phase = "idle" | "following" | "retry_wait" | "attention";
@@ -89,7 +89,7 @@ export interface RepoState {
   nextAt: number;
   lastOutcome: string;
   warned?: { uploadAt: number; level: number };
-  scheduled?: { at: number; setAt: number; auto?: boolean }; // a one-off build the person asked for, or (auto) another try Guardian set because the app expires soon
+  scheduled?: { at: number; setAt: number; auto?: boolean; reason?: string }; // a one-off build the person asked for, or (auto) another try Guardian set because the app expires soon
   // The person asked for a build as soon as possible. Guardian tries back to
   // back overnight, US time, night after night, until one lands.
   asap?: Asap;
@@ -364,6 +364,7 @@ export class Engine {
     const now = this.deps.now();
     const setAt = s.scheduled?.setAt ?? now;
     const auto = Boolean(s.scheduled?.auto);
+    const autoReason = s.scheduled?.reason ?? "expiring_soon";
     s.scheduled = undefined;
     const repo = await gh.getRepo(s.fullName);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
@@ -375,7 +376,7 @@ export class Engine {
       return this.settle(s);
     }
     // Guardian's own tries near expiry aren't a build the person scheduled.
-    if (auto) await this.start(s, gh, wf, repo.default_branch, "expiring_soon");
+    if (auto) await this.start(s, gh, wf, repo.default_branch, autoReason);
     else await this.start(s, gh, wf, repo.default_branch, "scheduled by you", true);
   }
 
@@ -1278,6 +1279,25 @@ export function requestAsap(s: RepoState, now: number): boolean {
 // US time, is when GitHub most often has a Mac free.
 export function nightRush(s: RepoState, r: { asap?: boolean; othersRetry?: boolean }, now: number): boolean {
   return !r.asap && !r.othersRetry && inNight(now) && now + ASAP_TRY_LENGTH <= nightEnd(now);
+}
+
+// During an all-day window (a quiet holiday at GitHub), a build that got no
+// Mac overnight is tried again now instead of waiting for tonight or Sunday:
+// Build as soon as possible's next try moves up, and a repo whose retries ran
+// out gets another round. Returns what changed, for the log.
+export function holidayRetry(s: RepoState, now: number): string | null {
+  if (s.paused || s.checkOnly || s.mode === "dry" || !inAllDayWindow(now)) return null;
+  if (s.asap && !s.run && s.asap.nextAt > now) {
+    s.asap.nextAt = now;
+    s.nextAt = Math.min(s.nextAt, now);
+    return "GitHub is likely quiet today, so Guardian keeps trying your build through the day instead of waiting for tonight.";
+  }
+  if (s.phase === "attention" && (s.lastOutcome === "runner_retries_exhausted" || s.lastOutcome === "expiring_retrying") && !s.run && !s.scheduled && !s.asap) {
+    s.scheduled = { at: now, setAt: now, auto: true, reason: "no_mac_overnight" };
+    s.nextAt = Math.min(s.nextAt, now);
+    return "GitHub is likely quiet today, so Guardian is trying your build again now instead of waiting for the next check.";
+  }
+  return null;
 }
 
 // The person asked for a build ASAP while Guardian was already following or

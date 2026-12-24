@@ -3,7 +3,7 @@ import { cfConfig, listDestinations, splitCc } from "./alerts";
 import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { adoptForAsap, Engine, holdForCheck, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
+import { adoptForAsap, Engine, holidayRetry, holdForCheck, initialState, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, type Mode, type RepoState } from "./engine";
 import { inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
@@ -315,7 +315,10 @@ export class RepoGuardian extends DurableObject<Env> {
       // An app close to expiry with nothing building gets tries now, not on Sunday.
       next.mode = this.mode();
       const kicked = engine.expiringTries(next);
-      if (kicked || moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread || next.uploadReread !== s.uploadReread) await this.persist(next, engine.events);
+      // A quiet holiday at GitHub: a build that got no Mac overnight tries again now.
+      const holiday = holidayRetry(next, Date.now());
+      if (holiday) engine.events.push({ kind: "holiday_retry", detail: holiday });
+      if (holiday || kicked || moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread || next.uploadReread !== s.uploadReread) await this.persist(next, engine.events);
     });
   }
 

@@ -576,6 +576,7 @@ const EVENT_LABEL: Record<string, string> = {
   run_gone: "Build deleted on GitHub",
   upload_found: "Found a newer TestFlight build",
   run_cancelled: "Build cancelled on GitHub",
+  holiday_retry: "Holiday: trying again today",
   first_look_cancelled: "First look: build was cancelled",
   cancel_not_failure: "Cancelled, not failed",
   asap_cancelled: "User stopped the ASAP build",
