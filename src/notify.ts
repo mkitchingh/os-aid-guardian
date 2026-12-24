@@ -159,7 +159,15 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         fixed_retry: "you said you fixed the problem",
       };
       const reason = b?.reason ? why[b.reason] : undefined;
-      steps.push(b?.asap ? "Guardian started the build you asked for" : b?.manual ? "Guardian started the build you scheduled" : `Guardian started the build${reason ? ` because ${reason}` : ""}`);
+      steps.push(
+        b?.restarted
+          ? "You started this build, and Guardian kept restarting it until GitHub gave it a Mac"
+          : b?.asap
+            ? "Guardian started the build you asked for"
+            : b?.manual
+              ? "Guardian started the build you scheduled"
+              : `Guardian started the build${reason ? ` because ${reason}` : ""}`,
+      );
       const tries = b && b.attempts > 1 ? ` It took ${b.attempts} tries because GitHub had no Mac free at first.` : "";
       const until = expires ? ` The new build works until about ${expires}.` : "";
       if (b?.syncBlocked) {
@@ -178,13 +186,13 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         };
       }
       return {
-        subject: `${app}: Guardian started your build and it reached TestFlight`,
+        subject: b?.restarted ? `${app}: your build reached TestFlight` : `${app}: Guardian started your build and it reached TestFlight`,
         headline: `Your ${app} build reached TestFlight`,
         what: `${steps.join(". ")}. It finished and the new build is on TestFlight.${tries}${until}`,
         todo: [],
         runUrl: b?.runUrl,
         runLabel: "See the build on GitHub",
-        footer: "You get this when Guardian had to start a build for you. Problems get their own email.",
+        footer: "You get this when Guardian had to start or restart a build for you. Problems get their own email.",
         extra: s?.tokenNoWorkflow ? TOKEN_NOTE(app) : undefined,
       };
     }
