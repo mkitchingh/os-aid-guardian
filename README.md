@@ -36,7 +36,7 @@ Every Sunday morning Guardian checks your fork.
 - **If GitHub can't find a Mac**, Guardian keeps trying. GitHub most often has Macs free overnight US time, so that's when Guardian tries hardest, a few minutes apart, all night. In the day it tries a few more times, spread out.
 - **If the build itself fails**, for example because a certificate expired, Guardian doesn't keep retrying. Someone has to fix it, so it emails you what went wrong and how to fix it.
 
-If your app is close to expiring, Guardian doesn't wait for Sunday. It starts trying right away and keeps starting new rounds of tries until a build lands, aimed at the hours when GitHub has had the most Macs free lately.
+If your app is close to expiring, Guardian doesn't wait for Sunday. It starts trying right away and keeps starting new rounds of tries until a build lands.
 
 If your fork still has its own weekly schedule, Guardian gives that run a chance first and only steps in if it doesn't happen.
 
@@ -134,7 +134,7 @@ Guardian is a free community project.
 - **If something looks wrong with Guardian,** [open an issue](https://github.com/mkitchingh/os-aid-guardian/issues).
 - **To stop using Guardian,** uninstall the app on GitHub. It loses access immediately.
 
-For how Guardian is built, see [the technical details](docs/TECHNICAL.md).
+For security and technical details, see [this page](docs/TECHNICAL.md).
 
 ## License
 
