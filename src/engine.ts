@@ -318,7 +318,9 @@ export class Engine {
       this.log("scheduled_skipped", auto ? "Guardian's extra try was skipped: a build already reached TestFlight." : "Your scheduled build was skipped: a build already reached TestFlight after you scheduled it.");
       return this.settle(s);
     }
-    await this.start(s, gh, wf, repo.default_branch, auto ? "another try, because the app expires soon" : "scheduled by you", true);
+    // Guardian's own tries near expiry aren't a build the person scheduled.
+    if (auto) await this.start(s, gh, wf, repo.default_branch, "expiring_soon");
+    else await this.start(s, gh, wf, repo.default_branch, "scheduled by you", true);
   }
 
   private async weeklyCheck(s: RepoState, app: AppConfig, gh: Client, slotAt: number, reason: "alarm" | "check_now" = "alarm") {
@@ -393,6 +395,7 @@ export class Engine {
     if (!due) {
       this.log("not_due", ahead === null ? "No build due." : `No build due. Upstream is ${ahead} commits ahead.`);
       if ((s.phase as Phase) !== "attention") s.lastOutcome = "not_due";
+      this.expiringTries(s);
       return this.settle(s);
     }
     await this.start(s, gh, wf, branch, due);
@@ -441,6 +444,15 @@ export class Engine {
     if (already) return;
     s.warned = { uploadAt: s.lastUploadAt, level };
     this.log("expiry_warning", `The TestFlight build ${expiryWords(left)}.`);
+  }
+
+  // An app close to expiry, or just expired, with nothing building: start
+  // tries now instead of waiting for the weekly check.
+  expiringTries(s: RepoState): boolean {
+    const now = this.deps.now();
+    if (!startExpiringTries(s, now)) return false;
+    this.log("expiring_start", `The app ${expiryWords(daysLeft(s.lastUploadAt!, now))}, so Guardian is starting a build now instead of waiting for the weekly check.`);
+    return true;
   }
 
   private async start(s: RepoState, gh: Client, wf: Workflow, branch: string, reason: string, manual = false) {
@@ -786,6 +798,7 @@ export class Engine {
         }
       }
       if (s.phase !== "attention") this.checkExpiry(s);
+      this.expiringTries(s);
       if (!clearFixed) this.log("first_look", s.phase === "attention" ? "Looked at your recent builds and found something to fix." : "Looked at your recent builds. Nothing to fix right now.");
     } catch (e) {
       await this.handleError(s, e);
@@ -1039,6 +1052,23 @@ export function nextWake(s: RepoState, now: number): number {
   let at = s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
   if (s.asap) at = Math.min(at, Math.max(s.asap.nextAt, now));
   return at;
+}
+
+// What a build can clear. An app close to expiry with one of these, or
+// nothing wrong, gets tries started on its own. Anything else needs a fix
+// from the person first, and another build would only fail the same way.
+const BUILD_CAN_FIX = new Set(["expiry_warning", "runner_retries_exhausted", "expiring_retrying", "not_due", "built", "building", "enrolled", "asap_waiting"]);
+
+// Sets Guardian's next try to now when the app is close to expiry (or expired
+// in the last two weeks) and nothing is building or waiting to.
+export function startExpiringTries(s: RepoState, now: number): boolean {
+  if (s.paused || s.checkOnly || s.mode === "dry" || s.autoBuilds === false) return false;
+  if (!nearExpiry(s, now) || s.run || s.scheduled || s.asap) return false;
+  if (s.phase === "following" || s.phase === "retry_wait") return false;
+  if (s.phase === "attention" && !BUILD_CAN_FIX.has(s.lastOutcome ?? "")) return false;
+  s.scheduled = { at: now, setAt: now, auto: true };
+  s.nextAt = Math.min(s.nextAt, now);
+  return true;
 }
 
 // Leaves nothing for a check-only repo's timer to act on: no build to follow

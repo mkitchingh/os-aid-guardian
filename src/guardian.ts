@@ -310,7 +310,10 @@ export class RepoGuardian extends DurableObject<Env> {
       // Also fill in a failure cause that couldn't be read when it was recorded.
       const engine = this.engine();
       const next = await engine.fillCause(s);
-      if (moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread) await this.persist(next, engine.events);
+      // An app close to expiry with nothing building gets tries now, not on Sunday.
+      next.mode = this.mode();
+      const kicked = engine.expiringTries(next);
+      if (kicked || moved || engine.events.length || next.failure?.reread !== s.failure?.reread || next.tokenReread !== s.tokenReread) await this.persist(next, engine.events);
     });
   }
 
