@@ -69,6 +69,7 @@ export interface JustBuilt {
   manual: boolean;
   syncBlocked?: boolean; // built, but the fork still didn't have the app's updates
   asap?: boolean; // the build the person asked for as soon as possible
+  restarted?: boolean; // the person started it; Guardian restarted it until it got a Mac
 }
 
 export interface RepoState {
@@ -622,8 +623,10 @@ export class Engine {
             // Can't tell; leave it as it was.
           }
         }
-        if (tracked.startedBy === "guardian") {
+        // Guardian started it, or kept restarting the person's own build until it got a Mac.
+        if (tracked.startedBy === "guardian" || tracked.retries > 0) {
           s.justBuilt = {
+            ...(tracked.startedBy !== "guardian" ? { restarted: true } : {}),
             syncBlocked: s.syncBlocked || undefined,
             at: now,
             runUrl: run.html_url,
@@ -1090,7 +1093,9 @@ export class Engine {
       return;
     }
     const total = retryDelays(s, tracked, now).length;
-    this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
+    // Overnight there's no fixed number of tries, and a night can go past the ladder.
+    if (nightRush(s, tracked, now) || tracked.retries + 1 > total + 1) this.log("rerun", `Started attempt ${tracked.retries + 1}.`, tracked.url);
+    else this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
 
   // A build that never got a Mac, for the same learning. Not shown as an event.

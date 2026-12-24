@@ -1446,6 +1446,27 @@ describe("looking again for the last upload, once", () => {
   });
 });
 
+describe("a person's own build that Guardian kept restarting", () => {
+  it("gets the success email when it lands, saying so", async () => {
+    now = utc("2026-12-24T08:12:00");
+    gh.runs = [run({ id: 900, status: "completed", conclusion: "success", created_at: "2026-12-24T07:52:00Z" })];
+    gh.jobs.set(900, [job({ id: 9000, conclusion: "success", completed_at: "2026-12-24T08:11:00Z" })]);
+    const s = await engine().wake(state("live", { phase: "following", lastUploadAt: now - 50 * DAY, nextAt: now, run: { id: 900, url: "https://gh/runs/900", startedBy: "fork", retries: 2, firstSeenAt: now - 10 * MINUTE } }), "alarm");
+    expect(s.justBuilt?.restarted).toBe(true);
+    const m = renderEmail("built_by_guardian", s, now);
+    expect(m.subject).toBe("Trio: your build reached TestFlight");
+    expect(m.text).toContain("You started this build, and Guardian kept restarting it");
+  });
+
+  it("doesn't email when Guardian only watched it", async () => {
+    now = utc("2026-12-24T08:12:00");
+    gh.runs = [run({ id: 901, status: "completed", conclusion: "success", created_at: "2026-12-24T07:52:00Z" })];
+    gh.jobs.set(901, [job({ id: 9010, conclusion: "success" })]);
+    const s = await engine().wake(state("live", { phase: "following", lastUploadAt: now - 50 * DAY, nextAt: now, run: { id: 901, url: "https://gh/runs/901", startedBy: "fork", retries: 0, firstSeenAt: now - 10 * MINUTE } }), "alarm");
+    expect(s.justBuilt).toBeUndefined();
+  });
+});
+
 describe("a run deleted on GitHub", () => {
   it("stops following it and picks up a build that landed since", async () => {
     now = utc("2026-12-23T22:00:00");
