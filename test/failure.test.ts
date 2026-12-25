@@ -46,6 +46,46 @@ describe("why a build failed", () => {
     expect(f.excerpt).toBe(line);
   });
 
+  describe("the certificate check's catch-all line", () => {
+    const catchAll = "##[error]\u274C Fastlane Match could not use the Distribution certificate in your Match-Secrets repository, and automated renewal will not run because another valid certificate exists. Delete https://github.com/someone/Match-Secrets and run action again: https://loopkit.github.io/loopdocs/browser/bb-errors/#delete-match-secrets";
+
+    it("is not the cause, or an extra problem, when another error explains the failure", () => {
+      const f = explainFailure(
+        "Check certificates / Certificates",
+        "Set output and annotations based on Fastlane result",
+        log(
+          "[!] The Apple Watch app identifiers are not set up yet. Run the Add Identifiers action, add the LoopFollow App Group to the LoopFollow Watch App and LoopFollow Watch Complications identifiers, then build again.",
+          "[21:49:43]: Distribution certificate ABC123 is valid. No action required.",
+          catchAll,
+          "##[error]Process completed with exit code 1.",
+        ),
+      );
+      expect(f.cause).toContain("Apple Watch identifiers");
+      expect(f.also).toBeUndefined();
+      expect(JSON.stringify(f)).not.toMatch(/Match-Secrets/);
+    });
+
+    it("gives way to a wrong MATCH_PASSWORD", () => {
+      const f = explainFailure(
+        "Build",
+        "Check certificates after a failed build",
+        log("[!] Invalid password passed via 'MATCH_PASSWORD'", "##[error]Process completed with exit code 1.", "[21:52:29]: Distribution certificate ABC123 is valid. No action required.", catchAll),
+      );
+      expect(f.cause).toBe("The MATCH_PASSWORD secret is wrong.");
+      expect(f.fix[0]).toContain("Re-enter the MATCH_PASSWORD secret");
+      expect(f.also).toBeUndefined();
+    });
+
+    it("is still the cause when nothing else is recognized", () => {
+      const f = explainFailure(
+        "Build",
+        "Check certificates after a failed build",
+        log("[!] Something brand new went wrong", catchAll, "##[error]Process completed with exit code 1."),
+      );
+      expect(f.cause).toContain("won't be renewed");
+    });
+  });
+
   it("ignores lines every healthy build prints", () => {
     const f = explainFailure("build", "x", log("[!] There are no local code signing identities found.", "SecItemCopyMatching: The specified item could not be found in the keychain."));
     expect(f.cause).toBeNull();
