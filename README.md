@@ -19,9 +19,11 @@ In older versions of Trio, and in Loop, LoopFollow and LoopCaregiver, the build 
 ## Getting started
 
 1. Go to [guardian.mkitchin.com](https://guardian.mkitchin.com) and press **Protect my app**. To only see why a build failed first, press **Check why my build failed**. Guardian changes nothing until you turn on protection.
-2. On GitHub, choose **Only select repositories** and pick your fork. Guardian only sees the repos you pick.
+2. On GitHub, pick the account your fork is in, choose **Only select repositories**, pick your fork, and press Install. Don't choose All repositories. If you do, Guardian won't protect anything until you pick your fork, and your page shows you how.
 3. GitHub sends you back to your Guardian page, and your fork is protected right away.
-4. Add an alert email on that page. Cloudflare, which runs Guardian, will email you a link to confirm it.
+4. Add an alert email on that page. Guardian needs one to reach you. If there's still none after 7 days, Guardian pauses protection until you add one. Cloudflare, which runs Guardian, will email you a link to confirm it.
+
+<p align="center"><img src="docs/images/all-repos.png" alt="The Your apps page after choosing All repositories: Guardian can't protect your app yet, four steps to fix it, and a Fix this on GitHub button." width="800"></p>
 
 Right after you add a repo, Guardian looks at its recent builds. If the last one failed, your page says why. This first look only reads your builds. It doesn't start anything.
 
@@ -37,6 +39,7 @@ Every Sunday morning Guardian checks your fork.
 - **If a build is due**, Guardian starts one, turning the workflow back on first if GitHub turned it off. A build is due during the monthly build week, when the main project has updates your fork doesn't have yet, or when your last build is getting old.
 - **If GitHub can't find a Mac**, Guardian keeps trying. GitHub most often has Macs free overnight US time, so that's when Guardian tries hardest, a few minutes apart, all night. In the day it tries a few more times, spread out.
 - **If the build itself fails**, for example because a certificate expired, Guardian doesn't keep retrying. Someone has to fix it, so it emails you what went wrong and how to fix it.
+- **If a LoopFollow build fails because its new identifiers aren't set up yet**, Guardian runs the Add Identifiers action for you, and keeps trying if GitHub has no Mac. Then it emails you the one step left: adding the App Group in your Apple Developer account.
 
 If your app is close to expiring, Guardian doesn't wait for Sunday. It starts trying right away and keeps starting new rounds of tries until a build lands.
 
@@ -64,11 +67,12 @@ Guardian emails you only when something needs you:
 - GitHub couldn't find a Mac after all the tries,
 - a build has been stuck for hours,
 - Guardian lost access to your repo,
-- your app is getting close to expiring with no new build.
+- your app is getting close to expiring with no new build,
+- Guardian ran Add Identifiers for you and one step is left, or it couldn't finish.
 
 You get one email per problem, saying what happened and what to do. No repeat reminders. When Guardian had to start or restart a build for you and it reached TestFlight, you get one email saying so. You can also turn on a short note every Sunday saying all is well.
 
-Emails come from `guardian@notify.mkitchin.com`. Your alert address is set on your Guardian page and used for all your apps.
+Emails come from `guardian@notify.mkitchin.com`. Your alert address is set on your Guardian page and used for all your apps. You can change it there at any time.
 
 ### When a build fails
 
@@ -80,8 +84,9 @@ It recognizes the errors listed in [TrioDocs](https://triodocs.org/install/build
 |---|---|---|
 | `usernotifications.time-sensitive` entitlement | Time Sensitive Notifications is off for the Trio identifier (needed from Trio 0.8.4.3) | TrioDocs |
 | The Trio App Group is missing from the watch identifiers | Trio 1.1.0's watch app needs the App Group on Trio Watch App and Trio Watch Complication | Trio 1.1.0 release notes |
-| The Apple Watch app identifiers are not set up yet | The LoopFollow App Group is missing from the Watch identifiers | LoopFollow docs |
-| The Notification Service identifier is not set up yet | The LoopFollow App Group is missing from the Notification Service identifier | LoopFollow docs |
+| The Apple Watch app identifiers are not set up yet | The LoopFollow App Group is missing from the Watch identifiers (Guardian runs Add Identifiers for you) | LoopFollow docs |
+| The Notification Service identifier is not set up yet | The LoopFollow App Group is missing from the Notification Service identifier (Guardian runs Add Identifiers for you) | LoopFollow docs |
+| Multiple profiles found with the name | More than one provisioning profile with the same name; delete them all, expired ones too | LoopDocs |
 | Reached the maximum number of available Distribution certificates | Apple's certificate limit is reached; revoke the Distribution certificates | LoopDocs |
 | Couldn't decrypt the repo | `MATCH_PASSWORD` is wrong | LoopDocs |
 | Error cloning certificates | `GH_PAT` needs the `workflow` scope | LoopDocs |
@@ -122,7 +127,7 @@ Guardian is a GitHub App. You choose which repos it can see, and you can remove 
 
 | Permission | Why |
 |---|---|
-| Actions: read and write | See your build runs, turn the build workflow back on, start a build, and retry a build that never got a Mac. |
+| Actions: read and write | See your build runs, turn the build workflow back on, start a build, retry a build that never got a Mac, and run Add Identifiers when a LoopFollow build needs it. |
 | Variables: read | Read `SCHEDULED_BUILD` and `SCHEDULED_SYNC` so Guardian follows your choices. |
 | Metadata: read | Required by GitHub for every App. Lets Guardian see the repo's name and that it is a fork. |
 
