@@ -47,6 +47,7 @@ function failingGitHub(mutations: string[]) {
     enableWorkflow: async () => void mutations.push("enable"),
     dispatch: async () => (mutations.push("dispatch"), null),
     rerunFailedJobs: async () => void mutations.push("rerun"),
+    cancelRun: async () => void mutations.push("cancel"),
   };
 }
 

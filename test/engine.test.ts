@@ -87,6 +87,13 @@ class FakeGitHub implements Client {
     r.conclusion = null;
     r.run_attempt = (r.run_attempt ?? 1) + 1;
   }
+  cancelError: Error | null = null;
+  async cancelRun(_f: string, id: number) {
+    this.calls.push(`cancel ${id}`);
+    if (this.cancelError) throw this.cancelError;
+    const r = this.runs.find((x) => x.id === id);
+    if (r) Object.assign(r, { status: "completed", conclusion: "cancelled" });
+  }
   logs = new Map<number, string>();
   async jobLogTail(_f: string, jobId: number) {
     const l = this.logs.get(jobId);
@@ -94,7 +101,7 @@ class FakeGitHub implements Client {
     return l;
   }
   mutations() {
-    return this.calls.filter((c) => c === "enable" || c === "dispatch" || c.startsWith("rerun"));
+    return this.calls.filter((c) => c === "enable" || c === "dispatch" || c.startsWith("rerun") || c.startsWith("cancel"));
   }
 }
 
@@ -359,11 +366,84 @@ describe("runner recovery", () => {
 
   it("flags a build stuck for more than 10 hours", async () => {
     let s = await startedBuild();
+    // Its build job is queued, waiting for a Mac.
+    gh.jobs.set(500, [job({ status: "queued", conclusion: null, runner_name: null, steps: [] })]);
     now += 11 * 60 * MINUTE;
     const e = engine();
     s = await e.wake(s, "alarm");
     expect(kinds(e)).toEqual(["stuck"]);
     expect(publicStatus(s)).toBe("attention");
+  });
+
+  it("starts a new run when GitHub takes a restart but never queues its jobs", async () => {
+    let s = await startedBuild();
+    now += 20 * MINUTE;
+    failNoRunner();
+    s = await engine().wake(s, "alarm"); // no Mac
+    now = s.nextAt;
+    s = await engine().wake(s, "alarm"); // restarted
+    expect(gh.mutations()).toContain("rerun 500");
+    // GitHub shows the run as queued again, but with no jobs at all.
+    gh.jobs.set(500, []);
+    gh.calls = [];
+    gh.dispatchReturns = 700;
+    now += 20 * MINUTE;
+    let e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual([]); // too soon to tell
+    expect(gh.mutations()).toEqual([]);
+    now += 15 * MINUTE;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["cancel 500", "dispatch"]);
+    expect(kinds(e)).toEqual(["restart_lost", "rerun"]);
+    expect(e.events.find((x) => x.kind === "rerun")!.detail).toBe("Started attempt 3 of 4.");
+    expect(s.run).toMatchObject({ id: 700, earlier: 2, retries: 2, mac: false });
+    expect(s.run!.lost).toBeUndefined();
+    expect(s.phase).toBe("following");
+    expect(publicStatus(s)).not.toBe("attention");
+    // The new run gets no Mac: restarted as usual, not mistaken for someone else's restart.
+    now += 15 * MINUTE;
+    Object.assign(gh.runs.find((r) => r.id === 700)!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(700, [job({ conclusion: "failure", runner_name: null, steps: [] })]);
+    s = await engine().wake(s, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    now = s.nextAt;
+    gh.calls = [];
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["rerun 700"]);
+    expect(e.events.find((x) => x.kind === "rerun")!.detail).toBe("Started attempt 4 of 4.");
+  });
+
+  it("still starts a new run when cancelling the lost restart fails", async () => {
+    let s = await startedBuild();
+    now += 20 * MINUTE;
+    failNoRunner();
+    s = await engine().wake(s, "alarm");
+    now = s.nextAt;
+    s = await engine().wake(s, "alarm");
+    gh.jobs.set(500, []);
+    gh.cancelError = new GitHubError(409, "/repos/x/actions/runs/500/cancel", "conflict");
+    gh.calls = [];
+    gh.dispatchReturns = 701;
+    now += 40 * MINUTE;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["cancel 500", "dispatch"]);
+    expect(kinds(e)).toEqual(["restart_lost", "rerun"]);
+    expect(s.run!.id).toBe(701);
+  });
+
+  it("leaves a queued run with no jobs alone when it is the fork's own, not yet restarted", async () => {
+    now = utc("2027-01-10T14:43:00");
+    gh.runs = [run({ id: 800, status: "queued", conclusion: null, html_url: "https://gh/runs/800" })];
+    let s = state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), phase: "following", nextAt: now, run: { id: 800, url: "https://gh/runs/800", startedBy: "fork", retries: 0, firstSeenAt: now - 2 * HOUR } });
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(kinds(e)).toEqual([]);
+    expect(s.run!.id).toBe(800);
   });
 });
 
@@ -628,6 +708,32 @@ describe("builds the person asked for as soon as possible", () => {
     // The flag lasts one wake only.
     const later = await engine().wake({ ...s }, "alarm");
     expect(later.asapMorning).toBeUndefined();
+  });
+
+  it("overnight, a try GitHub never queued is replaced by a new run and counted as tonight's next try", async () => {
+    now = utc("2026-12-23T04:00:00");
+    let s = await engine().wake(asking(), "alarm");
+    now += 15 * MINUTE;
+    noMac(500);
+    s = await engine().wake(s, "alarm");
+    now = s.nextAt;
+    s = await engine().wake(s, "alarm"); // try 2: a restart
+    gh.jobs.set(500, []); // queued, but no jobs ever appear
+    gh.calls = [];
+    gh.dispatchReturns = 650;
+    for (let i = 0; i < 5; i++) {
+      now += 5 * MINUTE;
+      s = await engine().wake(s, "alarm");
+    }
+    expect(gh.mutations()).toEqual([]);
+    now += 5 * MINUTE; // 30 minutes after the restart
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["cancel 500", "dispatch"]);
+    expect(kinds(e)).toEqual(["restart_lost", "rerun"]);
+    expect(e.events.at(-1)?.detail).toBe("Started try 3 tonight.");
+    expect(s.asap).toMatchObject({ tries: 3, tonight: 3 });
+    expect(s.run).toMatchObject({ id: 650, asap: true });
   });
 
   it("carries on the next night, and the built email counts every try", async () => {

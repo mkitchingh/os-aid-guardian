@@ -26,6 +26,7 @@ export interface TrackedRun {
   reenabled?: number; // how many times Guardian turned the workflow back on for it
   asked?: boolean; // a person started it: Check now, I fixed it, Build now, or the Run workflow button on GitHub
   mac?: boolean; // GitHub gave the current attempt's build job a Mac (false: not yet; unset: not looked yet)
+  lost?: boolean; // GitHub took the last restart but never queued its jobs: the next try is a new run
 }
 
 // A build Guardian started (or kept restarting) that just reached TestFlight.
@@ -121,6 +122,7 @@ export interface Client {
   workflowSource(full: string, branch: string, path: string): Promise<string | null>;
   dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
   rerunFailedJobs(full: string, runId: number): Promise<void>;
+  cancelRun(full: string, runId: number): Promise<void>;
   jobLogTail(full: string, jobId: number, bytes?: number): Promise<string>;
 }
 
