@@ -328,7 +328,7 @@ export class RepoGuardian extends DurableObject<Env> {
     return Boolean(await this.env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND (notify_email IS NOT NULL OR notify_pending IS NOT NULL)").bind(repoId).first());
   }
 
-  // Called by the sweep, once per repo, after a rules change (SCHEDULE_VERSION
+  // Called by the sweep, once per repo, after a rules change (REFRESH_VERSION
   // in index.ts). Brings the repo up to date without running a check: its
   // weekly check time, a failure cause or upload date older rules got wrong,
   // and any tries the new rules start now.
