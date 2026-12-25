@@ -189,19 +189,18 @@ describe("alert email filled in from the GitHub profile", () => {
     const html = await appsPage("a", [row({ notify_email: "me@example.com" })], null, Date.now(), { selfService: true, prefill: "kid@example.com" }).text();
     expect(html).not.toContain('value="kid@example.com"');
   });
-  it("on the step right after installing: filled in, a ticked box, one Continue button", async () => {
+  it("on the step right after installing: filled in, required, one Continue button, no skipping", async () => {
     const { emailStepPage } = await import("../src/pages");
     const html = await emailStepPage("a", 1, "kid@example.com").text();
     expect(html).toContain('value="kid@example.com"');
-    expect(html).toContain('name="alerts" checked');
-    expect(html).toContain('name="step" value="1"');
-    expect(html).toContain("Untick the box if you don't want alert emails");
+    expect(html).toMatch(/type="email" name="email" required/);
+    expect(html).not.toContain('name="alerts"');
+    expect(html).not.toContain('name="step"');
     expect(html).toContain("Cloudflare, which runs Guardian, will email that address a one-time link");
     expect(html).toContain(">Continue</button>");
     const plain = await emailStepPage("a", 1).text();
     expect(plain).not.toContain("value=");
-    expect(plain).not.toContain('name="alerts"');
-    expect(plain).toContain("Skip for now");
+    expect(plain).not.toContain("Skip for now");
   });
 });
 

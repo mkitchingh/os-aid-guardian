@@ -655,6 +655,8 @@ const EVENT_LABEL: Record<string, string> = {
   heads_up: "Found an earlier failure",
   paused: "Paused",
   resumed: "Resumed",
+  email_paused: "Paused: no alert email",
+  email_resumed: "Resumed: alert email added",
   internal_error: "Guardian error",
   error: "Error",
 };

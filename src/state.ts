@@ -72,6 +72,8 @@ export interface RepoState {
   // Signed up through "Check why my build failed": Guardian looks but changes
   // nothing on GitHub and sends no alerts until the person turns on protection.
   checkOnly?: boolean;
+  emailDueAt?: number; // protected since this change: needs an alert address by then, or Guardian pauses it
+  noEmail?: true; // Guardian paused it because no alert address came in time
   protectionChosen?: boolean; // the person pressed Turn on protection: a later check never undoes it
   lastNoMac?: number; // the latest finished build never got a Mac (when it was queued); cleared by one that did
   // Set for one wake when a night of tries ended without a Mac: the morning email.

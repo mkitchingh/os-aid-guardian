@@ -183,6 +183,8 @@ export interface RepoRow {
   enrolled_at?: number | null;
   last_no_mac?: number | null; // the latest finished build never got a Mac
   waiting_mac?: number | null; // 1: a build is under way but GitHub hasn't given it a Mac yet
+  email_due_at?: number | null; // protection pauses then if there's still no alert address
+  email_paused?: number | null; // 1: paused because none came in time
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
@@ -268,7 +270,7 @@ export function cardModel(r: RepoRow, now: number) {
   } else if (r.status === "paused") {
     tone = "paused";
     headline = `${app} protection is paused`;
-    sentence = "Guardian is not checking this app until you resume it.";
+    sentence = r.email_paused ? "Paused until you add an alert email." : "Guardian is not checking this app until you resume it.";
   }
   if (r.asap_since && r.asap_next && tone !== "paused" && r.status !== "building") {
     if (tone === "ok") {
@@ -383,7 +385,9 @@ function card(r: RepoRow, now: number): string {
     `<form method="post" action="/apps/${r.repo_id}/${path}" data-busy="${busy}"><button${primary ? ' class="primary"' : ""}>${label}</button></form>`;
   const buttons =
     m.tone === "paused"
-      ? action("resume", "Resume", "Resuming...", true)
+      ? r.email_paused
+        ? ""
+        : action("resume", "Resume", "Resuming...", true)
       : m.tone === "busy"
         ? action("pause", "Pause", "Pausing...")
         : action("check", checkLabel(r, m.tone), "Checking...", true) + action("pause", "Pause", "Pausing...");
@@ -423,7 +427,7 @@ function emailField(prefill?: string): string {
 }
 function emailHint(prefill?: string): string {
   return prefill
-    ? `<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else, or leave this step if you don't want alert emails. After you press Save, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>`
+    ? `<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. After you press Save, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>`
     : `<p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>`;
 }
 
@@ -434,11 +438,17 @@ function alertsBlock(rows: RepoRow[], selfService: boolean, prefill?: string): s
   if (!selfService) return `<p class="muted" style="margin:0 0 28px">${alertLine(rows)}</p>`;
   const emails = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
   const pending = [...new Set(rows.map((r) => r.notify_pending).filter((e): e is string => Boolean(e)))];
+  // Repos protected since the email rule have a date to add one by.
+  const due = Math.min(...rows.filter((r) => r.email_due_at && !r.check_only).map((r) => r.email_due_at!));
   const current = emails.length
     ? `Alerts go to <strong>${emails.map(esc).join(", ")}</strong> when something needs you or Guardian starts a build for you.`
     : pending.length
       ? "One step left to turn on alert emails."
-      : "<strong>No alert email set.</strong> Without one, you won't get status notifications. Guardian can't tell you when a build fails or your app is about to expire, and the first sign of trouble could be your app not opening. Add one below. Guardian only emails you when something needs you.";
+      : rows.some((r) => r.email_paused)
+        ? "<strong>Protection is paused. Add an alert email to turn it back on.</strong>"
+        : due < Infinity
+          ? `<strong>Add an alert email by ${t(due, "date")}, or Guardian will pause protection.</strong>`
+          : "<strong>No alert email set.</strong> Without one, you won't get status notifications. Guardian can't tell you when a build fails or your app is about to expire, and the first sign of trouble could be your app not opening. Add one below. Guardian only emails you when something needs you.";
   const wait = pending.length
     ? `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Cloudflare sent a link to that inbox (check spam too). Click it, then come back here.</p>
 <form method="post" action="/apps/alerts/check" data-busy="Checking..." class="f"><button class="primary">I've verified it</button></form>`
@@ -450,7 +460,6 @@ function alertsBlock(rows: RepoRow[], selfService: boolean, prefill?: string): s
 ${emailField(noEmail ? prefill : undefined)}
 <button class="primary">Save</button></form>
 ${emailHint(noEmail ? prefill : undefined)}
-${emails.length || pending.length ? `<form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f"><button>Turn off alert emails</button></form>` : ""}
 </details>${emails.length ? weeklyNoteForm(rows) : ""}</section>`;
 }
 
@@ -528,13 +537,12 @@ ${error ? `<p class="notice">${esc(error)}</p>` : ""}
 <button class="primary">Continue to GitHub</button></form>
 <p class="hint">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose Only select repositories and pick your fork. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
 </section>
-<p class="muted" style="font-size:15px"><a href="${INSTALL_URL}">Skip for now and continue to GitHub</a></p>
 </main>`;
   return layout("Set up · OS-AID Guardian", body, null);
 }
 
 // Right after the install, when their public GitHub email was set as the alert
-// address by default. They can turn it off or use another address.
+// address by default. They can use another address.
 export function alertsDefaultedPage(login: string, apps: number, email: string, verified = false): Response {
   const body = `<main class="wrap" style="padding-top:24px;max-width:640px">
 <script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script>
@@ -543,8 +551,7 @@ export function alertsDefaultedPage(login: string, apps: number, email: string, 
 <section class="alerts">
 <p style="margin:0">Alerts will go to <strong>${esc(email)}</strong>, the public email on your GitHub profile. Guardian emails you when a build fails, when your app is about to expire, or when it had to start a build for you.</p>
 ${verified ? "" : `<p style="margin:12px 0 0"><strong>Cloudflare, which runs Guardian, has sent that address a one-time link to confirm it.</strong> Click the link to turn on alerts (check spam too). Until you do, Guardian can't email you.</p>`}
-<form method="post" action="/apps/alerts/remove" data-busy="Turning off..." class="f" style="margin-top:16px"><button>Don't email me</button></form>
-<details class="sched" style="margin-top:12px"><summary>Use a different email</summary>
+<details class="sched" style="margin-top:16px"><summary>Use a different email</summary>
 <form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
 ${emailField()}
 <button class="primary">Save</button></form>
@@ -567,18 +574,15 @@ export function emailStepPage(login: string, apps: number, prefill?: string): Re
 ${
   prefill
     ? `<form method="post" action="/apps/alerts" data-busy="Saving...">
-<input type="hidden" name="step" value="1">
-<input type="email" name="email" autocomplete="email" placeholder="you@example.com" aria-label="Alert email" value="${esc(prefill)}" style="width:100%">
-<label style="display:flex;gap:10px;align-items:flex-start;margin:14px 0 0;font-size:16px"><input type="checkbox" name="alerts" checked style="margin-top:4px;width:18px;height:18px"> <span>Email me at this address when something needs me</span></label>
-<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. Untick the box if you don't want alert emails. When you press Continue with the box ticked, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>
+<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email" value="${esc(prefill)}" style="width:100%">
+<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. When you press Continue, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>
 <button class="primary" style="margin-top:12px">Continue</button></form>
 </section>`
     : `<form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
 ${emailField()}
 <button class="primary">Save</button></form>
 ${emailHint()}
-</section>
-<p class="muted" style="font-size:15px"><a href="/apps">Skip for now</a></p>`
+</section>`
 }
 </main>`;
   return layout("One last step · OS-AID Guardian", body, login);

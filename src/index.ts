@@ -8,7 +8,7 @@ import { cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEq
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
-import { cfConfig, normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress } from "./alerts";
+import { cfConfig, DESTINATION_LIMIT, listDestinations, normalizeEmail, promoteVerified, requestAlertAddress, type AlertResult, type CfConfig } from "./alerts";
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
@@ -92,6 +92,7 @@ async function sweep(env: Env): Promise<void> {
     if (cf) await promoteVerified(env.DB, cf, [], fetch, catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
     // A repo that signed up before its sibling's address was verified.
     await shareAlertAddresses(env.DB).then(catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "address share failed", error: String(e) })));
+    if (cf) await requireEmail(env, cf, now).catch((e) => console.log(JSON.stringify({ msg: "email deadline check failed", error: String(e) })));
     await refreshSchedules(env);
     await pruneSent(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "sent email cleanup failed", error: String(e) })));
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
@@ -102,6 +103,20 @@ async function sweep(env: Env): Promise<void> {
     await setMeta(env.DB, { sweep_error: String(err).slice(0, 300) });
     throw err;
   }
+}
+
+// A newly protected repo needs an alert address within a week. Resumes repos
+// that got one some other way (say, from the admin page), then pauses those
+// past the deadline. Nobody is paused while Cloudflare's address list is full,
+// since they couldn't have added one.
+export async function requireEmail(env: Env, cf: CfConfig, now: number): Promise<void> {
+  const ids = async (q: D1PreparedStatement) => (await q.all<{ repo_id: number }>()).results.map((r) => r.repo_id);
+  await catchUp(env)(await ids(env.DB.prepare("SELECT repo_id FROM repos WHERE email_paused = 1 AND (notify_email IS NOT NULL OR notify_pending IS NOT NULL) LIMIT 50")));
+  const due = await ids(
+    env.DB.prepare("SELECT repo_id FROM repos WHERE email_due_at < ?1 AND status NOT IN ('removed', 'paused') AND notify_email IS NULL AND notify_pending IS NULL LIMIT 50").bind(now),
+  );
+  if (!due.length || (await listDestinations(cf)).length >= DESTINATION_LIMIT) return;
+  for (const id of due) await guardian(env, id).pauseForEmail();
 }
 
 // Bump this whenever a rule changes that repos already enrolled should pick up
@@ -323,9 +338,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     if (given && (given.exp < Date.now() || rows.length)) {
       let notice: string | null = null;
       if (given.exp >= Date.now() && noAddress && (await allowAlertRequest(env.DB, session.uid))) {
-        const r = await requestAlertAddress(env.DB, cf!, rows.map((x) => x.repo_id), given.e);
-        if (r.full) await addressesFull(env);
-        notice = r.notice;
+        notice = (await setAddress(env, cf!, rows.map((x) => x.repo_id), given.e)).notice;
       }
       const q = new URLSearchParams();
       if (w !== null) q.set("welcome", w);
@@ -342,8 +355,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     // turn on protection.
     if (cf && w !== null && rows.length && noAddress && !given && !checking) {
       if (session.email && (await allowAlertRequest(env.DB, session.uid))) {
-        const r = await requestAlertAddress(env.DB, cf, rows.map((x) => x.repo_id), session.email);
-        if (r.full) await addressesFull(env);
+        const r = await setAddress(env, cf, rows.map((x) => x.repo_id), session.email);
         if (r.ok) return alertsDefaultedPage(session.login, rows.length, session.email, Boolean(r.verified));
       }
       return emailStepPage(session.login, rows.length, session.email);
@@ -359,7 +371,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     return page;
   }
 
-  const a = url.pathname.match(/^\/apps\/alerts(?:\/(check|remove|weekly-on|weekly-off))?$/);
+  const a = url.pathname.match(/^\/apps\/alerts(?:\/(check|weekly-on|weekly-off))?$/);
   if (req.method === "POST" && a) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
     if (!cf) return new Response("Not found", { status: 404 });
@@ -375,21 +387,10 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       const on = a[1] === "weekly-on";
       for (const id of mine) await guardian(env, id).setWeeklyNote(on);
       notice = on ? "You'll get a short note every Sunday, even when nothing's wrong." : "Sunday notes are off. You'll still get an email when something needs you.";
-    } else if (a[1] === "remove") {
-      notice = (await removeAlertAddress(env.DB, cf, mine, operatorEmails(env))).notice;
+    } else if (!(await allowAlertRequest(env.DB, session.uid))) {
+      notice = "That's a lot of address changes for one day. Please try again tomorrow.";
     } else {
-      const form = await req.formData();
-      // The step after installing has a ticked "email me" box. Unticked means
-      // no alert address for now, the same as Skip.
-      if (form.get("step") === "1" && form.get("alerts") !== "on") {
-        notice = "No alert email for now. You can add one here any time.";
-      } else if (!(await allowAlertRequest(env.DB, session.uid))) {
-        notice = "That's a lot of address changes for one day. Please try again tomorrow.";
-      } else {
-        const r = await requestAlertAddress(env.DB, cf, mine, String(form.get("email") ?? ""));
-        if (r.full) await addressesFull(env);
-        notice = r.notice;
-      }
+      notice = (await setAddress(env, cf, mine, String((await req.formData()).get("email") ?? ""))).notice;
     }
     return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
@@ -435,6 +436,8 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       notice = on
         ? "Automatic builds are on. Guardian will start a build when one is due."
         : "Automatic builds are off. Guardian will still email you before your app expires.";
+    } else if (m[2] === "resume" && (await needsEmail(env, repoId))) {
+      notice = "Add an alert email to turn protection back on.";
     } else {
       if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
       await guardian(env, repoId).setPaused(m[2] === "pause");
@@ -470,7 +473,23 @@ async function start(req: Request, env: Env, url: URL): Promise<Response> {
   return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(SIGNUP_COOKIE, value, 86400) } });
 }
 
-// Sends any alert that was held back while these repos had no alert address.
+// Past its deadline for an alert address without one.
+async function needsEmail(env: Env, repoId: number): Promise<boolean> {
+  return Boolean(
+    await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND email_due_at < ?2 AND notify_email IS NULL AND notify_pending IS NULL").bind(repoId, Date.now()).first(),
+  );
+}
+
+// Sets where alerts go for a person's repos, then catches them up.
+async function setAddress(env: Env, cf: CfConfig, repoIds: number[], raw: string): Promise<AlertResult> {
+  const r = await requestAlertAddress(env.DB, cf, repoIds, raw);
+  if (r.full) await addressesFull(env);
+  if (r.repoIds) await catchUp(env)(r.repoIds);
+  return r;
+}
+
+// Resumes repos paused for want of an address, and sends any alert that was
+// held back, once these repos have one.
 const catchUp = (env: Env) => async (ids: number[]) => {
   for (const id of ids) await guardian(env, id).catchUpEmail().catch(() => undefined);
 };

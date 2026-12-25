@@ -14,11 +14,14 @@ describe("email at signup", () => {
   let env: Record<string, unknown>;
   let db: ReturnType<typeof makeD1>;
   let cfPosts: string[];
+  let caughtUp: string[];
   const realFetch = globalThis.fetch;
 
   beforeEach(async () => {
     db = makeD1();
-    env = { DB: db, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", SIGNUP_OPEN: "true", CF_EMAIL_TOKEN: "tok", CF_ACCOUNT_ID: "acct" };
+    caughtUp = [];
+    const REPO_GUARDIAN = { idFromName: (n: string) => n, get: (n: string) => ({ catchUpEmail: async () => void caughtUp.push(n) }) };
+    env = { DB: db, REPO_GUARDIAN, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", SIGNUP_OPEN: "true", CF_EMAIL_TOKEN: "tok", CF_ACCOUNT_ID: "acct" };
     cfPosts = [];
     // Cloudflare's address API: nothing verified yet, every add accepted.
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -46,7 +49,7 @@ describe("email at signup", () => {
   it("asks for an address before GitHub, and keeps it in a cookie", async () => {
     const page = await (await call("/start")).text();
     expect(page).toContain("Where should Guardian email you?");
-    expect(page).toContain(`href="${INSTALL_URL}"`);
+    expect(page).not.toContain("Skip for now"); // an address is required
     const res = await call("/start", { method: "POST", headers: { origin: ORIGIN }, body: new URLSearchParams({ email: "Me@Example.com" }) });
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe(INSTALL_URL);
@@ -70,6 +73,7 @@ describe("email at signup", () => {
     expect(res.headers.get("set-cookie")).toMatch(/^guardian_signup=; .*Max-Age=0/);
     expect(cfPosts).toEqual(["me@example.com"]);
     expect(await notify()).toEqual({ notify_email: null, notify_pending: "me@example.com" });
+    expect(caughtUp).toEqual(["5"]); // resumes a repo paused for want of one
   });
 
   it("doesn't replace an address the repo already has", async () => {
@@ -83,8 +87,8 @@ describe("email at signup", () => {
   it("shows the one-last-step page after the install when there's no address", async () => {
     const step = await (await call("/apps?welcome=1", { headers: { cookie: await session() } })).text();
     expect(step).toContain("One last step");
-    expect(step).toContain('href="/apps">Skip for now');
-    // Skipping, or any later visit, shows the normal page.
+    expect(step).not.toContain("Skip for now");
+    // Leaving it, or any later visit, shows the normal page.
     const later = await (await call("/apps", { headers: { cookie: await session() } })).text();
     expect(later).not.toContain("One last step");
     expect(later).toContain("No alert email set.");
@@ -95,16 +99,16 @@ describe("email at signup", () => {
     const page = await (await call("/apps?welcome=0", { headers: { cookie: withEmail } })).text();
     expect(page).toContain("Alerts will go to <strong>kid@example.com</strong>");
     expect(page).toContain("Cloudflare, which runs Guardian, has sent that address a one-time link");
-    expect(page).toContain("Don't email me");
+    expect(page).not.toContain("Don't email me");
     expect(cfPosts).toEqual(["kid@example.com"]);
     expect((await notify()).notify_pending).toBe("kid@example.com");
     // A second visit doesn't add it again, and shows the normal page.
     const again = await (await call("/apps?welcome=1", { headers: { cookie: withEmail } })).text();
     expect(again).not.toContain("You're set up</h1>");
     expect(cfPosts).toEqual(["kid@example.com"]);
-    // Opting out clears it.
-    await call("/apps/alerts/remove", { method: "POST", headers: { origin: ORIGIN, cookie: withEmail } });
-    expect(await notify()).toEqual({ notify_email: null, notify_pending: null });
+    // There's no turning alerts off.
+    expect((await call("/apps/alerts/remove", { method: "POST", headers: { origin: ORIGIN, cookie: withEmail } })).status).toBe(404);
+    expect((await notify()).notify_pending).toBe("kid@example.com");
   });
 
   it("after the install with no public GitHub email: asks, as before", async () => {
@@ -113,12 +117,13 @@ describe("email at signup", () => {
     expect(cfPosts).toEqual([]);
   });
 
-  it("after the install: unticked saves nothing and sends nothing", async () => {
-    const res = await call("/apps/alerts", { method: "POST", headers: { origin: ORIGIN, cookie: await session() }, body: new URLSearchParams({ step: "1", email: "kid@example.com" }) });
+  it("after the install: Continue saves the address and catches the repos up", async () => {
+    const res = await call("/apps/alerts", { method: "POST", headers: { origin: ORIGIN, cookie: await session() }, body: new URLSearchParams({ email: "kid@example.com" }) });
     expect(res.status).toBe(303);
-    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("No alert email for now");
-    expect(cfPosts).toEqual([]);
-    expect(await notify()).toEqual({ notify_email: null, notify_pending: null });
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("Cloudflare is emailing kid@example.com");
+    expect(cfPosts).toEqual(["kid@example.com"]);
+    expect(await notify()).toEqual({ notify_email: null, notify_pending: "kid@example.com" });
+    expect(caughtUp).toEqual(["5"]);
   });
 
   it("skips the step when the repo already has an address", async () => {
