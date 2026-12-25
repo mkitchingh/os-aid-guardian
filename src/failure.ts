@@ -48,7 +48,7 @@ const GH_PAT_REPLACE = [
 ];
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 9;
+export const RULES_VERSION = 10;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -118,6 +118,16 @@ const RULES: Rule[] = [
     addIds: true,
   },
   // LoopDocs: Create Certificates and build errors
+  {
+    // Apple won't make a profile while another with its name exists, an expired one included.
+    match: /multiple profiles found with the name/i,
+    cause: "Your Apple Developer account has more than one provisioning profile with the same name, so the build can't make the one it needs.",
+    fix: [
+      "Open your profiles at https://developer.apple.com/account/resources/profiles/list and delete every profile with the name in the error line below, expired ones too. The app on your phone isn't affected, and the build makes a new one.",
+      `Steps: Delete Invalid Profiles on ${ERRORS_PAGE}#delete-invalid-profiles`,
+      RUN_AGAIN,
+    ],
+  },
   {
     match: /reached the maximum number of available distribution certificates/i,
     cause: "Your Apple account already has the most Distribution certificates Apple allows.",
