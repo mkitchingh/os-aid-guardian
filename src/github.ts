@@ -43,6 +43,7 @@ export interface Run {
   status: string | null; // queued, in_progress, completed, ...
   conclusion: string | null;
   head_branch: string | null;
+  head_sha?: string;
   created_at: string;
   updated_at?: string;
   run_started_at?: string;

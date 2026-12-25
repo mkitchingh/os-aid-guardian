@@ -1,14 +1,14 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { Engine, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
-import { adoptForAsap, capWait, holdForCheck, holidayRetry, noMacGap, startExpiringTries, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, progressOf, refreshSchedule } from "../src/rules";
+import { ADD_IDS_TRIES, Engine, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
+import { adoptForAsap, addIdsAt, wantsAddIds, capWait, holdForCheck, holidayRetry, noMacGap, startExpiringTries, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, progressOf, refreshSchedule } from "../src/rules";
 import { initialState, type Client, type RepoState } from "../src/state";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
 import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
 import { MANUAL_RETRY_DELAYS_MIN, RETRY_DELAYS_MIN } from "../src/decide";
-import { RULES_VERSION } from "../src/failure";
+import { RULES_VERSION, RUN_ADD_IDS } from "../src/failure";
 
 const utc = (s: string) => Date.parse(s + "Z");
 const trio = APPS.find((a) => a.key === "trio")!;
@@ -17,6 +17,7 @@ const FULL = "family-org/Trio";
 class FakeGitHub implements Client {
   repo: Repo = { id: 16, full_name: FULL, default_branch: "main", archived: false, disabled: false, fork: true, owner: { login: "family-org" }, source: { id: 766196692, full_name: "nightscout/Trio" } };
   workflow: Workflow = { id: 9, path: ".github/workflows/build_trio.yml", state: "disabled_manually" };
+  addIdsWorkflow: Workflow = { id: 20, path: ".github/workflows/add_identifiers.yml", state: "active" };
   runs: Run[] = [];
   jobs = new Map<number, Job[]>();
   vars: Record<string, string> = {};
@@ -33,17 +34,21 @@ class FakeGitHub implements Client {
     if (this.repoError) throw this.repoError;
     return this.repo;
   }
-  async getWorkflow() {
+  async getWorkflow(_f: string, file: string) {
     this.calls.push("getWorkflow");
-    return this.workflow;
+    return file === "add_identifiers.yml" ? this.addIdsWorkflow : this.workflow;
   }
-  async listRuns() {
+  // Runs of the Add Identifiers workflow are kept apart from the build's.
+  private of(workflowId: number, runs: Run[]) {
+    return runs.filter((r) => (r.workflow_id === this.addIdsWorkflow.id) === (workflowId === this.addIdsWorkflow.id));
+  }
+  async listRuns(_f: string, workflowId: number) {
     this.calls.push("listRuns");
-    return [...this.runs];
+    return this.of(workflowId, this.runs);
   }
-  async listSuccessfulRuns() {
+  async listSuccessfulRuns(_f: string, workflowId: number) {
     this.calls.push("listSuccessfulRuns");
-    return [...this.runs, ...this.olderRuns].filter((r) => r.status === "completed" && r.conclusion === "success");
+    return this.of(workflowId, [...this.runs, ...this.olderRuns]).filter((r) => r.status === "completed" && r.conclusion === "success");
   }
   olderRuns: Run[] = []; // runs too far back for listRuns to show
   async getRun(_f: string, id: number) {
@@ -68,15 +73,28 @@ class FakeGitHub implements Client {
   async workflowSource() {
     return this.source;
   }
-  async enableWorkflow() {
+  async enableWorkflow(_f: string, workflowId: number) {
+    if (workflowId === this.addIdsWorkflow.id) {
+      this.calls.push("enable add_ids");
+      this.addIdsWorkflow = { ...this.addIdsWorkflow, state: "active" };
+      return;
+    }
     this.calls.push("enable");
     this.workflow = { ...this.workflow, state: "active" };
   }
-  async dispatch() {
+  addIdsDispatch = 700; // the run id the next Add Identifiers dispatch creates
+  async dispatch(_f: string, workflowId: number) {
+    const at = new Date(this.clock()).toISOString();
+    if (workflowId === this.addIdsWorkflow.id) {
+      this.calls.push("dispatch add_ids");
+      const id = this.addIdsDispatch;
+      this.runs.unshift(run({ id, workflow_id: workflowId, status: "queued", conclusion: null, created_at: at, run_started_at: at, html_url: `https://gh/runs/${id}` }));
+      return id;
+    }
     this.calls.push("dispatch");
     if (this.dispatchCreatesRun) {
       const id = this.dispatchReturns ?? 501;
-      this.runs.unshift(run({ id, status: "queued", conclusion: null, created_at: new Date(this.clock()).toISOString(), html_url: `https://gh/runs/${id}` }));
+      this.runs.unshift(run({ id, status: "queued", conclusion: null, created_at: at, html_url: `https://gh/runs/${id}` }));
     }
     return this.dispatchReturns;
   }
@@ -101,7 +119,7 @@ class FakeGitHub implements Client {
     return l;
   }
   mutations() {
-    return this.calls.filter((c) => c === "enable" || c === "dispatch" || c.startsWith("rerun") || c.startsWith("cancel"));
+    return this.calls.filter((c) => c.startsWith("enable") || c.startsWith("dispatch") || c.startsWith("rerun") || c.startsWith("cancel"));
   }
 }
 
@@ -564,7 +582,7 @@ describe("LoopCaregiver", () => {
     const dispatch = gh.dispatch.bind(gh);
     (gh as unknown as { dispatch: (f: string, id: number, b: string) => Promise<number | null> }).dispatch = async (_f, _id, branch) => {
       branches.push(branch);
-      return dispatch();
+      return dispatch(_f, _id);
     };
     now = utc("2027-01-10T13:38:00"); // second Sunday of the month, 5 minutes after the slot
     const s0 = { ...initialState({ repoId: 30, fullName: "fam/LoopCaregiver", installationId: 1, app: lc, check: { weekday: 0, hour: 13, minute: 38 }, offsetMinutes: 0, mode: "live", now: now - DAY }), lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now };
@@ -2203,5 +2221,209 @@ describe("back-to-back tries", () => {
     s = await engine().wake(s, "alarm");
     expect(s.phase).toBe("retry_wait");
     expect(s.run!.retryAt! - now).toBeGreaterThan(5 * MINUTE);
+  });
+});
+
+describe("Add Identifiers", () => {
+  const lf = APPS.find((a) => a.key === "loopfollow")!;
+  const LF = "family-org/LoopFollow";
+  const WATCH_LOG = "2026-12-24T23:59:00.0000000Z [!] The Apple Watch app identifiers are not set up yet. Run the Add Identifiers action, add the LoopFollow App Group to the LoopFollow Watch App and LoopFollow Watch Complications identifiers, then build again.\n##[error]Process completed with exit code 1.";
+  const lfState = (over: Partial<RepoState> = {}): RepoState => ({
+    ...initialState({ repoId: 16, fullName: LF, installationId: 1, app: lf, check: { weekday: 0, hour: 6, minute: 48 }, offsetMinutes: 0, mode: "live", now: now - DAY }),
+    lastUploadAt: utc("2026-12-13T20:00:00"),
+    ...over,
+  });
+  // The build Guardian follows gets a Mac and fails for want of the watch identifiers.
+  function watchFailure(sha = "abc") {
+    Object.assign(gh.runs.find((r) => r.id === 500)!, { status: "completed", conclusion: "failure", head_sha: sha, run_started_at: new Date(now - 40 * MINUTE).toISOString() });
+    gh.jobs.set(500, [job({ id: 5000, name: "Check certificates / Certificates", conclusion: "failure", steps: [{ name: "Check certificates", conclusion: "failure" }] as never })]);
+    gh.logs.set(5000, WATCH_LOG);
+  }
+  const addIdsRun = (id: number, p: Partial<Run> = {}) => {
+    const at = new Date(now).toISOString();
+    return run({ id, workflow_id: 20, created_at: at, run_started_at: at, html_url: `https://gh/runs/${id}`, ...p });
+  };
+  const noMac = (id: number) => gh.jobs.set(id, [job({ name: "Validate / Fastlane", conclusion: "cancelled", runner_name: null, steps: [], labels: ["xcode-27"] }), job({ name: "Add Identifiers", conclusion: "skipped", runner_name: null, steps: [], labels: ["xcode-27"] })]);
+  const worked = (id: number) => gh.jobs.set(id, [job({ name: "Validate / Fastlane", labels: ["xcode-27"] }), job({ name: "Add Identifiers", labels: ["xcode-27"], steps: [] })]);
+  async function failedBuild(): Promise<RepoState> {
+    gh = new FakeGitHub(); // a fresh GitHub for each scenario
+    gh.clock = () => now;
+    now = utc("2027-01-10T14:43:00");
+    let s = await engine().wake(lfState({ nextAt: now }), "alarm"); // the monthly build starts
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    now += 40 * MINUTE;
+    watchFailure();
+    return s;
+  }
+
+  it("runs it when a build fails for want of the identifiers, restarts it when GitHub has no Mac, and emails the step only the person can do", async () => {
+    let s = await failedBuild();
+    let e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s).toMatchObject({ phase: "attention", lastOutcome: "build_failed" });
+    expect(s.failure).toMatchObject({ addIds: true, cause: "The Apple Watch identifiers that LoopFollow 8 needs aren't set up." });
+    // In the same wake Guardian starts the action, so the failure email can say so.
+    expect(gh.mutations().slice(2)).toEqual(["dispatch add_ids"]);
+    expect(s.addIds).toMatchObject({ forRun: "https://gh/runs/500", runId: 700, tries: 1 });
+    expect(kinds(e)).toEqual(["build_failed", "add_ids_started"]);
+    expect(s.nextAt).toBe(now + 5 * MINUTE);
+    const failMail = renderEmail("build_failed", s, now);
+    expect(failMail.text).toContain("1. Wait for Guardian's next email. It's running the Add Identifiers action for you now");
+    expect(failMail.text).toContain("2. In your Apple Developer account, add the LoopFollow App Group to LoopFollow Watch App and LoopFollow Watch Complications");
+    expect(failMail.text).toContain("3. On your Guardian page, press I fixed it, try again.");
+    expect(failMail.text).not.toContain(RUN_ADD_IDS);
+    expect(planEmail(s, null, now).send).toEqual({ key: "problem:build_failed", kind: "build_failed" });
+    s.failEmailed = "https://gh/runs/500"; // the failure email went out
+    // GitHub gives up on it without a Mac: a random wait, then a restart.
+    now += 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    noMac(700);
+    s = await engine().wake(s, "alarm");
+    expect(s.addIds).toMatchObject({ waiting: true, tries: 1 });
+    expect(s.nextAt).toBe(now + 20 * MINUTE); // the middle of 15 to 25 minutes in the day
+    now = s.nextAt;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations().slice(3)).toEqual(["rerun 700"]);
+    expect(e.events.at(-1)).toMatchObject({ kind: "add_ids_rerun", detail: "GitHub didn't give the Add Identifiers action a Mac. Started try 2." });
+    // It works: one note with the step only the person can do.
+    now += 5 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success" });
+    worked(700);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["add_ids_done"]);
+    expect(s.addIds?.result).toBe("done");
+    expect(s.addIdsNote).toEqual({ at: now, result: "done", runUrl: "https://gh/runs/700" });
+    const plan = planEmail(s, "problem:build_failed", now);
+    expect(plan.send).toEqual({ key: "addids:https://gh/runs/700:done", kind: "add_ids_done" });
+    const note = renderEmail("add_ids_done", s, now);
+    expect(note.subject).toBe("LoopFollow: one step left to fix your build");
+    expect(note.text).toContain("1. In your Apple Developer account, add the LoopFollow App Group");
+    expect(note.text).toContain("2. On your Guardian page, press I fixed it, try again.");
+    expect(note.text).toContain("Open Add Identifiers on GitHub: https://gh/runs/700");
+    // Done: back to the weekly check, and the same failure never starts it again.
+    expect(wantsAddIds(s)).toBe(false);
+    expect(s.nextAt).toBe(nextWake(s, now));
+    expect(s.nextAt).toBeGreaterThan(now + DAY);
+  });
+
+  it("doesn't run it again when it already ran since the failed build, and the failure email asks only for the App Group", async () => {
+    let s = await failedBuild();
+    gh.runs.push(addIdsRun(701, { run_started_at: new Date(now - 10 * MINUTE).toISOString() })); // the person ran it
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations().slice(2)).toEqual([]);
+    expect(kinds(e)).toEqual(["build_failed", "add_ids_done"]);
+    expect(s.addIds).toMatchObject({ result: "done" });
+    expect(s.addIdsNote).toBeUndefined(); // the failure email hasn't gone out, so it covers this
+    const mail = renderEmail("build_failed", s, now);
+    expect(mail.text).toContain("1. In your Apple Developer account, add the LoopFollow App Group");
+    expect(mail.text).not.toContain("Wait for Guardian's next email");
+  });
+
+  it("counts an earlier run only on the same code as the failed build", async () => {
+    let s = await failedBuild();
+    gh.runs.push(addIdsRun(702, { head_sha: "old", run_started_at: new Date(now - 3 * DAY).toISOString() }));
+    s = await engine().wake(s, "alarm");
+    expect(gh.mutations().slice(2)).toEqual(["dispatch add_ids"]); // older code: it may not have made the new identifiers
+    s = await failedBuild();
+    gh.runs = gh.runs.filter((r) => r.workflow_id !== 20);
+    gh.runs.push(addIdsRun(703, { head_sha: "abc", run_started_at: new Date(now - 3 * DAY).toISOString() }));
+    s = await engine().wake(s, "alarm");
+    expect(gh.mutations().slice(2)).toEqual([]); // the same code: the identifiers exist
+    expect(s.addIds?.result).toBe("done");
+  });
+
+  it("follows a run that's already going instead of starting another", async () => {
+    let s = await failedBuild();
+    gh.runs.push(addIdsRun(704, { status: "queued", conclusion: null }));
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations().slice(2)).toEqual([]);
+    expect(s.addIds).toMatchObject({ runId: 704, tries: 1 });
+    expect(e.events.at(-1)!.kind).toBe("add_ids_started");
+  });
+
+  it("stops after a dozen tries without a Mac and says to run it later", async () => {
+    let s = await failedBuild();
+    s = await engine().wake(s, "alarm");
+    s.failEmailed = "https://gh/runs/500";
+    for (let i = 1; i < ADD_IDS_TRIES; i++) {
+      now = s.nextAt + 15 * MINUTE;
+      Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+      noMac(700);
+      s = await engine().wake(s, "alarm");
+      now = s.nextAt;
+      s = await engine().wake(s, "alarm");
+    }
+    expect(s.addIds?.tries).toBe(ADD_IDS_TRIES);
+    now = s.nextAt + 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["add_ids_no_mac"]);
+    expect(s.addIdsNote).toMatchObject({ result: "no_mac", runUrl: `https://github.com/${LF}/actions/workflows/add_identifiers.yml` });
+    const note = renderEmail("add_ids_no_mac", s, now);
+    expect(note.text).toContain(`Guardian tried the Add Identifiers action in ${LF} ${ADD_IDS_TRIES} times`);
+    expect(note.text).toContain("1. Run the Add Identifiers action yourself on GitHub.");
+    expect(gh.mutations().filter((m) => m.startsWith("rerun")).length).toBe(ADD_IDS_TRIES - 1);
+  });
+
+  it("says so when the action itself fails, or its run is deleted", async () => {
+    let s = await failedBuild();
+    s = await engine().wake(s, "alarm");
+    s.failEmailed = "https://gh/runs/500";
+    now += 10 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(700, [job({ name: "Validate / Fastlane", conclusion: "failure", labels: ["xcode-27"], steps: [{ name: "Validate", conclusion: "failure" }] })]);
+    s = await engine().wake(s, "alarm");
+    expect(s.addIdsNote).toMatchObject({ result: "failed", runUrl: "https://gh/runs/700" });
+    expect(renderEmail("add_ids_failed", s, now).text).toContain("1. Open the Add Identifiers run on GitHub, fix what the first red step says");
+
+    s = await failedBuild();
+    s = await engine().wake(s, "alarm");
+    gh.runs = gh.runs.filter((r) => r.id !== 700);
+    now += 5 * MINUTE;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toEqual(["add_ids_failed"]);
+    expect(e.events.at(-1)!.detail).toBe("The Add Identifiers run Guardian was following was deleted on GitHub.");
+    expect(wantsAddIds(s)).toBe(false);
+  });
+
+  it("starts on the next wake for a failure Guardian found by only looking, such as at signup", async () => {
+    now = utc("2027-01-10T14:43:00");
+    gh.runs = [run({ id: 500, status: "completed", conclusion: "failure", head_sha: "abc", html_url: "https://gh/runs/500" })];
+    const s0 = lfState({ phase: "attention", lastOutcome: "build_failed", failEmailed: "https://gh/runs/500", nextAt: now + DAY, failure: { job: "Build", step: null, cause: "x", fix: [], excerpt: null, addIds: true, runUrl: "https://gh/runs/500", reread: RULES_VERSION } });
+    expect(wantsAddIds(s0)).toBe(true);
+    expect(addIdsAt(s0)).toBe(0);
+    expect(nextWake(s0, now)).toBe(now);
+    const s = await engine().wake({ ...s0, nextAt: now }, "alarm");
+    expect(gh.mutations()).toEqual(["dispatch add_ids"]);
+    expect(s.addIds?.runId).toBe(700);
+  });
+
+  it("does nothing in a dry run, for a repo only being checked, or once the person presses I fixed it", async () => {
+    let s = await failedBuild();
+    const e = engine();
+    s = await e.wake({ ...s, mode: "dry" }, "alarm");
+    expect(gh.mutations().slice(2)).toEqual([]);
+    expect(kinds(e)).toContain("would_add_ids");
+    expect(wantsAddIds(s)).toBe(false);
+    // Without Guardian running it, the email asks the person to.
+    expect(renderEmail("build_failed", s, now).text).toContain(`1. ${RUN_ADD_IDS}`);
+    expect(wantsAddIds({ ...s, addIds: undefined, checkOnly: true })).toBe(false);
+    expect(wantsAddIds({ ...s, addIds: undefined, paused: true })).toBe(false);
+    // I fixed it: the person wants a build now, and the build is what Guardian follows.
+    s = await failedBuild();
+    s = await engine().wake(s, "alarm");
+    expect(s.addIds?.runId).toBe(700);
+    gh.calls = [];
+    now += 2 * MINUTE;
+    s = await engine().wake(s, "check_now");
+    expect(gh.mutations()).toEqual(["dispatch"]);
+    expect(s.phase).toBe("following");
+    expect(wantsAddIds(s)).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { wordsIn } from "./words";
 import { appByKey } from "./apps";
-import { ERRORS_PAGE } from "./failure";
+import { ERRORS_PAGE, RUN_ADD_IDS, RUN_AGAIN } from "./failure";
 import type { GuardianEvent, RepoState } from "./state";
 import { DAY } from "./time";
 import { daysLeft, expiryWords, TESTFLIGHT_DAYS } from "./decide";
@@ -41,6 +41,11 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
   if (next.asapMorning && now - next.asapMorning.at < STALE_NOTE) {
     const key = `asap_morning:${new Date(next.asapMorning.at).toISOString().slice(0, 10)}`;
     if (key !== emailed) return { send: { key, kind: "asap_morning" }, emailed: key };
+  }
+  // Guardian's run of the Add Identifiers action finished: one note with the next step.
+  if (next.addIdsNote && now - next.addIdsNote.at < STALE_NOTE) {
+    const key = `addids:${next.addIdsNote.runUrl}:${next.addIdsNote.result}`;
+    if (key !== emailed) return { send: { key, kind: `add_ids_${next.addIdsNote.result}` }, emailed: key };
   }
   // The same failed run is never emailed about twice, even when it's found
   // again after the repo looked healthy in between.
@@ -96,6 +101,28 @@ const TOKEN_NOTE = (app: string) => ({
   ],
 });
 
+const TRY_AGAIN = "On your Guardian page, press I fixed it, try again.";
+
+// What to do about a build missing identifiers that the Add Identifiers action
+// creates, by where Guardian's run of that action stands. Null when Guardian
+// isn't running it: only checking, a dry run, or another kind of failure.
+function identifierSteps(s: RepoState | undefined): string[] | null {
+  const f = s?.failure;
+  const a = s?.addIds;
+  if (!f?.addIds || !a || a.forRun !== f.runUrl || a.result === "skipped") return null;
+  const rest = [...f.fix.filter((t) => t !== RUN_ADD_IDS && t !== RUN_AGAIN), TRY_AGAIN];
+  switch (a.result) {
+    case "done":
+      return rest;
+    case "failed":
+      return ["Open the Add Identifiers run on GitHub, fix what the first red step says, then run Add Identifiers again.", ...rest];
+    case "no_mac":
+      return ["Run the Add Identifiers action yourself on GitHub. GitHub is least busy overnight, US time.", ...rest];
+    default:
+      return ["Wait for Guardian's next email. It's running the Add Identifiers action for you now, which creates the new identifiers. When GitHub is busy that can take a few hours.", ...rest];
+  }
+}
+
 function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
   const expiryLine = !expires
     ? ""
@@ -112,7 +139,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         subject: `${app}: fix this before your build finishes`,
         headline: `Your ${app} build will likely stop on this`,
         what: `A build of ${repo} is running now, but your last build that got a Mac from GitHub failed${where}.${f?.cause ? ` Most likely: ${f.cause}` : ""} The running build will probably stop on the same thing, so it's worth fixing now. Guardian keeps watching the build either way.${expiryLine}`,
-        todo: f?.cause ? f.fix.filter((t) => t !== "Run the build action again.") : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`],
+        todo: f?.cause ? f.fix.filter((t) => t !== RUN_AGAIN) : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`],
         log: f?.excerpt ?? undefined,
         runUrl: f?.runUrl,
         runLabel: "See the build that failed",
@@ -123,7 +150,6 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       const f = s?.failure;
       if (f) {
         const where = f.step ? ` at the step "${f.step}"` : "";
-        const tryAgain = "On your Guardian page, press I fixed it, try again.";
         return {
           subject: `${app} needs you: the build failed`,
           headline: `Your ${app} build failed`,
@@ -131,8 +157,8 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
             ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${f.secret && !f.cause.includes(f.secret) && !/license agreement/i.test(f.cause) ? ` The log names your ${f.secret} secret.` : ""}${expiryLine}`
             : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
           todo: f.cause
-            ? [...f.fix.filter((t) => t !== "Run the build action again."), tryAgain]
-            : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`, tryAgain],
+            ? (identifierSteps(s) ?? [...f.fix.filter((t) => t !== RUN_AGAIN), TRY_AGAIN])
+            : ["Open the failed run on GitHub and look at the first red step.", `Look up the error on ${ERRORS_PAGE} and fix the cause.`, TRY_AGAIN],
           log: f.excerpt ?? undefined,
           runUrl: f.runUrl,
           also: f.also,
@@ -219,6 +245,25 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           "Nothing, unless you'd like to start a build yourself. If you do, try late at night or early morning US time.",
           "You'll get an email when a build reaches TestFlight. You won't get one for each try.",
         ],
+      };
+    }
+    case "add_ids_done":
+    case "add_ids_failed":
+    case "add_ids_no_mac": {
+      const n = s?.addIdsNote;
+      const what =
+        kind === "add_ids_done"
+          ? `The Add Identifiers action ran in ${repo} and it worked, so the new identifiers your build needs now exist. One step is left, and only you can do it, in your Apple Developer account.`
+          : kind === "add_ids_failed"
+            ? `Guardian ran the Add Identifiers action in ${repo} to create the identifiers your build needs, but it failed.`
+            : `Guardian tried the Add Identifiers action in ${repo} ${s?.addIds?.tries ?? "several"} times to create the identifiers your build needs, but GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup.`;
+      return {
+        subject: kind === "add_ids_done" ? `${app}: one step left to fix your build` : kind === "add_ids_failed" ? `${app}: the Add Identifiers action failed` : `${app}: GitHub had no Mac for the Add Identifiers action`,
+        headline: kind === "add_ids_done" ? `One step left to fix your ${app} build` : `Your ${app} build still needs the Add Identifiers action`,
+        what: `${what}${expiryLine}`,
+        todo: identifierSteps(s) ?? [],
+        runUrl: n?.runUrl,
+        runLabel: "Open Add Identifiers on GitHub",
       };
     }
     case "asap_morning": {
@@ -325,7 +370,7 @@ function layout(c: Copy) {
     ...(c.log ? ["", "From the build log:", c.log] : []),
     ...(c.todo.length ? ["", "What to do:", ...c.todo.map((t, i) => `${i + 1}. ${t}`)] : []),
     ...(c.runUrl ? ["", `${runLabel}: ${c.runUrl}`] : []),
-    ...(c.also?.length ? ["", "Also found in this build:", ...c.also.flatMap((a) => [`- ${a.cause}`, ...a.fix.filter((t) => t !== "Run the build action again.").map((t) => `  ${t}`)])] : []),
+    ...(c.also?.length ? ["", "Also found in this build:", ...c.also.flatMap((a) => [`- ${a.cause}`, ...a.fix.filter((t) => t !== RUN_AGAIN).map((t) => `  ${t}`)])] : []),
     ...(c.extra ? ["", `${c.extra.heading}:`, c.extra.text, ...c.extra.steps.map((t, i) => `${i + 1}. ${t}`)] : []),
     ...(used.length ? ["", "What do these words mean?", ...used.map((w) => `- ${w.term}: ${w.means}`), `More words: ${SITE}/words`] : []),
     "",
@@ -344,7 +389,7 @@ ${c.todo.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">What
 <ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
 ${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)}" style="color:#1F5FBF">${esc(runLabel)}</a></p>` : ""}
 ${c.also?.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">Also found in this build</p>
-<ul style="margin:0 0 24px;padding-left:22px;font-size:15px;line-height:1.6;color:#3C4450">${c.also.map((a) => `<li style="margin-bottom:6px">${esc(a.cause)}${a.fix.filter((t) => t !== "Run the build action again.").map((t) => `<br>${esc(t)}`).join("")}</li>`).join("")}</ul>` : ""}
+<ul style="margin:0 0 24px;padding-left:22px;font-size:15px;line-height:1.6;color:#3C4450">${c.also.map((a) => `<li style="margin-bottom:6px">${esc(a.cause)}${a.fix.filter((t) => t !== RUN_AGAIN).map((t) => `<br>${esc(t)}`).join("")}</li>`).join("")}</ul>` : ""}
 ${c.extra ? `<div style="margin:0 0 24px;padding:16px 18px;background:#FFF7EB;border:1px solid #F2D3A6;border-radius:10px">
 <p style="margin:0 0 8px;font-size:16px;font-weight:600">${esc(c.extra.heading)}</p>
 <p style="margin:0 0 10px;font-size:15px;line-height:1.6;color:#3C4450">${esc(c.extra.text)}</p>

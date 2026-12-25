@@ -4,7 +4,7 @@ import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
 import { Engine } from "./engine";
-import { adoptForAsap, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap } from "./rules";
+import { addIdsAt, adoptForAsap, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, wantsAddIds } from "./rules";
 import { initialState, type Mode, type RepoState } from "./state";
 import { inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
@@ -45,10 +45,11 @@ const ENROLL_GRACE = 10 * 60_000;
 // Notes about something that just happened. Each goes out once: the flag that
 // asks for it is cleared as soon as it's sent, so a later look or catch-up
 // can't send it again.
-const ONE_TIME = new Set(["built_by_guardian", "asap_morning"]);
+const ONE_TIME = new Set(["built_by_guardian", "asap_morning", "add_ids_done", "add_ids_failed", "add_ids_no_mac"]);
 function sent(s: RepoState, kind: string) {
   if (kind === "built_by_guardian") s.justBuilt = undefined;
   if (kind === "asap_morning") s.asapMorning = undefined;
+  if (kind.startsWith("add_ids_")) s.addIdsNote = undefined;
   if (kind === "heads_up") s.headsUp = undefined;
   // One email per failed run, however many times the same failure is found again.
   if ((kind === "build_failed" || kind === "heads_up") && s.failure?.runUrl) s.failEmailed = s.failure.runUrl;
@@ -85,7 +86,7 @@ export class RepoGuardian extends DurableObject<Env> {
   private async persist(s: RepoState, events: Engine["events"] = []): Promise<void> {
     await this.ctx.storage.put("state", s);
     if (s.paused) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.min(s.nextAt, this.takeMailRetry(), s.asap && !s.run ? Math.max(s.asap.nextAt, Date.now()) : Infinity));
+    else await this.ctx.storage.setAlarm(Math.min(s.nextAt, this.takeMailRetry(), s.asap && !s.run ? Math.max(s.asap.nextAt, Date.now()) : Infinity, wantsAddIds(s) ? Math.max(addIdsAt(s), Date.now()) : Infinity));
     const now = Date.now();
     await addEvents(this.env.DB, s.repoId, events, now);
     await saveRepo(this.env.DB, s, now);
@@ -141,6 +142,7 @@ export class RepoGuardian extends DurableObject<Env> {
     if (next.justBuilt && now - next.justBuilt.at >= STALE_NOTE) next.justBuilt = undefined;
     if (next.asapMorning && now - next.asapMorning.at >= STALE_NOTE) next.asapMorning = undefined;
     if (next.headsUp && now - next.headsUp.at >= STALE_NOTE) next.headsUp = undefined;
+    if (next.addIdsNote && now - next.addIdsNote.at >= STALE_NOTE) next.addIdsNote = undefined;
     const emailed = (await this.ctx.storage.get<string>("emailed")) ?? null;
     const plan = planEmail(next, emailed, now);
     if (!plan.send) {
