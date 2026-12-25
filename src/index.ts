@@ -13,6 +13,8 @@ import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
 import { nextMorning } from "./time";
+import { RULES_VERSION } from "./failure";
+import { TOKEN_RULES, UPLOAD_RULES } from "./engine";
 
 export { RepoGuardian } from "./guardian";
 
@@ -119,29 +121,30 @@ export async function requireEmail(env: Env, cf: CfConfig, now: number): Promise
   for (const id of due) await guardian(env, id).pauseForEmail();
 }
 
-// Bump this whenever a rule changes that repos already enrolled should pick up
-// without waiting for their next wake. The sweep then walks every repo once,
-// 100 per run, calling refresh() on each (see guardian.ts). Bump it in the
-// same change as any of these:
-//   RULES_VERSION (failure.ts): the rules or fix text for failed builds
-//     change. Recorded failures are read again; nothing is emailed.
-//   TOKEN_RULES (engine.ts): the GH_PAT warning rule changes.
-//   UPLOAD_RULES (engine.ts): the way the last TestFlight build is found
-//     changes. Every repo's date is worked out again; nothing is emailed.
+// The sweep walks every repo once, 100 per run, calling refresh() on each (see
+// guardian.ts), whenever any of these change, so repos already enrolled pick
+// up the change without waiting for their next wake:
+//   SCHEDULE_VERSION: bump it when the weekly check times change.
+//   RULES_VERSION (failure.ts): the rules or fix text for failed builds.
+//     Recorded failures are read again; nothing is emailed.
+//   TOKEN_RULES (engine.ts): the GH_PAT warning rule.
+//   UPLOAD_RULES (engine.ts): the way the last TestFlight build is found.
+//     Every repo's date is worked out again; nothing is emailed.
 // refresh() has to stay inside the Workers Free limit of 50 outside requests
 // per call, which is why the upload recheck reads at most 12 runs' jobs.
 const SCHEDULE_VERSION = "19";
+export const REFRESH_VERSION = [SCHEDULE_VERSION, RULES_VERSION, TOKEN_RULES, UPLOAD_RULES].join(".");
 
-async function refreshSchedules(env: Env): Promise<void> {
+export async function refreshSchedules(env: Env): Promise<void> {
   const v = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_version'").first<{ value: string }>();
-  if (v?.value === SCHEDULE_VERSION) return;
+  if (v?.value === REFRESH_VERSION) return;
   const c = await env.DB.prepare("SELECT value FROM meta WHERE key = 'schedule_cursor'").first<{ value: string }>();
   const after = Number(c?.value ?? 0);
   const ids = (
     await env.DB.prepare("SELECT repo_id FROM repos WHERE status != 'removed' AND repo_id > ?1 ORDER BY repo_id LIMIT 100").bind(after).all<{ repo_id: number }>()
   ).results.map((r) => r.repo_id);
   for (const id of ids) await guardian(env, id).refresh();
-  if (ids.length < 100) await setMeta(env.DB, { schedule_version: SCHEDULE_VERSION, schedule_cursor: "0" });
+  if (ids.length < 100) await setMeta(env.DB, { schedule_version: REFRESH_VERSION, schedule_cursor: "0" });
   else await setMeta(env.DB, { schedule_cursor: String(ids.at(-1)) });
 }
 
