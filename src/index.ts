@@ -3,8 +3,8 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminActivity, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { alertsDefaultedPage, appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type AllReposInstall, type RepoRow, type WaitingRow } from "./pages";
-import { cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
+import { alertsDefaultedPage, appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
@@ -326,18 +326,33 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     }
     const waitIds = (session.waiting ?? []).slice(0, 50);
     // Installed on all of an account's repositories: nothing new is protected
-    // until they pick their app repos, and the page says how.
+    // until they pick their app repos, and the page says how. GitHub's answer
+    // at sign-in shows it on the first page; Guardian's own record covers a
+    // change made since, either way.
     const seenIds = [...new Set([...ids, ...waitIds])];
-    const allRepos = seenIds.length
+    const known = seenIds.length
       ? (
           await env.DB.prepare(
             `SELECT DISTINCT i.installation_id, i.account_login, i.account_type FROM installations i JOIN candidates c ON c.installation_id = i.installation_id
-             WHERE i.all_repos = 1 AND i.removed_at IS NULL AND c.repo_id IN (${seenIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY i.account_login`,
+             WHERE i.all_repos = 1 AND i.removed_at IS NULL AND c.repo_id IN (${seenIds.map((_, i) => `?${i + 1}`).join(",")})`,
           )
             .bind(...seenIds)
             .all<AllReposInstall>()
         ).results
       : [];
+    const atSignIn = session.allRepos ?? [];
+    const picked = atSignIn.length
+      ? new Set(
+          (
+            await env.DB.prepare(`SELECT installation_id FROM installations WHERE all_repos = 0 AND installation_id IN (${atSignIn.map((_, i) => `?${i + 1}`).join(",")})`)
+              .bind(...atSignIn.map((i) => i.installation_id))
+              .all<{ installation_id: number }>()
+          ).results.map((r) => r.installation_id),
+        )
+      : new Set<number>();
+    const allRepos = [...new Map([...atSignIn.filter((i) => !picked.has(i.installation_id)), ...known].map((i) => [i.installation_id, i])).values()].sort((x, y) =>
+      x.account_login.localeCompare(y.account_login),
+    );
     const reviewed = waitIds.length
       ? (
           await env.DB.prepare(

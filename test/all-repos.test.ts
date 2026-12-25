@@ -17,7 +17,7 @@ describe("the page for an install on all repositories", () => {
         { installation_id: 22, account_login: "a-org", account_type: "Organization" },
       ],
     }).text();
-    expect(html).toContain("Pick your app repos on GitHub.");
+    expect(html).toContain("Guardian can't protect your app yet.");
     expect(html).toContain('href="https://github.com/settings/installations/11"');
     expect(html).toContain('href="https://github.com/organizations/a-org/settings/installations/22"');
     expect(html).not.toContain("No apps yet");
@@ -41,9 +41,23 @@ describe("the person's page, through the Worker", () => {
     const env = { DB: db, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s" };
     const cookie = `${SESSION_COOKIE}=${await seal(await sessionKey(pem), { uid: 1, login: "a", repos: [5], waiting: [6], exp: Date.now() + 3600_000 })}`;
     const html = await (await worker.fetch(new Request("https://g.example/apps", { headers: { cookie } }), env as never, {} as never)).text();
-    expect(html).toContain("Pick your app repos on GitHub.");
+    expect(html).toContain("Guardian can't protect your app yet.");
     expect(html).toContain("a/Trio");
     expect(html).not.toContain("Waiting for review");
     expect(html).not.toContain("a/notes");
+  });
+
+  it("shows it on the very first page, from what GitHub said at sign-in, and drops it once they've picked", async () => {
+    const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    const db = makeD1(); // GitHub's install notice hasn't arrived yet: Guardian knows nothing
+    const env = { DB: db, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s" };
+    const cookie = `${SESSION_COOKIE}=${await seal(await sessionKey(pem), { uid: 1, login: "a", repos: [], allRepos: [{ installation_id: 77, account_login: "a", account_type: "User" }], exp: Date.now() + 3600_000 })}`;
+    const page = async () => (await worker.fetch(new Request("https://g.example/apps?welcome=0", { headers: { cookie } }), env as never, {} as never)).text();
+    const first = await page();
+    expect(first).toContain("Guardian can't protect your app yet.");
+    expect(first).toContain('href="https://github.com/settings/installations/77"');
+    expect(first).not.toContain('http-equiv="refresh"');
+    await db.prepare("INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, all_repos) VALUES (77, 'a', 'User', 0, 0, 0)").run();
+    expect(await page()).not.toContain("Guardian can't protect your app yet.");
   });
 });

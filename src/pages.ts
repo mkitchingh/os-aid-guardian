@@ -1,3 +1,4 @@
+import type { AllReposInstall } from "./session";
 import { WORDS } from "./words";
 import { esc } from "./html";
 import { ICON_LINKS } from "./icons";
@@ -128,7 +129,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </section>
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick just your app forks. If you choose All repositories, Guardian won't protect anything until you change it.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your app. Don't choose All repositories.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Every Sunday morning it checks your fork. If there's an update, it's the monthly build week, or your last build is getting old, it starts a build.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>
@@ -488,12 +489,6 @@ export interface AppsOptions {
   allRepos?: AllReposInstall[]; // installed on all of an account's repositories
 }
 
-export interface AllReposInstall {
-  installation_id: number;
-  account_login: string;
-  account_type: string | null;
-}
-
 // Where the person changes which repos the App can see.
 function installSettings(i: AllReposInstall): string {
   return i.account_type === "Organization"
@@ -505,8 +500,10 @@ function installSettings(i: AllReposInstall): string {
 function allReposBlock(list: AllReposInstall[]): string {
   return list
     .map(
-      (i) => `<section class="alerts nomail" role="alert"><p style="margin:0"><strong>Pick your app repos on GitHub.</strong> You gave Guardian all of the repositories in ${esc(i.account_login)}, so it won't protect any new ones from there until you pick them. On GitHub, choose Only select repositories, pick just your app forks (like Trio, LoopWorkspace, LoopFollow or LoopCaregiver), and press Save.</p>
-<p style="margin:12px 0 0"><a class="btn primary" href="${esc(installSettings(i))}">Pick repos on GitHub</a></p></section>`,
+      (i) => `<section class="alerts nomail" role="alert"><p style="margin:0"><strong>Guardian can't protect your app yet.</strong></p>
+<p style="margin:8px 0 0">You picked "All repositories" on GitHub${list.length > 1 ? ` for ${esc(i.account_login)}` : ""}. Guardian needs you to pick just your app.</p>
+<ol style="margin:8px 0 0;padding-left:22px"><li>Press the button below.</li><li>Choose "Only select repositories".</li><li>Pick your app (like Trio or LoopWorkspace).</li><li>Press Save.</li></ol>
+<p style="margin:12px 0 0"><a class="btn primary" href="${esc(installSettings(i))}">Fix this on GitHub</a></p></section>`,
     )
     .join("\n");
 }
@@ -561,7 +558,7 @@ ${error ? `<p class="notice">${esc(error)}</p>` : ""}
 <form method="post" action="/start" data-busy="Continuing..." class="f">
 <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
 <button class="primary">Continue to GitHub</button></form>
-<p class="hint">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick just your app forks. If you choose All repositories, Guardian won't protect anything until you change it. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
+<p class="hint">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your app. Don't choose All repositories. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
 </section>
 </main>`;
   return layout("Set up · OS-AID Guardian", body, null);
