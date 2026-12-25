@@ -90,6 +90,13 @@ export function inRegularNight(t: number): boolean {
   return h >= NIGHT_START_UTC && h < NIGHT_END_UTC;
 }
 
+// The next end of the usual overnight hours (about 7 AM Central) after t.
+export function nextMorning(t: number): number {
+  const d = new Date(t);
+  d.setUTCHours(NIGHT_END_UTC, 0, 0, 0);
+  return d.getTime() > t ? d.getTime() : d.getTime() + DAY;
+}
+
 // When tonight's window starts, or the next one if it's already running or over.
 export function nextNightStart(t: number): number {
   const d = new Date(t);

@@ -28,6 +28,9 @@ describe("waiting for a Mac", () => {
     expect(html).toContain("Building or waiting");
     const page = await (await adminRepo(env, "me@example.com", 9, null))!.text();
     expect(page).toContain("Trio is waiting for GitHub to give its build a Mac.");
+    expect(page).toContain("Try back to back until 7 AM");
+    db.raw.exec(`UPDATE repos SET push_until = ${Date.now() + 3_600_000} WHERE repo_id = 9`);
+    expect(await (await adminRepo(env, "me@example.com", 9, null))!.text()).toContain("Stop back-to-back tries");
     expect(sentence({ repo_id: 10, full_name: "other/Trio", app: "trio", status: "building", mode: "live", next_check_at: null, last_check_at: null, last_upload_at: null, last_outcome: null, waiting_mac: 0 })).toContain("Trio is building now");
   });
 });

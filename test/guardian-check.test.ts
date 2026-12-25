@@ -183,3 +183,34 @@ describe("check why my build failed", () => {
     expect(await g.setCheckOnly()).toBe(false);
   });
 });
+
+describe("back-to-back tries switch", () => {
+  it("turns on, restarts a build waiting between tries now, shows on the row, and turns off", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const db = makeD1();
+    await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (7, 'v/Trio', 1, 'trio', 'building', 'live', 0)").run();
+    const storage = fakeStorage();
+    const s: RepoState = {
+      ...initialState({ repoId: 7, fullName: "v/Trio", installationId: 1, app: trio, check: { weekday: 0, hour: 6, minute: 48 }, offsetMinutes: 0, mode: "live", now: NOW }),
+      phase: "retry_wait",
+      run: { id: 703, url: "https://gh/runs/703", startedBy: "guardian", retries: 2, firstSeenAt: NOW - 3_600_000, retryAt: NOW + 20 * 60_000 },
+      nextAt: NOW + 20 * 60_000,
+    };
+    await storage.put("state", s);
+    const g = new RepoGuardian({ storage } as never, { DB: db, MODE: "live" } as never);
+    const until = NOW + 10 * 3_600_000;
+    expect(await g.setPush(until)).toBe(true);
+    const on = (await storage.get("state")) as RepoState;
+    expect(on.push).toEqual({ until });
+    expect(on.run!.retryAt).toBe(NOW);
+    expect(storage.alarm()).toBe(NOW);
+    expect((await db.prepare("SELECT push_until FROM repos WHERE repo_id = 7").first<{ push_until: number }>())!.push_until).toBe(until);
+    expect(await g.setPush(null)).toBe(true);
+    expect(((await storage.get("state")) as RepoState).push).toBeUndefined();
+    expect((await db.prepare("SELECT push_until FROM repos WHERE repo_id = 7").first<{ push_until: number | null }>())!.push_until).toBeNull();
+    const kinds = (await db.prepare("SELECT kind FROM events WHERE repo_id = 7 ORDER BY id").all<{ kind: string }>()).results.map((r) => r.kind);
+    expect(kinds).toEqual(["push_on", "push_off"]);
+    vi.useRealTimers();
+  });
+});

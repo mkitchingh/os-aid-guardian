@@ -64,6 +64,9 @@ export interface RepoState {
   // The person asked for a build as soon as possible. Guardian tries back to
   // back overnight, US time, night after night, until one lands.
   asap?: Asap;
+  // You asked, from the admin page, for one build to be tried back to back
+  // until this time: restarted a minute or two after each try that got no Mac.
+  push?: { until: number };
   // Signed up through "Check why my build failed": Guardian looks but changes
   // nothing on GitHub and sends no alerts until the person turns on protection.
   checkOnly?: boolean;

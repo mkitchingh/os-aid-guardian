@@ -345,6 +345,24 @@ export class RepoGuardian extends DurableObject<Env> {
     return this.serial(() => this.run("check_now"));
   }
 
+  // Back-to-back tries for this repo until the given time, or off (null).
+  // Turning them on restarts a build that's waiting between tries now.
+  async setPush(until: number | null): Promise<boolean> {
+    return this.serial(async () => {
+      const s = await this.load();
+      if (!s) return false;
+      const now = Date.now();
+      s.push = until ? { until } : undefined;
+      if (until && s.phase === "retry_wait" && s.run) {
+        s.run.retryAt = now;
+        s.nextAt = now;
+      }
+      const detail = until ? `You turned on back-to-back tries until ${new Date(until).toISOString()}.` : "You turned off back-to-back tries.";
+      await this.persist(s, [{ kind: until ? "push_on" : "push_off", detail }]);
+      return true;
+    });
+  }
+
   async setPaused(paused: boolean): Promise<void> {
     await this.serial(async () => {
       const s = await this.load();

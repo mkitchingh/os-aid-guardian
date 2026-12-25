@@ -66,3 +66,13 @@ describe("app recognition", () => {
     expect(recognize({})).toBeUndefined();
   });
 });
+
+describe("nextMorning", () => {
+  it("is the next 7 AM Central (13:00 UTC) after the time given", async () => {
+    const { nextMorning } = await import("../src/time");
+    const u = (s: string) => Date.parse(s + "Z");
+    expect(nextMorning(u("2026-12-25T00:10:00"))).toBe(u("2026-12-25T13:00:00"));
+    expect(nextMorning(u("2026-12-25T12:59:00"))).toBe(u("2026-12-25T13:00:00"));
+    expect(nextMorning(u("2026-12-25T13:00:00"))).toBe(u("2026-12-26T13:00:00"));
+  });
+});

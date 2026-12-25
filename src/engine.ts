@@ -21,6 +21,7 @@ import {
   nightRush,
   noMacGap,
   planNoMac,
+  pushing,
   refreshSchedule,
   retryDelays,
   startExpiringTries,
@@ -45,6 +46,7 @@ export const TOKEN_RULES = 2;
 // A try that gets no Mac is cancelled by GitHub within about 15 minutes. Looking
 // every few minutes starts the next one sooner, so a night holds more tries.
 const ASAP_FOLLOW_EVERY = 5 * MINUTE;
+const PUSH_FOLLOW_EVERY = 2 * MINUTE;
 export const FOLLOW_EVERY = 15 * MINUTE;
 // How far back, and how many successful runs, Guardian reads to find the last build that reached TestFlight.
 const UPLOAD_LOOKBACK = 100 * DAY;
@@ -64,8 +66,14 @@ export class Engine {
 
   constructor(private deps: Deps) {}
 
-  private gap(now: number): number {
-    return noMacGap(now, this.deps.random ?? Math.random);
+  private gap(now: number, s?: RepoState): number {
+    return noMacGap(now, this.deps.random ?? Math.random, Boolean(s && pushing(s, now)));
+  }
+
+  // How soon to look at a run again while it's going.
+  private followEvery(s: RepoState, r: TrackedRun, now: number): number {
+    if (pushing(s, now)) return PUSH_FOLLOW_EVERY;
+    return r.asap || nightRush(s, r, now) ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY;
   }
 
   // Holds a restart back when this repo already had the daily cap of restarts.
@@ -528,9 +536,10 @@ export class Engine {
           if (s.asap) s.asap.nextAt = nextNightStart(now);
           return this.settle(s);
         }
-        s.nextAt = now + (tracked.asap || nightRush(s, tracked, now) ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
+        s.nextAt = now + this.followEvery(s, tracked, now);
         return;
       case "built":
+        s.push = undefined;
         await this.checkToken(s, jobs, gh);
         this.recordRunnerWait(run, jobs);
         s.lastUploadAt = uploadTime(run, jobs, app.buildJob);
@@ -638,7 +647,7 @@ export class Engine {
       s.run = tracked;
       this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
     }
-    const plan = planNoMac(s, tracked, now, this.gap(now));
+    const plan = planNoMac(s, tracked, now, this.gap(now, s));
     // Before waiting longer or giving up, see whether a build landed meanwhile.
     if (plan.kind !== "ladder" && !looked && (await this.newerBuildLanded(s, app, gh, tracked.id))) return;
     const waitUntil = (at: number, note: string) => {
@@ -1021,7 +1030,7 @@ export class Engine {
     tracked.firstSeenAt = now;
     tracked.retryAt = undefined;
     s.phase = "following";
-    s.nextAt = now + (tracked.asap || nightRush(s, tracked, now) ? ASAP_FOLLOW_EVERY : FOLLOW_EVERY);
+    s.nextAt = now + this.followEvery(s, tracked, now);
     if (tracked.asap && s.asap) {
       s.asap.tries += 1;
       s.asap.tonight += 1;
@@ -1030,7 +1039,7 @@ export class Engine {
     }
     const total = retryDelays(s, tracked, now).length;
     // Overnight there's no fixed number of tries, and a night can go past the ladder.
-    if (nightRush(s, tracked, now) || tracked.retries + 1 > total + 1) this.log("rerun", `Started attempt ${tracked.retries + 1}.`, tracked.url);
+    if (nightRush(s, tracked, now) || pushing(s, now) || tracked.retries + 1 > total + 1) this.log("rerun", `Started attempt ${tracked.retries + 1}.`, tracked.url);
     else this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
   }
 

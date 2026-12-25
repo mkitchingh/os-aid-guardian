@@ -17,11 +17,18 @@ import { DAY, defaultCheckTime, HOUR, inAllDayWindow, inNight, inRegularNight, M
 export const NIGHT_GAP_MIN: [number, number] = [8, 12];
 // Daytime inside an all-day holiday window: slower still.
 export const HOLIDAY_DAY_GAP_MIN: [number, number] = [15, 25];
+// Back-to-back tries you asked for on one repo: still a random wait, but short.
+export const PUSH_GAP_MIN: [number, number] = [1, 3];
 // At most this many restarts Guardian makes for one repo in any 24 hours.
 export const DAILY_RESTART_CAP = 60;
 
-export function noMacGap(now: number, rand: () => number = Math.random): number {
-  const [lo, hi] = inRegularNight(now) ? NIGHT_GAP_MIN : HOLIDAY_DAY_GAP_MIN;
+// Back-to-back tries are on for this repo.
+export function pushing(s: RepoState, now: number): boolean {
+  return Boolean(s.push && now < s.push.until);
+}
+
+export function noMacGap(now: number, rand: () => number = Math.random, push = false): number {
+  const [lo, hi] = push ? PUSH_GAP_MIN : inRegularNight(now) ? NIGHT_GAP_MIN : HOLIDAY_DAY_GAP_MIN;
   return Math.round((lo + (hi - lo) * rand()) * MINUTE);
 }
 
@@ -93,6 +100,7 @@ export type NoMacPlan =
   | { kind: "ladder_done" };
 
 export function planNoMac(s: RepoState, r: TrackedRun, now: number, gap: number): NoMacPlan {
+  if (pushing(s, now) && !r.othersRetry) return { kind: "soon", at: now + gap };
   if (r.asap && s.asap && !r.othersRetry) {
     return inNight(now) && now + gap + ASAP_TRY_LENGTH <= nightEnd(now) ? { kind: "asap_soon", at: now + gap } : { kind: "asap_night_over" };
   }
@@ -228,7 +236,7 @@ export interface Progress {
 export function progressOf(s: RepoState, now = Date.now()): Progress | null {
   const r = s.run;
   if (!r || (s.phase !== "following" && s.phase !== "retry_wait")) return null;
-  if (r.asap || nightRush(s, r, now)) return null; // no fixed number of tries overnight
+  if (r.asap || nightRush(s, r, now) || pushing(s, now)) return null; // no fixed number of tries overnight or back to back
   const delays = retryDelays(s, r, now);
   const attempts = delays.length + 1;
   if (r.retries + 1 > attempts) return null; // past the ladder after a night of 5-minute tries
