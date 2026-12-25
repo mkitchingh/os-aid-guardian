@@ -270,7 +270,7 @@ export function cardModel(r: RepoRow, now: number) {
   } else if (r.status === "paused") {
     tone = "paused";
     headline = `${app} protection is paused`;
-    sentence = r.email_paused ? "Guardian paused this app because no alert email was added. Add one above and protection starts again right away." : "Guardian is not checking this app until you resume it.";
+    sentence = r.email_paused ? "Paused until you add an alert email." : "Guardian is not checking this app until you resume it.";
   }
   if (r.asap_since && r.asap_next && tone !== "paused" && r.status !== "building") {
     if (tone === "ok") {
@@ -432,7 +432,7 @@ function emailHint(prefill?: string): string {
 }
 
 // Where alerts go, and a way to change it. Applies to all of this person's apps.
-function alertsBlock(rows: RepoRow[], selfService: boolean, now: number, prefill?: string): string {
+function alertsBlock(rows: RepoRow[], selfService: boolean, prefill?: string): string {
   // Only checking: nothing to alert about yet. They're asked when they turn on protection.
   if (!rows.length || rows.every((r) => r.check_only)) return "";
   if (!selfService) return `<p class="muted" style="margin:0 0 28px">${alertLine(rows)}</p>`;
@@ -445,11 +445,9 @@ function alertsBlock(rows: RepoRow[], selfService: boolean, now: number, prefill
     : pending.length
       ? "One step left to turn on alert emails."
       : rows.some((r) => r.email_paused)
-        ? "<strong>Protection is paused until you add an alert email.</strong> Guardian needs one to tell you when a build fails or your app is about to expire. Add one below and protection starts again right away."
-        : due <= now
-          ? "<strong>Add an alert email now.</strong> Guardian needs one to tell you when a build fails or your app is about to expire, and pauses protection until you add one."
-          : due < Infinity
-            ? `<strong>Add an alert email by ${t(due, "date")}.</strong> Guardian needs one to tell you when a build fails or your app is about to expire. If there's still none by then, Guardian pauses protection until you add one.`
+        ? "<strong>Protection is paused. Add an alert email to turn it back on.</strong>"
+        : due < Infinity
+          ? `<strong>Add an alert email by ${t(due, "date")}, or Guardian will pause protection.</strong>`
           : "<strong>No alert email set.</strong> Without one, you won't get status notifications. Guardian can't tell you when a build fails or your app is about to expire, and the first sign of trouble could be your app not opening. Add one below. Guardian only emails you when something needs you.";
   const wait = pending.length
     ? `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Cloudflare sent a link to that inbox (check spam too). Click it, then come back here.</p>
@@ -514,7 +512,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
   const body = `${refresh}<main class="wrap" style="padding-top:24px">
 <h1 style="margin:0 0 8px;font-size:34px">Your apps</h1>
 ${welcome}
-${alertsBlock(rows, Boolean(o.selfService), now, o.prefill)}
+${alertsBlock(rows, Boolean(o.selfService), o.prefill)}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}${deniedHtml}</div>
 ${rows.length ? `<p class="muted" style="margin:40px 0 0;font-size:15px">Have a fork in another account or organization? <a href="${INSTALL_URL}">Add it on GitHub</a>.</p>` : ""}

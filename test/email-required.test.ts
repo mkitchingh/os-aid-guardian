@@ -214,22 +214,16 @@ describe("the person's page", () => {
   it("gives the date to add an address by", async () => {
     const html = await page([{ ...base, email_due_at: now + 5 * DAY }]);
     expect(html).toContain("Add an alert email by");
+    expect(html).toContain(", or Guardian will pause protection.");
     expect(html).toContain(`<time datetime="${new Date(now + 5 * DAY).toISOString()}" data-f="date">`);
-    expect(html).toContain("Guardian pauses protection until you add one");
     expect(html).not.toContain("Turn off alert emails");
   });
 
   it("says why it's paused, with no Resume button", async () => {
     const html = await page([{ ...base, status: "paused", email_due_at: now - DAY, email_paused: 1 }]);
-    expect(html).toContain("Protection is paused until you add an alert email.");
-    expect(html).toContain("Guardian paused this app because no alert email was added.");
+    expect(html).toContain("Protection is paused. Add an alert email to turn it back on.");
+    expect(html).toContain("Paused until you add an alert email.");
     expect(html).not.toContain(">Resume</button>");
-  });
-
-  it("asks for one now once the date has passed", async () => {
-    const html = await page([{ ...base, status: "paused", email_due_at: now - DAY }]); // paused by the person, past the date
-    expect(html).toContain("Add an alert email now.");
-    expect(html).not.toContain("Add an alert email by");
   });
 
   it("is unchanged for repos protected before the rule", async () => {
@@ -259,7 +253,7 @@ describe("the Resume button", () => {
     const press = () => worker.fetch(new Request(`${ORIGIN}/apps/7/resume`, { method: "POST", headers: { cookie, origin: ORIGIN } }), env as never, { waitUntil: () => undefined } as never);
 
     const res = await press();
-    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("Add an alert email first.");
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("Add an alert email to turn protection back on.");
     expect(calls).toEqual([]);
 
     await db.prepare("UPDATE repos SET notify_pending = 'v@example.com' WHERE repo_id = 7").run();

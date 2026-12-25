@@ -437,7 +437,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
         ? "Automatic builds are on. Guardian will start a build when one is due."
         : "Automatic builds are off. Guardian will still email you before your app expires.";
     } else if (m[2] === "resume" && (await needsEmail(env, repoId))) {
-      notice = "Add an alert email first. Protection starts again as soon as you do.";
+      notice = "Add an alert email to turn protection back on.";
     } else {
       if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
       await guardian(env, repoId).setPaused(m[2] === "pause");
