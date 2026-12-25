@@ -24,6 +24,7 @@ describe("why a build failed", () => {
     ["The Apple Watch app identifiers are not set up yet", "Apple Watch identifiers"],
     ["The LoopFollow Notification Service identifier is not set up yet", "Notification Service identifier"],
     // LoopDocs
+    ['"detail" : "Multiple profiles found with the name \'match AppStore org.nightscout.***.trio\'.  Please remove the duplicate profiles and try again."', "more than one provisioning profile"],
     ["[!] Could not create another Distribution certificate, reached the maximum number of available Distribution certificates.", "most Distribution certificates"],
     ["[!] Couldn't decrypt the repo, please make sure you enter the right password!", "MATCH_PASSWORD"],
     ["[!] Error cloning certificates repo, please make sure you have read access to the repository you want to use", "GH_PAT"],
@@ -74,6 +75,22 @@ describe("why a build failed", () => {
       expect(f.cause).toBe("The MATCH_PASSWORD secret is wrong.");
       expect(f.fix[0]).toContain("Re-enter the MATCH_PASSWORD secret");
       expect(f.also).toBeUndefined();
+    });
+
+    it("gives way to duplicate provisioning profiles", () => {
+      const f = explainFailure(
+        "Build",
+        "Check certificates after a failed build",
+        log(
+          '"detail" : "Multiple profiles found with the name \'match AppStore org.nightscout.***.trio\'.  Please remove the duplicate profiles and try again."',
+          "[06:19:54]: Distribution certificate 62BN34NQX8 is valid. No action required.",
+          catchAll,
+          "##[error]Process completed with exit code 1.",
+        ),
+      );
+      expect(f.cause).toContain("more than one provisioning profile");
+      expect(f.fix[1]).toContain("#delete-invalid-profiles");
+      expect(JSON.stringify(f)).not.toMatch(/Match-Secrets/);
     });
 
     it("is still the cause when nothing else is recognized", () => {
