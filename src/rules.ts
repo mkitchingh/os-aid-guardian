@@ -54,6 +54,10 @@ export const ASAP_TRY_LENGTH = 20 * MINUTE;
 // when a round runs out, instead of waiting for the next weekly check.
 export const EXPIRING_SOON_DAYS = 10;
 
+// How long a newly protected repo has to get an alert address before Guardian
+// pauses it.
+export const EMAIL_GRACE_DAYS = 7;
+
 export function nearExpiry(s: RepoState, now: number): boolean {
   const left = s.lastUploadAt === null ? null : daysLeft(s.lastUploadAt, now);
   return left !== null && left <= EXPIRING_SOON_DAYS && left > -14;

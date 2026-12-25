@@ -4,8 +4,8 @@ import type { GuardianEvent, RepoState } from "./state";
 export async function saveRepo(db: D1Database, s: RepoState, now: number): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at, scheduled_at, failure_cause, progress, no_schedule, auto_builds, sync_blocked, token_no_workflow, weekly_note, asap_since, asap_next, asap_nights, check_only, failure_fix, last_no_mac, failure_excerpt, waiting_mac, push_until)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
+      `INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, next_check_at, last_check_at, last_upload_at, last_outcome, updated_at, scheduled_at, failure_cause, progress, no_schedule, auto_builds, sync_blocked, token_no_workflow, weekly_note, asap_since, asap_next, asap_nights, check_only, failure_fix, last_no_mac, failure_excerpt, waiting_mac, push_until, email_due_at, email_paused)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)
        ON CONFLICT (repo_id) DO UPDATE SET
          full_name = excluded.full_name, installation_id = excluded.installation_id, app = excluded.app,
          status = excluded.status, mode = excluded.mode, next_check_at = excluded.next_check_at,
@@ -14,9 +14,10 @@ export async function saveRepo(db: D1Database, s: RepoState, now: number): Promi
          failure_cause = excluded.failure_cause,
          progress = excluded.progress, no_schedule = excluded.no_schedule, auto_builds = excluded.auto_builds, sync_blocked = excluded.sync_blocked, token_no_workflow = excluded.token_no_workflow, weekly_note = excluded.weekly_note,
          asap_since = excluded.asap_since, asap_next = excluded.asap_next, asap_nights = excluded.asap_nights,
-         check_only = excluded.check_only, failure_fix = excluded.failure_fix, last_no_mac = excluded.last_no_mac, failure_excerpt = excluded.failure_excerpt, waiting_mac = excluded.waiting_mac, push_until = excluded.push_until`,
+         check_only = excluded.check_only, failure_fix = excluded.failure_fix, last_no_mac = excluded.last_no_mac, failure_excerpt = excluded.failure_excerpt, waiting_mac = excluded.waiting_mac, push_until = excluded.push_until,
+         email_due_at = excluded.email_due_at, email_paused = excluded.email_paused`,
     )
-    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null, progressOf(s, now) ? JSON.stringify(progressOf(s, now)) : null, s.noSchedule ? 1 : 0, s.autoBuilds === false ? 0 : 1, s.syncBlocked ? 1 : 0, s.tokenNoWorkflow ? 1 : 0, s.weeklyNote ? 1 : 0, s.asap?.setAt ?? null, s.asap?.nextAt ?? null, s.asap?.nights ?? null, s.checkOnly ? 1 : 0, s.phase === "attention" && s.lastOutcome === "build_failed" && s.failure?.fix.length ? JSON.stringify(s.failure.fix) : null, s.lastNoMac ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.excerpt ?? null) : null, s.phase === "retry_wait" || (s.phase === "following" && s.run?.mac === false) ? 1 : 0, pushing(s, now) ? s.push!.until : null)
+    .bind(s.repoId, s.fullName, s.installationId, s.appKey, publicStatus(s), s.mode, s.nextAt, s.lastCheckAt, s.lastUploadAt, s.lastOutcome, now, s.scheduled?.at ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.cause ?? null) : null, progressOf(s, now) ? JSON.stringify(progressOf(s, now)) : null, s.noSchedule ? 1 : 0, s.autoBuilds === false ? 0 : 1, s.syncBlocked ? 1 : 0, s.tokenNoWorkflow ? 1 : 0, s.weeklyNote ? 1 : 0, s.asap?.setAt ?? null, s.asap?.nextAt ?? null, s.asap?.nights ?? null, s.checkOnly ? 1 : 0, s.phase === "attention" && s.lastOutcome === "build_failed" && s.failure?.fix.length ? JSON.stringify(s.failure.fix) : null, s.lastNoMac ?? null, s.phase === "attention" && s.lastOutcome === "build_failed" ? (s.failure?.excerpt ?? null) : null, s.phase === "retry_wait" || (s.phase === "following" && s.run?.mac === false) ? 1 : 0, pushing(s, now) ? s.push!.until : null, s.emailDueAt ?? null, s.noEmail ? 1 : null)
     .run();
 }
 

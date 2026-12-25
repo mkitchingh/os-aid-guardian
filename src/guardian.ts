@@ -4,9 +4,9 @@ import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
 import { Engine } from "./engine";
-import { addIdsAt, adoptForAsap, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, wantsAddIds } from "./rules";
+import { addIdsAt, adoptForAsap, EMAIL_GRACE_DAYS, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, wantsAddIds } from "./rules";
 import { initialState, type Mode, type RepoState } from "./state";
-import { inNight, nextNightStart } from "./time";
+import { DAY, inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
 import { addEvents, macOdds, markRemoved, saveRepo } from "./store";
@@ -269,6 +269,7 @@ export class RepoGuardian extends DurableObject<Env> {
       // they land back on their page, seconds from now, so nothing on GitHub
       // happens for the first 10 minutes.
       if (next.phase !== "following" && next.phase !== "retry_wait") next.nextAt = Math.max(next.nextAt, now + ENROLL_GRACE);
+      next.emailDueAt = now + EMAIL_GRACE_DAYS * DAY;
       const events = [{ kind: "enrolled", detail: `Now protecting ${app.name} in ${next.mode} mode.` }, ...engine.events];
       // What the first look found is emailed after the same wait, so someone
       // who came only to check gets no alert.
@@ -291,16 +292,40 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
-  // Sends an alert that was held back because no address was set yet.
+  // Called once an address is set. Resumes a repo paused for want of one, and
+  // sends an alert that was held back.
   async catchUpEmail(): Promise<void> {
     await this.serial(async () => {
       const s = await this.load();
-      // Only problems wait for an address; a held-back success email isn't worth sending late.
-      if (!s || (s.phase !== "attention" && !s.headsUp)) return;
+      if (!s) return;
       const events: Engine["events"] = [];
-      await this.notify(s, events);
+      if (s.noEmail && (await this.hasAddress(s.repoId))) {
+        s.paused = false;
+        s.noEmail = undefined;
+        s.nextAt = Math.max(s.nextAt, Date.now());
+        events.push({ kind: "email_resumed", detail: "Alert email added. Protection resumed." });
+      }
+      // Only problems wait for an address; a held-back success email isn't worth sending late.
+      if (s.phase === "attention" || s.headsUp) await this.notify(s, events);
       if (events.length || this.mailRetryAt) await this.persist(s, events);
     });
+  }
+
+  // Called by the sweep when a repo's deadline for an alert address has passed.
+  // Pauses it until one is added (see catchUpEmail).
+  async pauseForEmail(): Promise<boolean> {
+    return this.serial(async () => {
+      const s = await this.load();
+      if (!s || s.paused || s.checkOnly || !s.emailDueAt || Date.now() < s.emailDueAt || (await this.hasAddress(s.repoId))) return false;
+      s.paused = true;
+      s.noEmail = true;
+      await this.persist(s, [{ kind: "email_paused", detail: `Protection paused: no alert email was added within ${EMAIL_GRACE_DAYS} days.` }]);
+      return true;
+    });
+  }
+
+  private async hasAddress(repoId: number): Promise<boolean> {
+    return Boolean(await this.env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND (notify_email IS NOT NULL OR notify_pending IS NOT NULL)").bind(repoId).first());
   }
 
   // Called by the sweep, once per repo, after a rules change (SCHEDULE_VERSION
@@ -370,6 +395,7 @@ export class RepoGuardian extends DurableObject<Env> {
       const s = await this.load();
       if (!s) return;
       s.paused = paused;
+      s.noEmail = undefined;
       if (!paused && s.nextAt < Date.now()) s.nextAt = Date.now();
       await this.persist(s, [{ kind: paused ? "paused" : "resumed", detail: paused ? "Protection paused." : "Protection resumed." }]);
     });
@@ -452,6 +478,7 @@ export class RepoGuardian extends DurableObject<Env> {
       if (!s || s.checkOnly || s.protectionChosen) return false;
       const now = Date.now();
       holdForCheck(s, now);
+      s.emailDueAt = undefined; // the deadline starts when they turn on protection
       await this.persist(s, [{ kind: "check_only", detail: "Checking only. Guardian won't change anything on GitHub or send alerts until you turn on protection." }]);
       return true;
     });
@@ -471,6 +498,7 @@ export class RepoGuardian extends DurableObject<Env> {
       await this.ctx.storage.delete("graceUntil"); // they've decided: no more waiting
       const engine = this.engine();
       const next = await this.safely(engine, () => engine.firstLook(s), s);
+      next.emailDueAt = Date.now() + EMAIL_GRACE_DAYS * DAY;
       const events = [{ kind: "protection_on", detail: quiet ? "Protection turned on for you." : "You turned on protection." }, ...engine.events];
       if (!quiet) await this.notify(next, events);
       await this.persist(next, events);

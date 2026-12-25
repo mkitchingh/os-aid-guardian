@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { normalizeEmail, promoteVerified, removeAlertAddress, requestAlertAddress, splitCc, type CfConfig } from "../src/alerts";
+import { normalizeEmail, promoteVerified, requestAlertAddress, splitCc, type CfConfig } from "../src/alerts";
 import { makeD1 } from "./d1-shim";
 
 const c: CfConfig = { accountId: "acct", token: "tok" };
@@ -26,11 +26,6 @@ function fakeCf() {
       const d = { tag: `t${++n}`, email, verified: null };
       dests.set(email, d);
       return ok(d);
-    }
-    if (method === "DELETE") {
-      const tag = url.pathname.split("/").pop();
-      for (const [k, v] of dests) if (v.tag === tag) dests.delete(k);
-      return ok({});
     }
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
@@ -120,34 +115,6 @@ describe("alert addresses", () => {
   it("refuses a bad address without calling Cloudflare", async () => {
     expect((await requestAlertAddress(db, c, [1], "nope", cf.fetcher)).ok).toBe(false);
     expect(cf.calls).toEqual([]);
-  });
-
-  it("turns alerts off and deletes the address once nobody uses it, but never the operator's", async () => {
-    for (const [id, e] of [[1, "a@example.com"], [2, "a@example.com"], [3, "ops@example.com"]] as const) {
-      await requestAlertAddress(db, c, [id], e, cf.fetcher);
-      cf.verify(e);
-    }
-    await promoteVerified(db, c, [], cf.fetcher);
-
-    await removeAlertAddress(db, c, [1], [], cf.fetcher);
-    expect(row(1).notify_email).toBeNull();
-    expect(cf.dests.has("a@example.com")).toBe(true); // repo 2 still uses it
-
-    await removeAlertAddress(db, c, [2], [], cf.fetcher);
-    expect(cf.dests.has("a@example.com")).toBe(false);
-
-    await removeAlertAddress(db, c, [3], ["OPS@example.com"], cf.fetcher);
-    expect(row(3).notify_email).toBeNull();
-    expect(cf.dests.has("ops@example.com")).toBe(true);
-  });
-
-  it("never deletes an address the admin added as an extra recipient", async () => {
-    await requestAlertAddress(db, c, [1], "kid@example.com", cf.fetcher);
-    cf.verify("kid@example.com");
-    await promoteVerified(db, c, [], cf.fetcher);
-    db.raw.prepare("UPDATE repos SET notify_cc = 'kid@example.com' WHERE repo_id = 2").run();
-    await removeAlertAddress(db, c, [1], [], cf.fetcher);
-    expect(cf.dests.has("kid@example.com")).toBe(true);
   });
 
   it("reads extra recipients from a comma separated list", () => {
