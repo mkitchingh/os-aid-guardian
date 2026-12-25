@@ -1976,3 +1976,53 @@ describe("waiting for a Mac", () => {
     expect(s.run?.mac).toBe(false);
   });
 });
+
+describe("back-to-back tries", () => {
+  it("restarts a build a minute or two after each try that got no Mac, checks every 2 minutes, and stops when it lands", async () => {
+    now = utc("2026-12-24T23:00:00"); // daytime: normally 15 to 25 minutes, or the ladder
+    // An overdue app: Guardian starts a build, which never gets a Mac.
+    let e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-11-13T20:00:00"), nextAt: now, push: { until: utc("2026-12-25T13:00:00") } }), "alarm");
+    expect(s.phase).toBe("following");
+    now += 2 * MINUTE;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.nextAt).toBe(now + 2 * MINUTE);
+    // GitHub gives up on it.
+    now += 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ conclusion: "failure", runner_name: null, steps: [] })]);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    expect(s.run!.retryAt! - now).toBe(2 * MINUTE); // the middle of 1 to 3 minutes
+    expect(e.events.at(-1)!.detail).toContain("about 2 minutes");
+    expect(progressOf(s, now)).toBeNull(); // no fixed number of tries to show
+    // Restarted.
+    now = s.nextAt;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toContain("rerun 500");
+    expect(e.events.find((x) => x.kind === "rerun")!.detail).toBe("Started attempt 2.");
+    // It lands: back-to-back tries end.
+    now += 40 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", updated_at: new Date(now).toISOString() });
+    gh.jobs.set(500, [job()]);
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).toContain("built");
+    expect(s.push).toBeUndefined();
+  });
+
+  it("goes back to the usual waits once the time is up", async () => {
+    now = utc("2026-12-25T13:30:00");
+    const s0 = state("live", { lastUploadAt: utc("2026-11-13T20:00:00"), nextAt: now, push: { until: utc("2026-12-25T13:00:00") } });
+    let s = await engine().wake(s0, "alarm");
+    now += 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(500, [job({ conclusion: "failure", runner_name: null, steps: [] })]);
+    s = await engine().wake(s, "alarm");
+    expect(s.phase).toBe("retry_wait");
+    expect(s.run!.retryAt! - now).toBeGreaterThan(5 * MINUTE);
+  });
+});

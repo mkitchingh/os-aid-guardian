@@ -12,6 +12,7 @@ import { cfConfig, normalizeEmail, promoteVerified, removeAlertAddress, requestA
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
+import { nextMorning } from "./time";
 
 export { RepoGuardian } from "./guardian";
 
@@ -194,12 +195,14 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   const back = (path: string, notice: string) => Response.redirect(`${url.origin}${path}?notice=${encodeURIComponent(notice)}`, 303);
 
-  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note|protect)$/);
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note|protect|push|unpush)$/);
   if (m) {
     const repoId = Number(m[1]);
     let notice: string;
     if (m[2] === "check") notice = await checkNow(env, repoId);
     else if (m[2] === "protect") notice = (await guardian(env, repoId).protect(true)) ? "Protection is on. No email was sent." : "Protection was already on.";
+    else if (m[2] === "push") notice = (await guardian(env, repoId).setPush(nextMorning(Date.now()))) ? "Back-to-back tries are on until about 7 AM Central." : "Repo not found.";
+    else if (m[2] === "unpush") notice = (await guardian(env, repoId).setPush(null)) ? "Back-to-back tries are off." : "Repo not found.";
     else if (m[2] === "email") {
       notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
       await guardian(env, repoId).catchUpEmail().catch(() => undefined);

@@ -34,6 +34,7 @@ interface RepoRow {
   failure_excerpt?: string | null;
   token_no_workflow?: number | null;
   waiting_mac?: number | null;
+  push_until?: number | null;
 }
 
 interface EventRow {
@@ -76,6 +77,15 @@ const RESULTS: Record<string, string> = {
   built: "The latest build finished and uploaded to TestFlight.",
   expiry_warning: "The TestFlight build expires soon.",
 };
+
+// Back-to-back tries for one build: restarted a minute or two after each try
+// that gets no Mac, until about 7 AM Central, instead of the usual waits.
+function pushButton(r: RepoRow): string {
+  const on = r.push_until && r.push_until > Date.now();
+  return on
+    ? ` <form method="post" action="/admin/repos/${r.repo_id}/unpush" class="inline"><button>Stop back-to-back tries</button></form> <span class="muted">On until ${esc(fmt(r.push_until!))}</span>`
+    : ` <form method="post" action="/admin/repos/${r.repo_id}/push" class="inline" data-busy="Turning on..."><button>Try back to back until 7 AM</button></form>`;
+}
 
 export function sentence(r: RepoRow): string {
   const app = appByKey(r.app)?.name ?? r.app;
@@ -363,7 +373,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <input id="c${r.repo_id}" name="cc" type="text" value="${esc(splitCc(r.notify_cc).join(", "))}" placeholder="none (only you can see this)" style="min-width:260px"><button>Save</button></form>
 <div style="display:flex;flex-wrap:wrap;gap:8px">
 <form method="post" action="/admin/repos/${r.repo_id}/test-email" class="inline" data-busy="Sending..."><button${r.notify_email || r.notify_cc ? "" : " disabled"}>Send test email</button></form>
-<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>${r.check_only ? `<form method="post" action="/admin/repos/${r.repo_id}/protect" class="inline" data-busy="Turning on..."><button>Turn on protection</button></form>` : ""}
+<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>${pushButton(r)}${r.check_only ? `<form method="post" action="/admin/repos/${r.repo_id}/protect" class="inline" data-busy="Turning on..."><button>Turn on protection</button></form>` : ""}
 <a href="/admin/emails?repo=${r.repo_id}" style="align-self:center">Sent emails</a>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>
@@ -587,6 +597,8 @@ const EVENT_LABEL: Record<string, string> = {
   asap_done: "ASAP build not needed (a build landed)",
   asap_night: "ASAP: night of tries started",
   asap_night_over: "ASAP: no Mac all night",
+  push_on: "You turned on back-to-back tries",
+  push_off: "You turned off back-to-back tries",
   asap_stopped: "ASAP stopped: build needs a fix",
   asap_resumed: "ASAP resumed after someone else's tries",
   asap_gave_up: "ASAP gave up after 14 nights",
