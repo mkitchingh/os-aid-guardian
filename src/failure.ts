@@ -29,6 +29,9 @@ interface Rule {
   match: RegExp;
   cause: string;
   fix: string[];
+  // A catch-all line the workflow prints after any failed certificate step.
+  // It only counts when no other rule explains the failure.
+  fallback?: true;
 }
 
 export const ERRORS_PAGE = "https://loopkit.github.io/loopdocs/browser/bb-errors/";
@@ -41,7 +44,7 @@ const GH_PAT_REPLACE = [
 ];
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 7;
+export const RULES_VERSION = 8;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -115,7 +118,7 @@ const RULES: Rule[] = [
     fix: [REVOKE, RUN_AGAIN],
   },
   {
-    match: /decrypt the repo/i,
+    match: /decrypt the repo|invalid password passed via .?MATCH_PASSWORD/i,
     cause: "The MATCH_PASSWORD secret is wrong.",
     fix: ["Re-enter the MATCH_PASSWORD secret in your fork's settings.", "If you're sure it's right, delete your Match-Secrets repo (not your app repo), then run Create Certificates."],
   },
@@ -130,9 +133,12 @@ const RULES: Rule[] = [
     fix: ["In your fork's settings, add the Actions variable ENABLE_NUKE_CERTS with the value true.", RUN_AGAIN],
   },
   {
+    // The certificate check prints this whenever the step before it failed and
+    // the certificate is still valid, whatever the real error was.
     match: /could not use the distribution certificate in your match-secrets/i,
     cause: "The certificate in your Match-Secrets repo can't be used, and it won't be renewed automatically.",
     fix: ["Delete your Match-Secrets repo (not your app repo).", RUN_AGAIN],
+    fallback: true,
   },
   {
     match: /no code signing identity found.*readonly/i,
@@ -245,7 +251,9 @@ export function explainFailure(job: string, step: string | null, log: string | n
   const secret = namedSecret(lines);
   // Every rule that matches, most specific first. The first is the main cause;
   // up to two more are reported as also found.
-  const hits = RULES.map((rule) => ({ rule, line: lines.find((l) => rule.match.test(l)) })).filter((h) => h.line);
+  const found = RULES.map((rule) => ({ rule, line: lines.find((l) => rule.match.test(l)) })).filter((h) => h.line);
+  const specific = found.filter((h) => !h.rule.fallback);
+  const hits = specific.length ? specific : found;
   if (hits.length) {
     const [main, ...rest] = hits;
     const also = rest.filter((h) => h.rule.cause !== main!.rule.cause).slice(0, 2).map((h) => ({ cause: h.rule.cause, fix: h.rule.fix }));
