@@ -3,7 +3,7 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminActivity, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { alertsDefaultedPage, appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
@@ -490,8 +490,11 @@ const SIGNUP_COOKIE = "guardian_signup";
 // page after the GitHub install. Only repos that signed up this recently count.
 const CHECK_COOKIE = "guardian_check";
 
-async function check(env: Env, url: URL): Promise<Response> {
+async function check(req: Request, env: Env, url: URL): Promise<Response> {
   if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
+  if (req.method === "GET") return checkStartPage();
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(CHECK_COOKIE, String(Date.now()), 86400) } });
 }
 
@@ -536,7 +539,7 @@ export default {
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
     if (url.pathname === "/start") return start(req, env, url);
-    if (url.pathname === "/check") return check(env, url);
+    if (url.pathname === "/check") return check(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     const icon = iconResponse(url.pathname);

@@ -548,6 +548,26 @@ ${rows.length ? `<p class="muted" style="margin:40px 0 0;font-size:15px">Have a 
 
 const WHY_EMAIL = "Guardian emails you when a build fails, when your app is about to expire, or when it had to start a build for you. Without an email address, the first sign of trouble could be your app not opening.";
 
+// What to do on GitHub's install screen, shown right before it.
+function githubSteps(): string {
+  return `<p style="margin:16px 0 0"><strong>On the next screen (GitHub):</strong></p>
+<ol style="margin:6px 0 0;padding-left:22px"><li>Pick the account your app is in. If your app is at github.com/my-org/Trio, pick my-org.</li><li>Choose <strong>Only select repositories</strong>.</li><li>Pick your app (like Trio or LoopWorkspace).</li><li>Press Install.</li></ol>`;
+}
+
+// "Check why my build failed": the GitHub steps, then on to the install.
+export function checkStartPage(): Response {
+  const body = `<main class="wrap" style="padding-top:40px;max-width:640px">
+<h1 style="margin:0 0 12px;font-size:34px">Check why my build failed</h1>
+<p style="margin:0 0 20px">Guardian looks at your app's builds and tells you what's wrong. It doesn't change anything.</p>
+<section class="alerts">
+<form method="post" action="/check" data-busy="Continuing...">
+${githubSteps()}
+<button class="primary" style="margin-top:14px">Continue to GitHub</button></form>
+</section>
+</main>`;
+  return layout("Check my build · OS-AID Guardian", body, null);
+}
+
 // Before the GitHub install: where alerts should go.
 export function startPage(error: string | null = null): Response {
   const body = `<main class="wrap" style="padding-top:40px;max-width:640px">
@@ -555,10 +575,11 @@ export function startPage(error: string | null = null): Response {
 <p style="margin:0 0 20px">${WHY_EMAIL}</p>
 ${error ? `<p class="notice">${esc(error)}</p>` : ""}
 <section class="alerts">
-<form method="post" action="/start" data-busy="Continuing..." class="f">
-<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
-<button class="primary">Continue to GitHub</button></form>
-<p class="hint">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your app. Don't choose All repositories. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
+<form method="post" action="/start" data-busy="Continuing...">
+<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email" style="width:100%">
+${githubSteps()}
+<button class="primary" style="margin-top:14px">Continue to GitHub</button></form>
+<p class="hint">After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
 </section>
 </main>`;
   return layout("Set up · OS-AID Guardian", body, null);

@@ -61,3 +61,27 @@ describe("the person's page, through the Worker", () => {
     expect(await page()).not.toContain("Guardian can't protect your app yet.");
   });
 });
+
+describe("the GitHub steps, right before the install", () => {
+  const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+  const env = { DB: makeD1(), GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", SIGNUP_OPEN: "true", CF_EMAIL_TOKEN: "t", CF_ACCOUNT_ID: "a" };
+  const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request("https://g.example" + path, init), env as never, {} as never);
+
+  it("are on the check page, which goes on to GitHub only when they press Continue", async () => {
+    const page = await (await call("/check")).text();
+    expect(page).toContain("On the next screen (GitHub):");
+    expect(page).toContain("Choose <strong>Only select repositories</strong>.");
+    expect(page).toContain('action="/check"');
+    const go = await call("/check", { method: "POST", headers: { origin: "https://g.example" } });
+    expect(go.status).toBe(303);
+    expect(go.headers.get("location")).toMatch(/^https:\/\/github\.com\/apps\/os-aid-guardian\/installations\/new/);
+    expect(go.headers.get("set-cookie")).toMatch(/^guardian_check=\d{13}/);
+    expect((await call("/check", { method: "POST", headers: { origin: "https://evil.example" } })).status).toBe(403);
+  });
+
+  it("are on the email page, above Continue to GitHub", async () => {
+    const page = await (await call("/start")).text();
+    expect(page).toContain("On the next screen (GitHub):");
+    expect(page.indexOf("On the next screen (GitHub):")).toBeLessThan(page.indexOf("Continue to GitHub</button>"));
+  });
+});
