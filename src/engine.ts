@@ -681,20 +681,25 @@ export class Engine {
       s.run = undefined;
       if (await this.newerBuildLanded(s, app, gh, tracked.id)) return;
       looked = true;
-      if (tracked.asap && s.asap) {
-        // Nobody is restarting it any more: Guardian carries on with the build the person asked for.
-        s.asap.nextAt = inNight(now) ? now + this.gap(now) : nextNightStart(now);
-        s.phase = "idle";
-        this.log("asap_resumed", "Someone else stopped restarting this build. Guardian carries on with the build you asked for.", run.html_url);
-        return this.settle(s);
-      }
-      // Close to expiry and nobody is trying any more: Guardian takes over.
-      if (nearExpiry(s, now) && s.autoBuilds !== false) return this.newRoundSoon(s, run, "Someone else was restarting this build, but it still didn't get a Mac and no new attempt started.");
-      // Nobody is restarting it any more: Guardian takes over the retries itself.
+      // Nobody seems to be restarting it any more: Guardian takes over the
+      // retries on this same run, never a new one. If the other app restarts
+      // it late after all, each sees the other's attempt and stands down,
+      // instead of two builds waiting for a Mac at once.
       tracked.othersRetry = undefined;
       tracked.firstSeenAt = now;
       s.run = tracked;
-      this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
+      if (tracked.asap && s.asap) {
+        this.log("asap_resumed", "Someone else stopped restarting this build. Guardian carries on with the build you asked for.", run.html_url);
+        // Outside the overnight window, its next try waits for tonight, as before.
+        if (!inNight(now)) {
+          tracked.retryAt = nextNightStart(now);
+          s.phase = "retry_wait";
+          s.nextAt = tracked.retryAt;
+          return;
+        }
+      } else {
+        this.log("took_over", "Someone else was restarting this build, and no new attempt started, so Guardian is retrying it again.", run.html_url);
+      }
     }
     const plan = planNoMac(s, tracked, now, this.gap(now, s));
     // Before waiting longer or giving up, see whether a build landed meanwhile.

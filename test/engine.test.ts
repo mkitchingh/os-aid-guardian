@@ -1437,9 +1437,31 @@ describe("living alongside other helpers", () => {
     now += 31 * MINUTE;
     const e = engine();
     s = await e.wake({ ...s, nextAt: now }, "alarm");
-    expect(kinds(e)).toContain("expiring_retrying");
-    expect(s.scheduled?.auto).toBe(true);
-    expect(s.run).toBeUndefined();
+    expect(kinds(e)).toContain("took_over");
+    expect(s.run?.id).toBe(500); // the same run, not a new round
+    expect(s.phase).toBe("retry_wait");
+    const c0 = gh.calls.length;
+    now = s.nextAt;
+    s = await engine().wake(s, "alarm");
+    expect(gh.calls.slice(c0).some((c) => c.startsWith("rerun"))).toBe(true);
+    expect(gh.calls.slice(c0).some((c) => c.startsWith("dispatch"))).toBe(false);
+  });
+
+  it("carries on with the build someone asked for on the same run, so a late restart from the other app can't make two builds", async () => {
+    let s = await othersAttemptGotNoMac(utc("2026-12-13T20:00:00"));
+    s.asap = { setAt: now - HOUR, nextAt: now - HOUR, nights: 0, tries: 1, tonight: 1 };
+    s.run!.asap = true;
+    now += 31 * MINUTE;
+    const e = engine();
+    s = await e.wake({ ...s, nextAt: now }, "alarm");
+    expect(kinds(e)).toContain("asap_resumed");
+    expect(s.run?.id).toBe(500);
+    expect(s.run?.othersRetry).toBeUndefined();
+    const c0 = gh.calls.length;
+    now = s.nextAt;
+    s = await engine().wake(s, "alarm");
+    expect(gh.calls.slice(c0).some((c) => c.startsWith("rerun"))).toBe(true);
+    expect(gh.calls.slice(c0).some((c) => c.startsWith("dispatch"))).toBe(false);
   });
 
   it("doesn't call a single refused request lost access when the repo is still readable", async () => {
