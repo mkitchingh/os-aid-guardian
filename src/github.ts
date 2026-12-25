@@ -163,6 +163,7 @@ export interface Installation {
   id: number;
   account: { login: string; type?: string };
   suspended_at?: string | null;
+  repository_selection?: "all" | "selected";
 }
 
 export class GitHubApp {

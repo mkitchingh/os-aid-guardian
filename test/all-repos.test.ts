@@ -1,0 +1,49 @@
+// Someone who installs Guardian on all of their repositories is told to pick
+// their app repos on GitHub, with a button straight to that setting.
+import { generateKeyPairSync } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { makeD1 } from "./d1-shim";
+import { appsPage } from "../src/pages";
+import { seal, sessionKey, SESSION_COOKIE } from "../src/session";
+
+vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
+const { default: worker } = await import("../src/index");
+
+describe("the page for an install on all repositories", () => {
+  it("links to the person's own install settings, or the organization's", async () => {
+    const html = await appsPage("a", [], null, Date.now(), {
+      allRepos: [
+        { installation_id: 11, account_login: "a", account_type: "User" },
+        { installation_id: 22, account_login: "a-org", account_type: "Organization" },
+      ],
+    }).text();
+    expect(html).toContain("Pick your app repos on GitHub.");
+    expect(html).toContain('href="https://github.com/settings/installations/11"');
+    expect(html).toContain('href="https://github.com/organizations/a-org/settings/installations/22"');
+    expect(html).not.toContain("No apps yet");
+  });
+
+  it("doesn't keep refreshing as if repos were still on their way", async () => {
+    const html = await appsPage("a", [], null, Date.now(), { welcome: 0, allRepos: [{ installation_id: 11, account_login: "a", account_type: "User" }] }).text();
+    expect(html).not.toContain('http-equiv="refresh"');
+    const plain = await appsPage("a", [], null, Date.now(), { welcome: 0 }).text();
+    expect(plain).toContain('http-equiv="refresh"');
+  });
+});
+
+describe("the person's page, through the Worker", () => {
+  it("shows the block instead of listing every repo as waiting, and keeps protected apps", async () => {
+    const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+    const db = makeD1();
+    await db.prepare("INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, all_repos) VALUES (77, 'a', 'User', 0, 0, 1)").run();
+    await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, notify_email) VALUES (5, 'a/Trio', 77, 'trio', 'protected', 'live', 0, 'a@x.co')").run();
+    await db.prepare("INSERT INTO candidates (repo_id, full_name, installation_id, state, created_at, updated_at) VALUES (5, 'a/Trio', 77, 'enrolled', 0, 0), (6, 'a/notes', 77, 'new', 0, 0)").run();
+    const env = { DB: db, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s" };
+    const cookie = `${SESSION_COOKIE}=${await seal(await sessionKey(pem), { uid: 1, login: "a", repos: [5], waiting: [6], exp: Date.now() + 3600_000 })}`;
+    const html = await (await worker.fetch(new Request("https://g.example/apps", { headers: { cookie } }), env as never, {} as never)).text();
+    expect(html).toContain("Pick your app repos on GitHub.");
+    expect(html).toContain("a/Trio");
+    expect(html).not.toContain("Waiting for review");
+    expect(html).not.toContain("a/notes");
+  });
+});

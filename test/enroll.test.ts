@@ -261,6 +261,45 @@ describe("enrollment flow", () => {
     expect(removed).toEqual([10]);
   });
 
+  it("holds an install on all repositories until the person picks their apps, then protects only those", async () => {
+    const fork = (id: number, full: string) => repo(id, full, { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } });
+    repos.set("a/Trio", fork(1, "a/Trio"));
+    repos.set("a/Trio-old", fork(2, "a/Trio-old"));
+    repos.set("a/notes", repo(3, "a/notes"));
+    const all = [{ id: 1, full_name: "a/Trio" }, { id: 2, full_name: "a/Trio-old" }, { id: 3, full_name: "a/notes" }];
+    await handleWebhook(d, "installation", { action: "created", installation: { id: 77, account: { login: "a", type: "User" }, repository_selection: "all" }, repositories: all });
+    expect(enrolled).toEqual([]);
+    expect(mail).toEqual([]);
+    expect((await d.db.prepare("SELECT all_repos FROM installations WHERE installation_id = 77").first<{ all_repos: number }>())?.all_repos).toBe(1);
+    expect(await processNew(d, 10)).toBe(0); // the sweep leaves them alone too
+
+    // They switch to Only select repositories and keep just a/Trio.
+    await handleWebhook(d, "installation_repositories", {
+      action: "removed",
+      repository_selection: "selected",
+      installation: { id: 77, account: { login: "a", type: "User" } },
+      repositories_removed: [{ id: 2, full_name: "a/Trio-old" }, { id: 3, full_name: "a/notes" }],
+    });
+    expect(enrolled).toEqual([{ repoId: 1, appKey: "trio" }]);
+    expect((await d.db.prepare("SELECT all_repos FROM installations WHERE installation_id = 77").first<{ all_repos: number }>())?.all_repos).toBe(0);
+  });
+
+  it("keeps protecting repos from an install found to be on all repositories, but adds no new ones", async () => {
+    repos.set("a/Trio", repo(1, "a/Trio", { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } }));
+    await install([{ id: 1, full_name: "a/Trio" }]);
+    installs = [{ id: 77, account: { login: "a", type: "User" }, repository_selection: "all" }];
+    const second = repo(2, "a/Trio-2", { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } });
+    repos.set(second.full_name, second);
+    listed.set(77, [repos.get("a/Trio")!, second]);
+    await reconcile(d, { page: 1, index: 0 });
+    await processNew(d, 10);
+    expect(enrolled).toEqual([{ repoId: 1, appKey: "trio" }]);
+    expect(removed).toEqual([]);
+    // A webhook without repository_selection doesn't forget what's known.
+    await handleWebhook(d, "installation", { action: "new_permissions_accepted", installation: { id: 77, account: { login: "a", type: "User" } } });
+    expect((await d.db.prepare("SELECT all_repos FROM installations WHERE installation_id = 77").first<{ all_repos: number }>())?.all_repos).toBe(1);
+  });
+
   it("drops a repo GitHub no longer lets Guardian read", async () => {
     await install([{ id: 9, full_name: "a/gone" }]);
     expect((await d.db.prepare("SELECT state FROM candidates WHERE repo_id = 9").first<{ state: string }>())?.state).toBe("removed");

@@ -3,7 +3,7 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminActivity, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { alertsDefaultedPage, appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { alertsDefaultedPage, appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type AllReposInstall, type RepoRow, type WaitingRow } from "./pages";
 import { cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
@@ -325,9 +325,25 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       ).results;
     }
     const waitIds = (session.waiting ?? []).slice(0, 50);
+    // Installed on all of an account's repositories: nothing new is protected
+    // until they pick their app repos, and the page says how.
+    const seenIds = [...new Set([...ids, ...waitIds])];
+    const allRepos = seenIds.length
+      ? (
+          await env.DB.prepare(
+            `SELECT DISTINCT i.installation_id, i.account_login, i.account_type FROM installations i JOIN candidates c ON c.installation_id = i.installation_id
+             WHERE i.all_repos = 1 AND i.removed_at IS NULL AND c.repo_id IN (${seenIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY i.account_login`,
+          )
+            .bind(...seenIds)
+            .all<AllReposInstall>()
+        ).results
+      : [];
     const reviewed = waitIds.length
       ? (
-          await env.DB.prepare(`SELECT full_name, state FROM candidates WHERE state IN ('new', 'pending', 'denied') AND repo_id IN (${waitIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY full_name`)
+          await env.DB.prepare(
+            `SELECT c.full_name, c.state FROM candidates c LEFT JOIN installations i ON i.installation_id = c.installation_id
+             WHERE c.state IN ('new', 'pending', 'denied') AND COALESCE(i.all_repos, 0) = 0 AND c.repo_id IN (${waitIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY c.full_name`,
+          )
             .bind(...waitIds)
             .all<WaitingRow>()
         ).results
@@ -353,7 +369,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     }
     // Just installed and no address yet. If their GitHub profile shows a public
     // email, alerts go there by default: Cloudflare sends its confirmation link,
-    // and the page tells them so, with a way to turn it off or change it.
+    // and the page tells them so, with a way to change it.
     // Otherwise ask for one. Someone who only came to check is asked when they
     // turn on protection.
     if (cf && w !== null && rows.length && noAddress && !given && !checking) {
@@ -369,6 +385,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       waiting,
       denied,
       prefill: session.email,
+      allRepos,
     });
     if (checking && rows.length) page.headers.append("set-cookie", cookie(CHECK_COOKIE, "", 0));
     return page;
