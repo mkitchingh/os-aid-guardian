@@ -85,6 +85,7 @@ class FakeGitHub implements Client {
     const r = this.runs.find((x) => x.id === id)!;
     r.status = "queued";
     r.conclusion = null;
+    r.run_attempt = (r.run_attempt ?? 1) + 1;
   }
   logs = new Map<number, string>();
   async jobLogTail(_f: string, jobId: number) {
@@ -2012,6 +2013,78 @@ describe("back-to-back tries", () => {
     s = await e.wake(s, "alarm");
     expect(kinds(e)).toContain("built");
     expect(s.push).toBeUndefined();
+  });
+
+  it("moves the build to a new run before GitHub's limit of 50 restarts, and keeps counting tries", async () => {
+    now = utc("2026-12-25T08:00:00");
+    const failed = { status: "completed", conclusion: "failure", head_branch: "main", html_url: "https://gh/runs/400" } as const;
+    gh.runs = [run({ id: 400, ...failed, run_attempt: 47 })];
+    gh.jobs.set(400, [job({ conclusion: "failure", runner_name: null, steps: [] })]);
+    gh.dispatchReturns = 600;
+    const waiting = (retries: number) =>
+      state("live", { lastUploadAt: utc("2026-11-13T20:00:00"), phase: "retry_wait", nextAt: now, push: { until: utc("2026-12-25T13:00:00") }, run: { id: 400, url: "https://gh/runs/400", startedBy: "fork", asked: true, retries, firstSeenAt: now - HOUR, retryAt: now } });
+    // Attempt 47: still restarted.
+    let e = engine();
+    let s = await e.wake(waiting(46), "alarm");
+    expect(gh.mutations()).toEqual(["enable", "rerun 400"]);
+    expect(s.run!.id).toBe(400);
+    // Attempt 48: a new run instead.
+    gh.calls = [];
+    Object.assign(gh.runs[0]!, failed);
+    now = s.nextAt + 15 * MINUTE;
+    e = engine();
+    s = await e.wake(s, "alarm"); // the attempt got no Mac
+    expect(s.phase).toBe("retry_wait");
+    now = s.nextAt;
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["dispatch"]);
+    expect(kinds(e)).toEqual(["new_run", "rerun"]);
+    expect(e.events.find((x) => x.kind === "rerun")!.detail).toBe("Started attempt 49.");
+    expect(s.run).toMatchObject({ id: 600, url: "https://gh/runs/600", earlier: 48, retries: 48, startedBy: "fork", asked: true, mac: false });
+    expect(s.phase).toBe("following");
+    // The new run gets no Mac either: restarted, not mistaken for someone else's restart.
+    now += 15 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+    gh.jobs.set(600, [job({ conclusion: "failure", runner_name: null, steps: [] })]);
+    s = await engine().wake(s, "alarm");
+    now = s.nextAt;
+    gh.calls = [];
+    e = engine();
+    s = await e.wake(s, "alarm");
+    expect(gh.mutations()).toEqual(["rerun 600"]);
+    expect(e.events.find((x) => x.kind === "rerun")!.detail).toBe("Started attempt 50.");
+    // It lands: the email counts every try.
+    now += 40 * MINUTE;
+    Object.assign(gh.runs[0]!, { status: "completed", conclusion: "success", updated_at: new Date(now).toISOString() });
+    gh.jobs.set(600, [job()]);
+    s = await engine().wake(s, "alarm");
+    expect(s.justBuilt).toMatchObject({ attempts: 50, restarted: true, runUrl: "https://gh/runs/600" });
+  });
+
+  it("notices someone else restarting the new run", async () => {
+    now = utc("2026-12-25T08:00:00");
+    gh.runs = [run({ id: 600, status: "completed", conclusion: "failure", run_attempt: 3, html_url: "https://gh/runs/600" })];
+    const s0 = state("live", { lastUploadAt: utc("2026-11-13T20:00:00"), phase: "retry_wait", nextAt: now, run: { id: 600, url: "https://gh/runs/600", startedBy: "fork", retries: 48, earlier: 48, firstSeenAt: now - HOUR, retryAt: now } });
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(gh.mutations()).toEqual([]);
+    expect(kinds(e)).toEqual(["restarted_by_someone_else"]);
+    expect(s.run!.retries).toBe(50);
+  });
+
+  it("stops without sending again when the new run doesn't show up", async () => {
+    now = utc("2026-12-25T08:00:00");
+    gh.runs = [run({ id: 400, status: "completed", conclusion: "failure", run_attempt: 48, head_branch: "main", html_url: "https://gh/runs/400" })];
+    gh.dispatchReturns = null;
+    gh.dispatchCreatesRun = false;
+    const s0 = state("live", { lastUploadAt: utc("2026-11-13T20:00:00"), phase: "retry_wait", nextAt: now, run: { id: 400, url: "https://gh/runs/400", startedBy: "guardian", retries: 47, firstSeenAt: now - HOUR, retryAt: now } });
+    const e = engine();
+    const s = await e.wake(s0, "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(kinds(e)).toContain("dispatch_unconfirmed");
+    expect(s.run).toBeUndefined();
+    expect(s.phase).toBe("attention");
   });
 
   it("goes back to the usual waits once the time is up", async () => {
