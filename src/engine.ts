@@ -24,6 +24,7 @@ import {
   pushing,
   refreshSchedule,
   retryDelays,
+  RUN_ATTEMPT_LIMIT,
   startExpiringTries,
   holdForCheck,
 } from "./rules";
@@ -494,13 +495,9 @@ export class Engine {
       await gh.enableWorkflow(s.fullName, wf.id);
       this.log("enabled", `The build workflow was turned off on GitHub${wf.state === "disabled_inactivity" ? " for inactivity" : ""}. Turned it back on.`);
     }
-    let runId = await gh.dispatch(s.fullName, wf.id, branch);
-    if (runId === null) runId = await this.findDispatchedRun(s, gh, wf.id, branch, now);
-    if (runId === null) {
-      this.attention(s, "dispatch_unconfirmed", "A build was requested but no new run appeared. Not resending, to avoid a duplicate.");
-      return this.settle(s);
-    }
-    const run = await gh.getRun(s.fullName, runId);
+    const run = await this.dispatch(s, gh, wf.id, branch, now);
+    if (!run) return this.settle(s);
+    const runId = run.id;
     // A build is starting, so Guardian's own extra try isn't needed any more.
     if (s.scheduled?.auto) s.scheduled = undefined;
     this.log("dispatched", `Started a build (${reason}).`, run.html_url);
@@ -508,6 +505,18 @@ export class Engine {
     s.phase = "following";
     s.lastOutcome = "building";
     s.nextAt = now + FOLLOW_EVERY;
+  }
+
+  // Starts a new run and returns it. Without a run to show for it, the repo
+  // needs attention and nothing is sent again, so there's never a duplicate.
+  private async dispatch(s: RepoState, gh: Client, workflowId: number, branch: string, now: number): Promise<Run | null> {
+    let runId = await gh.dispatch(s.fullName, workflowId, branch);
+    if (runId === null) runId = await this.findDispatchedRun(s, gh, workflowId, branch, now);
+    if (runId === null) {
+      this.attention(s, "dispatch_unconfirmed", "A build was requested but no new run appeared. Not resending, to avoid a duplicate.");
+      return null;
+    }
+    return gh.getRun(s.fullName, runId);
   }
 
   private async findDispatchedRun(s: RepoState, gh: Client, workflowId: number, branch: string, since: number) {
@@ -1006,8 +1015,10 @@ export class Engine {
     // Another app or the person may have started this run again already. Then
     // Guardian only watches it, so the run isn't restarted twice.
     const current = await gh.getRun(s.fullName, tracked.id);
-    if (current.status !== "completed" || (current.run_attempt ?? 1) > tracked.retries + 1) {
-      tracked.retries = Math.max(tracked.retries, (current.run_attempt ?? 1) - 1);
+    const attempt = current.run_attempt ?? 1;
+    const earlier = tracked.earlier ?? 0;
+    if (current.status !== "completed" || attempt > tracked.retries - earlier + 1) {
+      tracked.retries = Math.max(tracked.retries, earlier + attempt - 1);
       tracked.retryAt = undefined;
       tracked.firstSeenAt = now;
       tracked.othersRetry = true;
@@ -1024,7 +1035,19 @@ export class Engine {
       this.log("enabled", "The build workflow was turned off on GitHub. Turned it back on before retrying.");
       tracked.reenabled = (tracked.reenabled ?? 0) + 1;
     }
-    await gh.rerunFailedJobs(s.fullName, tracked.id);
+    if (attempt < RUN_ATTEMPT_LIMIT) await gh.rerunFailedJobs(s.fullName, tracked.id);
+    else {
+      // GitHub won't restart this run many more times: carry on in a new run.
+      const run = await this.dispatch(s, gh, wf.id, current.head_branch ?? (await gh.getRepo(s.fullName)).default_branch, now);
+      if (!run) {
+        s.run = undefined;
+        return this.settle(s);
+      }
+      this.log("new_run", `GitHub limits how many times one run can be restarted, so Guardian started a new run of this build.`, run.html_url);
+      tracked.id = run.id;
+      tracked.url = run.html_url;
+      tracked.earlier = tracked.retries + 1;
+    }
     tracked.retries += 1;
     tracked.mac = false;
     tracked.firstSeenAt = now;

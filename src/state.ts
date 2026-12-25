@@ -14,7 +14,8 @@ export interface TrackedRun {
   id: number;
   url: string;
   startedBy: "guardian" | "fork";
-  retries: number;
+  retries: number; // tries after the first, counted across every run of this build
+  earlier?: number; // attempts made in earlier runs, before GitHub's restart limit moved the build to this run
   firstSeenAt: number;
   retryAt?: number;
   othersRetry?: boolean; // another app or the person is restarting this run; Guardian only watches

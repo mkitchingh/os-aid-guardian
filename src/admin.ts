@@ -571,6 +571,7 @@ const EVENT_LABEL: Record<string, string> = {
   enrolled: "Signed up",
   dispatched: "Started a build",
   rerun: "Retried a build",
+  new_run: "Started a new run (restart limit)",
   runner_start: "No Mac from GitHub",
   enabled: "Turned the workflow back on",
   built: "Reached TestFlight",

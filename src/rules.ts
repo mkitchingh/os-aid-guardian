@@ -21,6 +21,9 @@ export const HOLIDAY_DAY_GAP_MIN: [number, number] = [15, 25];
 export const PUSH_GAP_MIN: [number, number] = [1, 3];
 // At most this many restarts Guardian makes for one repo in any 24 hours.
 export const DAILY_RESTART_CAP = 60;
+// GitHub restarts one run at most 50 times. From this attempt on, the build
+// carries on in a new run instead, a little short of the limit.
+export const RUN_ATTEMPT_LIMIT = 48;
 
 // Back-to-back tries are on for this repo.
 export function pushing(s: RepoState, now: number): boolean {
