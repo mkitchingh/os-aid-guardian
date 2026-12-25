@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explainFailure, failedStep, failureSummary, withoutScripts } from "../src/failure";
+import { explainFailure, failedStep, failureSummary, RUN_ADD_IDS, withoutScripts } from "../src/failure";
 import { job } from "./decide.test";
 import { errorsFirst } from "../src/engine";
 
@@ -84,6 +84,18 @@ describe("why a build failed", () => {
       );
       expect(f.cause).toContain("won't be renewed");
     });
+  });
+
+  it("marks the identifiers that the Add Identifiers action creates, and only those", () => {
+    for (const line of ["The Apple Watch app identifiers are not set up yet", "The LoopFollow Notification Service identifier is not set up yet"]) {
+      const f = explainFailure("build", "x", log(line));
+      expect(f.addIds).toBe(true);
+      expect(f.fix[0]).toBe(RUN_ADD_IDS);
+    }
+    // Trio's App Group is the person's step alone: the action doesn't add it.
+    const trio = explainFailure("build", "x", log("::error::\u274C Assign the Trio App Group (group.x) to these identifiers on developer.apple.com: Trio Watch App (x)."));
+    expect(trio.cause).toContain("Trio App Group");
+    expect(trio.addIds).toBeUndefined();
   });
 
   it("ignores lines every healthy build prints", () => {

@@ -80,6 +80,10 @@ export interface RepoState {
   // Set by the first look when a build is already running but an earlier build
   // that got a Mac failed for a real reason: one heads-up email with the fix.
   headsUp?: { at: number };
+  // Guardian running the Add Identifiers action for the failure above (see Engine.addIdentifiers).
+  addIds?: AddIds;
+  // Set for one wake when Guardian's own Add Identifiers run finished: the email with the next step.
+  addIdsNote?: { at: number; result: AddIdsResult; runUrl: string };
   failure?: Failure & { runUrl: string; reread?: number | boolean }; // reread: the RULES_VERSION that last read the log // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
@@ -91,6 +95,18 @@ export interface RepoState {
   lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
   weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
   weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
+}
+
+export type AddIdsResult = "done" | "failed" | "no_mac";
+
+export interface AddIds {
+  forRun: string; // the failed build this is for (its URL)
+  runId?: number; // the Add Identifiers run being followed
+  url?: string;
+  tries: number; // runs started or restarted
+  nextAt: number; // when to look again, or restart
+  waiting?: boolean; // the last try got no Mac: restart it at nextAt
+  result?: AddIdsResult | "skipped"; // finished; skipped: dry run, nothing done
 }
 
 export interface Asap {

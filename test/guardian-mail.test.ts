@@ -170,6 +170,49 @@ describe("sending an alert email", () => {
     expect(sent).toEqual([ADDR]); // not again
   });
 
+  it("a failure re-read with the Add Identifiers rule wakes the repo now, not at its weekly check", async () => {
+    const st = failedState();
+    st.failure = { job: "Build", step: "Check certificates", cause: "The Apple Watch identifiers that LoopFollow 8 needs aren't set up.", fix: ["Add the App Group."], excerpt: "x", runUrl: "https://gh/runs/703", reread: 8 }; // read before the Add Identifiers rule
+    st.failEmailed = "https://gh/runs/703";
+    await storage.put("state", st);
+    (g as unknown as { app: unknown }).app = {
+      forInstallation: async () => ({
+        getRun: async () => ({ id: 703, status: "completed", conclusion: "failure", html_url: "https://gh/runs/703", created_at: "2026-12-20T00:45:00Z" }),
+        listJobs: async () => [{ id: 7030, name: "Build", status: "completed", conclusion: "failure", runner_name: "mac", labels: [], steps: [{ name: "Check certificates", conclusion: "failure" }] }],
+        jobLogTail: async () => "[!] The Apple Watch app identifiers are not set up yet. Run the Add Identifiers action.",
+      }),
+    };
+    await g.refresh();
+    const after = (await storage.get("state")) as RepoState;
+    expect(after.failure?.addIds).toBe(true);
+    expect(after.nextAt).toBeGreaterThan(T0 + 86400_000); // the weekly time stays days away
+    expect(storage.alarm()).toBe(T0); // but the alarm is now
+    expect(sent).toEqual([]); // the same failure: no second failure email
+  });
+
+  it("sends the Add Identifiers note once, then never again", async () => {
+    const st = failedState();
+    st.failure = { ...st.failure!, addIds: true, fix: ["Run the Add Identifiers action in your fork. It creates the new identifiers.", "Add the App Group.", "Run the build action again."] };
+    st.failEmailed = st.failure.runUrl;
+    st.addIds = { forRun: st.failure.runUrl, runId: 700, url: "https://gh/runs/700", tries: 2, nextAt: T0, result: "done" };
+    st.addIdsNote = { at: T0 - 60_000, result: "done", runUrl: "https://gh/runs/700" };
+    await storage.put("state", st);
+    await storage.put("emailed", "problem:build_failed");
+    const quietGitHub = {
+      getRepo: async () => ({ id: 7, full_name: "v/Trio", default_branch: "main", fork: true }),
+      getWorkflow: async () => ({ id: 9, path: ".github/workflows/build_trio.yml", state: "active" }),
+      listRuns: async () => [],
+      workflowSource: async () => "on:\n  workflow_dispatch:\n",
+    };
+    (g as unknown as { app: unknown }).app = { forInstallation: async () => quietGitHub };
+    await g.lookNow();
+    expect(sent).toEqual([ADDR]);
+    expect(((await storage.get("state")) as RepoState).addIdsNote).toBeUndefined();
+    vi.setSystemTime(T0 + 3 * 86400_000);
+    await g.lookNow();
+    expect(sent).toEqual([ADDR]);
+  });
+
   it("an old flag left from before this fix still goes out only once", async () => {
     const st = failedState();
     st.phase = "idle";

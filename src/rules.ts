@@ -160,7 +160,20 @@ export function nextWake(s: RepoState, now: number): number {
   const weekly = nextWeekly(now, s.check, s.offsetMinutes);
   let at = s.scheduled ? Math.min(weekly, Math.max(s.scheduled.at, now)) : weekly;
   if (s.asap) at = Math.min(at, Math.max(s.asap.nextAt, now));
+  if (wantsAddIds(s)) at = Math.min(at, Math.max(addIdsAt(s), now));
   return at;
+}
+
+// A build failed for want of identifiers that only the Add Identifiers action
+// creates, and Guardian hasn't finished running that action for this failure.
+export function wantsAddIds(s: RepoState): boolean {
+  if (s.paused || s.checkOnly || s.phase !== "attention" || s.lastOutcome !== "build_failed" || !s.failure?.addIds) return false;
+  return s.addIds?.forRun !== s.failure.runUrl || !s.addIds.result;
+}
+
+// When Guardian next acts on it: now for a failure it hasn't started on.
+export function addIdsAt(s: RepoState): number {
+  return s.addIds && s.addIds.forRun === s.failure?.runUrl ? s.addIds.nextAt : 0;
 }
 
 // Sets Guardian's next try to now when the app is close to expiry (or expired

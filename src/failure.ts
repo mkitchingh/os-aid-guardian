@@ -19,6 +19,7 @@ export interface Failure {
   excerpt: string | null; // the error line from the log
   secret?: string | null; // the secret the log names as wrong, when it names one
   also?: { cause: string; fix: string[] }[]; // other problems found in the same build
+  addIds?: boolean; // missing identifiers that the Add Identifiers action creates
 }
 
 // The secrets the apps' build docs ask for. A log line naming one of them, next
@@ -32,11 +33,14 @@ interface Rule {
   // A catch-all line the workflow prints after any failed certificate step.
   // It only counts when no other rule explains the failure.
   fallback?: true;
+  addIds?: boolean; // the Add Identifiers action creates what's missing (Guardian runs it)
 }
 
 export const ERRORS_PAGE = "https://loopkit.github.io/loopdocs/browser/bb-errors/";
 const REVOKE = "In your Apple Developer account, under Certificates, revoke the Distribution certificates. Leave Development certificates alone.";
-const RUN_AGAIN = "Run the build action again.";
+export const RUN_AGAIN = "Run the build action again.";
+// The fix step a protected repo doesn't need: Guardian runs Add Identifiers itself.
+export const RUN_ADD_IDS = "Run the Add Identifiers action in your fork. It creates the new identifiers.";
 const GH_PAT_REPLACE = [
   "Go to https://github.com/settings/tokens and check your token. If it expired or is gone, make a new classic token with the workflow scope.",
   "Paste the new token into the GH_PAT secret in your fork's settings, and in any other app repo that uses it.",
@@ -44,7 +48,7 @@ const GH_PAT_REPLACE = [
 ];
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 8;
+export const RULES_VERSION = 9;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -104,12 +108,14 @@ const RULES: Rule[] = [
   {
     match: /apple watch app identifiers are not set up yet/i,
     cause: "The Apple Watch identifiers that LoopFollow 8 needs aren't set up.",
-    fix: ["In your Apple Developer account, add the LoopFollow App Group to the identifiers ending in .watchkitapp and .watchkitapp.widgets, then Save and Confirm.", RUN_AGAIN],
+    fix: [RUN_ADD_IDS, "In your Apple Developer account, add the LoopFollow App Group to LoopFollow Watch App and LoopFollow Watch Complications (the identifiers ending in .watchkitapp and .watchkitapp.widgets), then Save and Confirm.", RUN_AGAIN],
+    addIds: true,
   },
   {
     match: /notification service identifier is not set up yet/i,
     cause: "The Notification Service identifier that LoopFollow 9 needs isn't set up.",
-    fix: ["In your Apple Developer account, add the LoopFollow App Group to the identifier ending in .LoopFollowNotificationService, then Save and Confirm.", RUN_AGAIN],
+    fix: [RUN_ADD_IDS, "In your Apple Developer account, add the LoopFollow App Group to the identifier ending in .LoopFollowNotificationService, then Save and Confirm.", RUN_AGAIN],
+    addIds: true,
   },
   // LoopDocs: Create Certificates and build errors
   {
@@ -257,7 +263,7 @@ export function explainFailure(job: string, step: string | null, log: string | n
   if (hits.length) {
     const [main, ...rest] = hits;
     const also = rest.filter((h) => h.rule.cause !== main!.rule.cause).slice(0, 2).map((h) => ({ cause: h.rule.cause, fix: h.rule.fix }));
-    return { job, step, cause: main!.rule.cause, fix: main!.rule.fix, excerpt: shorten(main!.line!), secret, ...(also.length ? { also } : {}) };
+    return { job, step, cause: main!.rule.cause, fix: main!.rule.fix, excerpt: shorten(main!.line!), secret, ...(also.length ? { also } : {}), ...(main!.rule.addIds ? { addIds: true } : {}) };
   }
   // The Access job's token check gets a 401 from GitHub: the token was refused.
   const accessStep = [job, step].some((x) => /(^|\/ ?)(access|validate access token)$/i.test((x ?? "").trim()));

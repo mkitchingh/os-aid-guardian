@@ -25,10 +25,12 @@ import {
   refreshSchedule,
   retryDelays,
   RUN_ATTEMPT_LIMIT,
+  wantsAddIds,
+  addIdsAt,
   startExpiringTries,
   holdForCheck,
 } from "./rules";
-import type { Client, Deps, GuardianEvent, Phase, RepoState, TrackedRun } from "./state";
+import type { AddIdsResult, Client, Deps, GuardianEvent, Phase, RepoState, TrackedRun } from "./state";
 import { DAY, FORK_RUN_GRACE, HOUR, inNight, inRegularNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd } from "./time";
 
 // The app's own explanation is often an error line far above the end of the log
@@ -60,6 +62,14 @@ export const STUCK_AFTER = 10 * HOUR;
 // restart but never queues its jobs, and the run then sits "queued" for good.
 // Once a restart has shown no jobs for this long, Guardian starts a new run.
 export const LOST_AFTER = 30 * MINUTE;
+// The Add Identifiers action (see Engine.addIdentifiers): its workflow and
+// main job, how often to look at it, how many tries for a Mac, and how long a
+// queued run is followed.
+export const ADD_IDS_WORKFLOW = "add_identifiers.yml";
+const ADD_IDS_JOB = "Add Identifiers";
+const ADD_IDS_FOLLOW_EVERY = 5 * MINUTE;
+export const ADD_IDS_TRIES = 12;
+const ADD_IDS_STUCK = 6 * HOUR;
 // How long Guardian waits for someone else's next attempt on a run they've
 // been restarting, once the last attempt has finished.
 export const OTHERS_GRACE = 30 * MINUTE;
@@ -139,6 +149,9 @@ export class Engine {
         await this.runAsap(s, app, gh);
       } else if (s.scheduled && now >= s.scheduled.at - MINUTE && reason !== "check_now") {
         await this.runScheduled(s, app, gh);
+      } else if (wantsAddIds(s) && now >= addIdsAt(s) - MINUTE && reason !== "check_now") {
+        await this.addIdentifiers(s, gh);
+        this.settle(s);
       } else if (reason === "check_now" || now >= s.nextAt - MINUTE) {
         await this.weeklyCheck(s, app, gh, reason === "check_now" ? now : s.nextAt, reason);
         if (reason === "alarm" && s.weeklyNote) s.weeklyNoteDue = true;
@@ -177,6 +190,11 @@ export class Engine {
     }
     this.expiringTries(s);
     this.settle(s);
+  }
+
+  // A build was asked for, but no run showed up on GitHub.
+  private unconfirmed(s: RepoState) {
+    this.attention(s, "dispatch_unconfirmed", "A build was requested but no new run appeared. Not resending, to avoid a duplicate.");
   }
 
   private attention(s: RepoState, kind: string, detail: string, runUrl?: string) {
@@ -500,7 +518,10 @@ export class Engine {
       this.log("enabled", `The build workflow was turned off on GitHub${wf.state === "disabled_inactivity" ? " for inactivity" : ""}. Turned it back on.`);
     }
     const run = await this.dispatch(s, gh, wf.id, branch, now);
-    if (!run) return this.settle(s);
+    if (!run) {
+      this.unconfirmed(s);
+      return this.settle(s);
+    }
     const runId = run.id;
     // A build is starting, so Guardian's own extra try isn't needed any more.
     if (s.scheduled?.auto) s.scheduled = undefined;
@@ -511,16 +532,12 @@ export class Engine {
     s.nextAt = now + FOLLOW_EVERY;
   }
 
-  // Starts a new run and returns it. Without a run to show for it, the repo
-  // needs attention and nothing is sent again, so there's never a duplicate.
+  // Starts a new run of the workflow and returns it, or null when no run shows
+  // up. The caller never sends it again then, so there's never a duplicate.
   private async dispatch(s: RepoState, gh: Client, workflowId: number, branch: string, now: number): Promise<Run | null> {
     let runId = await gh.dispatch(s.fullName, workflowId, branch);
     if (runId === null) runId = await this.findDispatchedRun(s, gh, workflowId, branch, now);
-    if (runId === null) {
-      this.attention(s, "dispatch_unconfirmed", "A build was requested but no new run appeared. Not resending, to avoid a duplicate.");
-      return null;
-    }
-    return gh.getRun(s.fullName, runId);
+    return runId === null ? null : gh.getRun(s.fullName, runId);
   }
 
   private async findDispatchedRun(s: RepoState, gh: Client, workflowId: number, branch: string, since: number) {
@@ -615,6 +632,7 @@ export class Engine {
         }
         await this.explainFailed(s, app, gh, run, jobs);
         s.run = undefined;
+        if (wantsAddIds(s)) await this.addIdentifiers(s, gh);
         return this.settle(s);
       }
     }
@@ -843,6 +861,91 @@ export class Engine {
     this.attention(s, "build_failed", failureSummary(f), run.html_url);
   }
 
+  // Newer LoopFollow versions need identifiers that only the Add Identifiers
+  // action creates, and every build fails until they exist. Guardian runs that
+  // action for the person, restarting it when GitHub has no Mac, so all that's
+  // left for them is adding the App Group, which only they can do. Once per
+  // failed build, and not at all when the action already succeeded on the
+  // failed build's code or since it: then only the App Group step is missing.
+  private async addIdentifiers(s: RepoState, gh: Client) {
+    const now = this.deps.now();
+    const failed = s.failure!.runUrl;
+    if (s.addIds?.forRun !== failed) s.addIds = { forRun: failed, tries: 0, nextAt: now };
+    const a = s.addIds!;
+    const page = `https://github.com/${s.fullName}/actions/workflows/${ADD_IDS_WORKFLOW}`;
+    const finish = (result: AddIdsResult, url: string, kind: string, detail: string) => {
+      a.result = result;
+      a.waiting = undefined;
+      this.log(kind, detail, url);
+      // The failure email says where this stands; once it has gone out, a note follows.
+      if (s.failEmailed === failed) s.addIdsNote = { at: now, result, runUrl: url };
+    };
+    const follow = (run: Run) => {
+      a.runId = run.id;
+      a.url = run.html_url;
+      a.nextAt = now + ADD_IDS_FOLLOW_EVERY;
+    };
+    const wf = await gh.getWorkflow(s.fullName, ADD_IDS_WORKFLOW);
+    if (a.runId === undefined) {
+      const repo = await gh.getRepo(s.fullName);
+      const runs = await gh.listRuns(s.fullName, wf.id, repo.default_branch, 10);
+      const id = Number(/\/runs\/(\d+)/.exec(failed)?.[1]);
+      const build = id ? await gh.getRun(s.fullName, id).catch(() => null) : null;
+      const ok = build && runs.find((r) => r.status === "completed" && r.conclusion === "success" && ((r.head_sha && r.head_sha === build.head_sha) || runStartedAt(r) > runStartedAt(build)));
+      if (ok) return finish("done", ok.html_url, "add_ids_done", "The Add Identifiers action already ran, so the identifiers exist. Only the App Group step is left.");
+      const running = runs.find((r) => r.status !== "completed");
+      if (running) {
+        a.tries = Math.max(a.tries, 1);
+        follow(running);
+        return this.log("add_ids_started", "The Add Identifiers action is already running. Guardian is following it.", running.html_url);
+      }
+      if (s.mode === "dry") {
+        a.result = "skipped";
+        return this.log("would_add_ids", "Dry run: would run the Add Identifiers action.");
+      }
+      if (this.capped(s, now, (at) => { a.nextAt = at; })) return;
+      if (wf.state !== "active") await gh.enableWorkflow(s.fullName, wf.id);
+      const run = await this.dispatch(s, gh, wf.id, repo.default_branch, now);
+      if (!run) return finish("failed", page, "add_ids_failed", "Guardian asked GitHub to run the Add Identifiers action, but no run appeared.");
+      a.tries += 1;
+      follow(run);
+      return this.log("add_ids_started", "The build needs identifiers that the Add Identifiers action creates, so Guardian started it.", run.html_url);
+    }
+    // Deleted on GitHub: there's nothing left to follow.
+    const run = await gh.getRun(s.fullName, a.runId).catch((e) => {
+      if (e instanceof GitHubError && e.status === 404) return null;
+      throw e;
+    });
+    if (!run) return finish("failed", page, "add_ids_failed", "The Add Identifiers run Guardian was following was deleted on GitHub.");
+    // Restarted already, by someone else when it isn't finished: then only follow it.
+    if (a.waiting && run.status === "completed") {
+      if (this.capped(s, now, (at) => { a.nextAt = at; })) return;
+      if (wf.state !== "active") await gh.enableWorkflow(s.fullName, wf.id);
+      await gh.rerunFailedJobs(s.fullName, a.runId);
+      a.tries += 1;
+      a.waiting = undefined;
+      a.nextAt = now + ADD_IDS_FOLLOW_EVERY;
+      return this.log("add_ids_rerun", `GitHub didn't give the Add Identifiers action a Mac. Started try ${a.tries}.`, a.url);
+    }
+    a.waiting = undefined;
+    if (run.status !== "completed") {
+      if (now - runStartedAt(run) > ADD_IDS_STUCK) return finish("no_mac", page, "add_ids_no_mac", "The Add Identifiers action has been waiting for a Mac for hours, so Guardian stopped following it.");
+      a.nextAt = now + ADD_IDS_FOLLOW_EVERY;
+      return;
+    }
+    switch (classifyRun(run, await gh.listJobs(s.fullName, a.runId), ADD_IDS_JOB)) {
+      case "built":
+        return finish("done", run.html_url, "add_ids_done", "Guardian ran the Add Identifiers action and it worked. Only the App Group step is left.");
+      case "runner_start":
+        if (a.tries >= ADD_IDS_TRIES) return finish("no_mac", page, "add_ids_no_mac", `GitHub didn't give the Add Identifiers action a Mac in ${a.tries} tries.`);
+        a.waiting = true;
+        a.nextAt = now + this.gap(now, s);
+        return;
+      default:
+        return finish("failed", run.html_url, "add_ids_failed", "Guardian ran the Add Identifiers action, but it failed.");
+    }
+  }
+
   // Right after a repo is added: look at what's already on GitHub so the person
   // sees any problem now, not at the first weekly check. Read only: never starts,
   // reruns or turns on anything. A run in progress is followed.
@@ -1062,6 +1165,7 @@ export class Engine {
       // GitHub won't restart this run many more times, or lost the last restart: carry on in a new run.
       const run = await this.dispatch(s, gh, wf.id, current.head_branch ?? (await gh.getRepo(s.fullName)).default_branch, now);
       if (!run) {
+        this.unconfirmed(s);
         s.run = undefined;
         return this.settle(s);
       }
