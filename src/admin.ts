@@ -165,6 +165,7 @@ const COLUMNS: { key: string; label: string; sql: string; first: "asc" | "desc" 
 
 interface ListRow extends RepoRow {
   account_login: string | null;
+  all_repos: number | null; // their installation covers all of the account's repositories
   enrolled_at: number | null;
   last_signin: number | null;
 }
@@ -230,7 +231,7 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
   const matched = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id WHERE ${whereSql}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
   const rows = (
     await env.DB.prepare(
-      `SELECT r.*, i.account_login,
+      `SELECT r.*, i.account_login, i.all_repos,
          (SELECT MAX(t) FROM (
             SELECT u.last_signin AS t FROM users u WHERE lower(u.login) = lower(i.account_login)
             UNION ALL SELECT ur.seen_at FROM user_repos ur WHERE ur.repo_id = r.repo_id)) AS last_signin
@@ -278,7 +279,7 @@ ${rows
   .map((r) => {
     const expires = r.last_upload_at ? r.last_upload_at + TESTFLIGHT_DAYS * DAY : null;
     return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.check_only ? ' <span class="muted">(check only)</span>' : ""}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
-<td>${esc(r.account_login ?? "")}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
+<td>${esc(r.account_login ?? "")}${r.all_repos ? ' <span class="muted">(all repos)</span>' : ""}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
 <td><span class="pill ${esc(r.status)}">${esc(statusLabel(r))}</span></td>
 <td class="t">${day(r.last_upload_at)}</td><td class="t">${day(expires)}</td><td>${esc(r.notify_email ?? "")}</td>
 <td class="t">${day(r.enrolled_at)}</td><td class="t">${day(r.last_signin)}</td></tr>`;
@@ -289,16 +290,18 @@ ${rows
   // Accounts that count toward People but have nothing protected, and what happened to each repo they gave Guardian.
   const unprotected = (
     await env.DB.prepare(
-      `SELECT i.installation_id, i.account_login, i.created_at, c.repo_id, c.full_name, c.state, c.reason, c.app
+      `SELECT i.installation_id, i.account_login, i.created_at, i.all_repos, c.repo_id, c.full_name, c.state, c.reason, c.app
        FROM installations i LEFT JOIN candidates c ON c.installation_id = i.installation_id AND c.state != 'removed'
        WHERE i.removed_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM repos r WHERE r.installation_id = i.installation_id AND r.status != 'removed')
        ORDER BY i.created_at DESC, c.full_name`,
-    ).all<{ installation_id: number; account_login: string; created_at: number; repo_id: number | null; full_name: string | null; state: string | null; reason: string | null; app: string | null }>()
+    ).all<{ installation_id: number; account_login: string; created_at: number; all_repos: number | null; repo_id: number | null; full_name: string | null; state: string | null; reason: string | null; app: string | null }>()
   ).results;
-  const byInstall = new Map<number, { login: string; at: number; repos: string[] }>();
+  const byInstall = new Map<number, { login: string; at: number; all: boolean; repos: string[] }>();
   for (const u of unprotected) {
-    const e = byInstall.get(u.installation_id) ?? { login: u.account_login, at: u.created_at, repos: [] };
+    const e = byInstall.get(u.installation_id) ?? { login: u.account_login, at: u.created_at, all: u.all_repos === 1, repos: [] };
+    byInstall.set(u.installation_id, e);
+    if (e.all) continue; // listed as one line below
     // A turned-down repo can still be approved, for example a variant that wasn't recognized at the time.
     const approveForm =
       u.state === "denied" && u.repo_id
@@ -310,7 +313,7 @@ ${rows
   }
   const unprotectedHtml = byInstall.size
     ? `<h2>Installed, nothing protected</h2><p class="muted">These accounts count toward People but have no protected repo.</p><div class="box"><table><tr><th>Account</th><th>Installed</th><th>Repos they gave Guardian</th></tr>${[...byInstall.values()]
-        .map((e) => `<tr><td><a href="https://github.com/${esc(e.login)}" target="_blank" rel="noopener">${esc(e.login)}</a></td><td class="t">${esc(fmt(e.at))}</td><td>${e.repos.length ? e.repos.join("<br>") : '<span class="muted">None. They installed Guardian without picking a repo.</span>'}</td></tr>`)
+        .map((e) => `<tr><td><a href="https://github.com/${esc(e.login)}" target="_blank" rel="noopener">${esc(e.login)}</a></td><td class="t">${esc(fmt(e.at))}</td><td>${e.all ? '<span class="muted">All repositories. Guardian is waiting for them to pick their app repos.</span>' : e.repos.length ? e.repos.join("<br>") : '<span class="muted">None. They installed Guardian without picking a repo.</span>'}</td></tr>`)
         .join("")}</table></div>`
     : "";
   const body = `${tiles}${pendingHtml}${waiting ? `<p class="muted">${waiting} newly added repo${waiting === 1 ? " is" : "s are"} still being looked at. They appear here within the hour.</p>` : ""}

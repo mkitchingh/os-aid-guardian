@@ -14,6 +14,9 @@ import { GitHubError, type Installation, type Repo, type RepoClient, type Workfl
 //   - any other fork, or a non-fork with only an app's build workflow, waits
 //     for the operator to approve or deny it,
 //   - anything else is ignored.
+// An installation that covers all of an account's repositories adds nothing
+// new until the person switches it to the repos they pick; repos it already
+// protects stay protected.
 // Until signup opens, recognized forks also wait for approval unless they are
 // on the allowlist. An hourly catch-up reads a few installations in turn, so a
 // missed webhook is caught within a day or so.
@@ -47,15 +50,18 @@ export const RECONCILE_PER_SWEEP = 2;
 
 // ---------- Installations ----------
 
-export async function upsertInstallation(db: D1Database, inst: { id: number; login: string; type?: string | null }, now: number) {
+// selection: GitHub's repository_selection, when the source gave it.
+export async function upsertInstallation(db: D1Database, inst: { id: number; login: string; type?: string | null; selection?: string | null }, now: number) {
+  const all = inst.selection === "all" ? 1 : inst.selection === "selected" ? 0 : null;
   await db
     .prepare(
-      `INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, removed_at)
-       VALUES (?1, ?2, ?3, ?4, ?4, NULL)
+      `INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, removed_at, all_repos)
+       VALUES (?1, ?2, ?3, ?4, ?4, NULL, ?5)
        ON CONFLICT (installation_id) DO UPDATE SET account_login = excluded.account_login,
-         account_type = COALESCE(excluded.account_type, installations.account_type), updated_at = excluded.updated_at, removed_at = NULL`,
+         account_type = COALESCE(excluded.account_type, installations.account_type), updated_at = excluded.updated_at, removed_at = NULL,
+         all_repos = COALESCE(excluded.all_repos, installations.all_repos)`,
     )
-    .bind(inst.id, inst.login, inst.type ?? null, now)
+    .bind(inst.id, inst.login, inst.type ?? null, now, all)
     .run();
 }
 
@@ -151,11 +157,16 @@ export function judgeWorkflows(repo: Repo, v: Verdict & { state: "pending" }, wf
 
 const READD_QUIET = 24 * 3600_000;
 
-// Look at up to `limit` new candidates.
+// Look at up to `limit` new candidates. Repos from an installation that covers
+// all of an account's repositories wait until the person picks their app repos
+// on GitHub, so Guardian never protects a fork they didn't choose.
 export async function processNew(d: EnrollDeps, limit: number): Promise<number> {
   const rows = (
     await d.db
-      .prepare("SELECT repo_id, full_name, installation_id FROM candidates WHERE state = 'new' ORDER BY created_at LIMIT ?1")
+      .prepare(
+        `SELECT c.repo_id, c.full_name, c.installation_id FROM candidates c LEFT JOIN installations i ON i.installation_id = c.installation_id
+         WHERE c.state = 'new' AND COALESCE(i.all_repos, 0) = 0 ORDER BY c.created_at LIMIT ?1`,
+      )
       .bind(limit)
       .all<{ repo_id: number; full_name: string; installation_id: number }>()
   ).results;
@@ -291,7 +302,8 @@ export async function deny(d: EnrollDeps, repoId: number): Promise<string> {
 
 interface WebhookPayload {
   action?: string;
-  installation?: { id: number; account?: { login: string; type?: string } };
+  installation?: { id: number; account?: { login: string; type?: string }; repository_selection?: string };
+  repository_selection?: string;
   repositories?: { id: number; full_name: string }[];
   repositories_added?: { id: number; full_name: string }[];
   repositories_removed?: { id: number; full_name: string }[];
@@ -306,10 +318,10 @@ export async function handleWebhook(d: EnrollDeps, event: string, body: WebhookP
       await removeInstallation(d, inst.id);
       return `installation ${body.action}`;
     }
-    if (inst.account) await upsertInstallation(d.db, { id: inst.id, login: inst.account.login, type: inst.account.type }, now);
+    if (inst.account) await upsertInstallation(d.db, { id: inst.id, login: inst.account.login, type: inst.account.type, selection: inst.repository_selection }, now);
     if (body.action === "created" || body.action === "unsuspend") await addCandidates(d.db, inst.id, body.repositories ?? [], now);
   } else if (event === "installation_repositories") {
-    if (inst.account) await upsertInstallation(d.db, { id: inst.id, login: inst.account.login, type: inst.account.type }, now);
+    if (inst.account) await upsertInstallation(d.db, { id: inst.id, login: inst.account.login, type: inst.account.type, selection: body.repository_selection ?? inst.repository_selection }, now);
     await addCandidates(d.db, inst.id, body.repositories_added ?? [], now);
     await removeCandidates(d, (body.repositories_removed ?? []).map((r) => r.id));
   } else {
@@ -334,7 +346,7 @@ export async function reconcile(d: EnrollDeps, cursor: { page: number; index: nu
   }
   for (const i of insts) {
     if (i.suspended_at) continue;
-    await upsertInstallation(d.db, { id: i.id, login: i.account.login, type: i.account.type }, now);
+    await upsertInstallation(d.db, { id: i.id, login: i.account.login, type: i.account.type, selection: i.repository_selection }, now);
   }
   for (let n = 0; n < RECONCILE_PER_SWEEP && index < insts.length; n++, index++) {
     const inst = insts[index]!;

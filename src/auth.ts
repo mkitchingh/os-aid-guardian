@@ -1,6 +1,6 @@
 import { normalizeEmail } from "./alerts";
 import type { Env } from "./guardian";
-import { cookie, readCookie, seal, sessionKey, SESSION_COOKIE, SESSION_HOURS, STATE_COOKIE, unseal, type Session } from "./session";
+import { cookie, readCookie, seal, sessionKey, SESSION_COOKIE, SESSION_HOURS, STATE_COOKIE, unseal, type AllReposInstall, type Session } from "./session";
 
 // "Sign in with GitHub" through the GitHub App. Guardian asks GitHub only who
 // the person is and which repos they can reach through the App, then forgets
@@ -39,12 +39,17 @@ export async function startSignIn(env: Env, url: URL): Promise<Response> {
   });
 }
 
-// Every repo id this person can see through Guardian's App installations.
-export async function accessibleRepoIds(token: string, fetcher: Fetcher = fetch): Promise<number[]> {
+// Every repo id this person can see through Guardian's App installations, and
+// the installations they gave all of their repositories.
+export async function accessibleRepoIds(token: string, fetcher: Fetcher = fetch): Promise<{ ids: number[]; allRepos: AllReposInstall[] }> {
   const ids: number[] = [];
   const insts = (await (await fetcher(`${GH_API}/user/installations?per_page=100`, { headers: ghHeaders(token) })).json()) as {
-    installations?: { id: number }[];
+    installations?: { id: number; repository_selection?: string; account?: { login: string; type?: string } }[];
   };
+  const allRepos = (insts.installations ?? [])
+    .filter((i) => i.repository_selection === "all" && i.account)
+    .slice(0, 5)
+    .map((i) => ({ installation_id: i.id, account_login: i.account!.login, account_type: i.account!.type ?? null }));
   for (const inst of (insts.installations ?? []).slice(0, 20)) {
     for (let page = 1; page <= 5; page++) {
       const res = await fetcher(`${GH_API}/user/installations/${inst.id}/repositories?per_page=100&page=${page}`, { headers: ghHeaders(token) });
@@ -55,7 +60,7 @@ export async function accessibleRepoIds(token: string, fetcher: Fetcher = fetch)
       if (repos.length < 100) break;
     }
   }
-  return [...new Set(ids)];
+  return { ids: [...new Set(ids)], allRepos };
 }
 
 export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fetcher = fetch): Promise<Response> {
@@ -88,7 +93,7 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
   if (!userRes.ok) return fail("github");
   // email is only the address they chose to show on their public GitHub profile.
   const user = (await userRes.json()) as { id: number; login: string; email?: string | null };
-  const reachable = await accessibleRepoIds(tok.access_token, fetcher);
+  const { ids: reachable, allRepos } = await accessibleRepoIds(tok.access_token, fetcher);
   // Keep only repos Guardian protects, so the cookie stays small.
   const enrolled = new Set(
     (await env.DB.prepare("SELECT repo_id FROM repos WHERE status != 'removed'").all<{ repo_id: number }>()).results.map((r) => r.repo_id),
@@ -140,7 +145,7 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
   }
 
   const email = user.email ? normalizeEmail(user.email) : null;
-  const session: Session = { uid: user.id, login: user.login, ...(email ? { email } : {}), repos, waiting, exp: Date.now() + SESSION_HOURS * 3600_000 };
+  const session: Session = { uid: user.id, login: user.login, ...(email ? { email } : {}), repos, waiting, ...(allRepos.length ? { allRepos } : {}), exp: Date.now() + SESSION_HOURS * 3600_000 };
   const key = await sessionKey(env.GITHUB_APP_PRIVATE_KEY);
   const headers = new Headers({ location: saved.w !== undefined ? `/apps?welcome=${saved.w}` : "/apps" });
   headers.append("set-cookie", cookie(SESSION_COOKIE, await seal(key, session), SESSION_HOURS * 3600));

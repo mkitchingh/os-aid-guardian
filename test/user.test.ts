@@ -53,14 +53,15 @@ describe("sign-in", () => {
   it("collects repo ids across installations and pages", async () => {
     const page = (n: number, start: number) => ({ repositories: Array.from({ length: n }, (_, i) => ({ id: start + i })) });
     const f = (async (url: string) => {
-      if (url.includes("/user/installations?")) return Response.json({ installations: [{ id: 1 }, { id: 2 }] });
+      if (url.includes("/user/installations?")) return Response.json({ installations: [{ id: 1, repository_selection: "selected", account: { login: "a", type: "User" } }, { id: 2, repository_selection: "all", account: { login: "a-org", type: "Organization" } }] });
       if (url.includes("/installations/1/") && url.endsWith("page=1")) return Response.json(page(100, 0));
       if (url.includes("/installations/1/") && url.endsWith("page=2")) return Response.json(page(3, 100));
       if (url.includes("/installations/2/")) return Response.json(page(2, 50)); // overlaps
       return new Response("", { status: 404 });
     }) as unknown as typeof fetch;
-    const ids = await accessibleRepoIds("t", f);
+    const { ids, allRepos } = await accessibleRepoIds("t", f);
     expect(ids).toHaveLength(103);
+    expect(allRepos).toEqual([{ installation_id: 2, account_login: "a-org", account_type: "Organization" }]); // for the first page they see
   });
 });
 

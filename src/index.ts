@@ -3,8 +3,8 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminActivity, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { alertsDefaultedPage, appsPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
-import { cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
+import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { overdueRepoIds, setMeta, summary } from "./store";
@@ -325,9 +325,40 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       ).results;
     }
     const waitIds = (session.waiting ?? []).slice(0, 50);
+    // Installed on all of an account's repositories: nothing new is protected
+    // until they pick their app repos, and the page says how. GitHub's answer
+    // at sign-in shows it on the first page; Guardian's own record covers a
+    // change made since, either way.
+    const seenIds = [...new Set([...ids, ...waitIds])];
+    const known = seenIds.length
+      ? (
+          await env.DB.prepare(
+            `SELECT DISTINCT i.installation_id, i.account_login, i.account_type FROM installations i JOIN candidates c ON c.installation_id = i.installation_id
+             WHERE i.all_repos = 1 AND i.removed_at IS NULL AND c.repo_id IN (${seenIds.map((_, i) => `?${i + 1}`).join(",")})`,
+          )
+            .bind(...seenIds)
+            .all<AllReposInstall>()
+        ).results
+      : [];
+    const atSignIn = session.allRepos ?? [];
+    const picked = atSignIn.length
+      ? new Set(
+          (
+            await env.DB.prepare(`SELECT installation_id FROM installations WHERE all_repos = 0 AND installation_id IN (${atSignIn.map((_, i) => `?${i + 1}`).join(",")})`)
+              .bind(...atSignIn.map((i) => i.installation_id))
+              .all<{ installation_id: number }>()
+          ).results.map((r) => r.installation_id),
+        )
+      : new Set<number>();
+    const allRepos = [...new Map([...atSignIn.filter((i) => !picked.has(i.installation_id)), ...known].map((i) => [i.installation_id, i])).values()].sort((x, y) =>
+      x.account_login.localeCompare(y.account_login),
+    );
     const reviewed = waitIds.length
       ? (
-          await env.DB.prepare(`SELECT full_name, state FROM candidates WHERE state IN ('new', 'pending', 'denied') AND repo_id IN (${waitIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY full_name`)
+          await env.DB.prepare(
+            `SELECT c.full_name, c.state FROM candidates c LEFT JOIN installations i ON i.installation_id = c.installation_id
+             WHERE c.state IN ('new', 'pending', 'denied') AND COALESCE(i.all_repos, 0) = 0 AND c.repo_id IN (${waitIds.map((_, i) => `?${i + 1}`).join(",")}) ORDER BY c.full_name`,
+          )
             .bind(...waitIds)
             .all<WaitingRow>()
         ).results
@@ -353,7 +384,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     }
     // Just installed and no address yet. If their GitHub profile shows a public
     // email, alerts go there by default: Cloudflare sends its confirmation link,
-    // and the page tells them so, with a way to turn it off or change it.
+    // and the page tells them so, with a way to change it.
     // Otherwise ask for one. Someone who only came to check is asked when they
     // turn on protection.
     if (cf && w !== null && rows.length && noAddress && !given && !checking) {
@@ -369,6 +400,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
       waiting,
       denied,
       prefill: session.email,
+      allRepos,
     });
     if (checking && rows.length) page.headers.append("set-cookie", cookie(CHECK_COOKIE, "", 0));
     return page;
@@ -458,8 +490,11 @@ const SIGNUP_COOKIE = "guardian_signup";
 // page after the GitHub install. Only repos that signed up this recently count.
 const CHECK_COOKIE = "guardian_check";
 
-async function check(env: Env, url: URL): Promise<Response> {
+async function check(req: Request, env: Env, url: URL): Promise<Response> {
   if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
+  if (req.method === "GET") return checkStartPage();
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(CHECK_COOKIE, String(Date.now()), 86400) } });
 }
 
@@ -504,7 +539,7 @@ export default {
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
     if (url.pathname === "/start") return start(req, env, url);
-    if (url.pathname === "/check") return check(env, url);
+    if (url.pathname === "/check") return check(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     const icon = iconResponse(url.pathname);

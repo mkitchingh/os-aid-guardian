@@ -1,3 +1,4 @@
+import type { AllReposInstall } from "./session";
 import { WORDS } from "./words";
 import { esc } from "./html";
 import { ICON_LINKS } from "./icons";
@@ -128,7 +129,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </section>
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose Only select repositories and pick your fork. Guardian only sees the repos you pick.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your app. Don't choose All repositories.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Every Sunday morning it checks your fork. If there's an update, it's the monthly build week, or your last build is getting old, it starts a build.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>
@@ -485,17 +486,38 @@ export interface AppsOptions {
   waiting?: WaitingRow[]; // repos still being looked at, or waiting for the operator
   denied?: WaitingRow[]; // repos the operator turned down
   prefill?: string; // public GitHub email to fill in when no alert address is set
+  allRepos?: AllReposInstall[]; // installed on all of an account's repositories
+}
+
+// Where the person changes which repos the App can see.
+function installSettings(i: AllReposInstall): string {
+  return i.account_type === "Organization"
+    ? `https://github.com/organizations/${encodeURIComponent(i.account_login)}/settings/installations/${i.installation_id}`
+    : `https://github.com/settings/installations/${i.installation_id}`;
+}
+
+// Installed on all repositories: nothing new is protected until they pick their apps.
+function allReposBlock(list: AllReposInstall[]): string {
+  return list
+    .map(
+      (i) => `<section class="alerts nomail" role="alert"><p style="margin:0"><strong>Guardian can't protect your app yet.</strong></p>
+<p style="margin:8px 0 0">You picked "All repositories" on GitHub${list.length > 1 ? ` for ${esc(i.account_login)}` : ""}. Guardian needs you to pick just your app.</p>
+<ol style="margin:8px 0 0;padding-left:22px"><li>Press the button below.</li><li>Choose "Only select repositories".</li><li>Pick your app (like Trio or LoopWorkspace).</li><li>Press Save.</li></ol>
+<p style="margin:12px 0 0"><a class="btn primary" href="${esc(installSettings(i))}">Fix this on GitHub</a></p></section>`,
+    )
+    .join("\n");
 }
 
 export function appsPage(login: string, rows: RepoRow[], notice: string | null, now = Date.now(), o: AppsOptions = {}): Response {
   const waiting = o.waiting ?? [];
   const denied = o.denied ?? [];
-  const settingUp = o.welcome !== undefined && o.welcome !== null && !rows.length && o.welcome < 6;
+  const allRepos = o.allRepos ?? [];
+  const settingUp = o.welcome !== undefined && o.welcome !== null && !rows.length && !allRepos.length && o.welcome < 6;
   const list = rows.length
     ? rows.map((r) => card(r, now)).join("\n")
     : settingUp
       ? `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">Setting up your apps</h2><p class="muted" style="margin:0">Guardian is looking at the repos you picked. This usually takes under a minute, and this page refreshes on its own.</p></div>`
-      : denied.length
+      : denied.length || allRepos.length
         ? ""
         : `<div class="card"><h2 style="margin:0 0 8px;font-size:20px">No apps yet</h2><p class="muted" style="margin:0">Guardian isn't protecting any repo you can reach yet. If you just installed it, give it a few minutes, then <a href="/auth/login">sign in again</a>.</p><p class="muted" style="margin:8px 0 0">If your fork is in an organization, make sure you installed Guardian on that organization, not your own account. You can <a href="${INSTALL_URL}">add it on GitHub</a>.</p></div>`;
   const waitingHtml = waiting.length
@@ -512,6 +534,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
   const body = `${refresh}<main class="wrap" style="padding-top:24px">
 <h1 style="margin:0 0 8px;font-size:34px">Your apps</h1>
 ${welcome}
+${allReposBlock(allRepos)}
 ${alertsBlock(rows, Boolean(o.selfService), o.prefill)}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}${deniedHtml}</div>
@@ -525,6 +548,26 @@ ${rows.length ? `<p class="muted" style="margin:40px 0 0;font-size:15px">Have a 
 
 const WHY_EMAIL = "Guardian emails you when a build fails, when your app is about to expire, or when it had to start a build for you. Without an email address, the first sign of trouble could be your app not opening.";
 
+// What to do on GitHub's install screen, shown right before it.
+function githubSteps(): string {
+  return `<p style="margin:16px 0 0"><strong>On the next screen (GitHub):</strong></p>
+<ol style="margin:6px 0 0;padding-left:22px"><li>Pick the account your app is in. If your app is at github.com/my-org/Trio, pick my-org.</li><li>Choose <strong>Only select repositories</strong>.</li><li>Pick your app (like Trio or LoopWorkspace).</li><li>Press Install.</li></ol>`;
+}
+
+// "Check why my build failed": the GitHub steps, then on to the install.
+export function checkStartPage(): Response {
+  const body = `<main class="wrap" style="padding-top:40px;max-width:640px">
+<h1 style="margin:0 0 12px;font-size:34px">Check why my build failed</h1>
+<p style="margin:0 0 20px">Guardian looks at your app's builds and tells you what's wrong. It doesn't change anything.</p>
+<section class="alerts">
+<form method="post" action="/check" data-busy="Continuing...">
+${githubSteps()}
+<button class="primary" style="margin-top:14px">Continue to GitHub</button></form>
+</section>
+</main>`;
+  return layout("Check my build · OS-AID Guardian", body, null);
+}
+
 // Before the GitHub install: where alerts should go.
 export function startPage(error: string | null = null): Response {
   const body = `<main class="wrap" style="padding-top:40px;max-width:640px">
@@ -532,10 +575,11 @@ export function startPage(error: string | null = null): Response {
 <p style="margin:0 0 20px">${WHY_EMAIL}</p>
 ${error ? `<p class="notice">${esc(error)}</p>` : ""}
 <section class="alerts">
-<form method="post" action="/start" data-busy="Continuing..." class="f">
-<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email">
-<button class="primary">Continue to GitHub</button></form>
-<p class="hint">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose Only select repositories and pick your fork. After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
+<form method="post" action="/start" data-busy="Continuing...">
+<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email" style="width:100%">
+${githubSteps()}
+<button class="primary" style="margin-top:14px">Continue to GitHub</button></form>
+<p class="hint">After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
 </section>
 </main>`;
   return layout("Set up · OS-AID Guardian", body, null);

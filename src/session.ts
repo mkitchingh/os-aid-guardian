@@ -2,12 +2,20 @@
 // GitHub App private key, so there is no extra secret to manage; rotating the
 // App key signs everyone out, which is the right outcome anyway.
 
+// An App installation that covers all of an account's repositories.
+export interface AllReposInstall {
+  installation_id: number;
+  account_login: string;
+  account_type: string | null;
+}
+
 export interface Session {
   uid: number; // GitHub user id
   login: string;
   email?: string; // the public email on their GitHub profile, if they show one
   repos: number[]; // repo ids this user can see through the App, checked at sign-in
   waiting?: number[]; // their repos still being looked at, waiting for approval, or turned down
+  allRepos?: AllReposInstall[]; // installations they gave all of their repositories, as GitHub said at sign-in
   exp: number; // epoch ms
 }
 
