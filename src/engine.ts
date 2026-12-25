@@ -56,6 +56,10 @@ const UPLOAD_MAX_CHECKS = 15;
 export const UPLOAD_RULES = 4;
 // A build queued or running longer than this is reported as stuck.
 export const STUCK_AFTER = 10 * HOUR;
+// A try that gets no Mac ends within about 15 minutes. Sometimes GitHub takes a
+// restart but never queues its jobs, and the run then sits "queued" for good.
+// Once a restart has shown no jobs for this long, Guardian starts a new run.
+export const LOST_AFTER = 30 * MINUTE;
 // How long Guardian waits for someone else's next attempt on a run they've
 // been restarting, once the last attempt has finished.
 export const OTHERS_GRACE = 30 * MINUTE;
@@ -539,6 +543,7 @@ export class Engine {
       case "running":
         // Until a Mac picks up the build job, the page says it's waiting for one.
         if (!tracked.mac) tracked.mac = run.status !== "queued" && gotMac(await gh.listJobs(s.fullName, tracked.id), app.buildJob);
+        if (await this.restartLost(s, gh, tracked, run, now)) return this.retry(s, app, gh);
         if (now - tracked.firstSeenAt > STUCK_AFTER) {
           this.attention(s, "stuck", "The build has been queued or running for over 10 hours.", tracked.url);
           s.run = undefined;
@@ -613,6 +618,23 @@ export class Engine {
         return this.settle(s);
       }
     }
+  }
+
+  // A try Guardian started or restarted that is still "queued" with no jobs
+  // long after it began: GitHub took the request but never queued the build.
+  // It would sit there until it counts as stuck, losing the night. Cancel it
+  // (best effort) and mark it, so the next try is a new run.
+  private async restartLost(s: RepoState, gh: Client, tracked: TrackedRun, run: Run, now: number): Promise<boolean> {
+    if (run.status !== "queued" || tracked.mac || tracked.othersRetry || tracked.stop) return false;
+    if (tracked.startedBy !== "guardian" && tracked.retries === 0) return false;
+    if (now - tracked.firstSeenAt < LOST_AFTER) return false;
+    if ((await gh.listJobs(s.fullName, tracked.id)).length > 0) return false;
+    await gh.cancelRun(s.fullName, tracked.id).catch(() => undefined);
+    tracked.lost = true;
+    tracked.retryAt = now;
+    s.phase = "retry_wait";
+    this.log("restart_lost", "GitHub took the last try but never queued the build, so Guardian cancelled it and is starting a new run.", tracked.url);
+    return true;
   }
 
   // The build never got a Mac. Depending on who asked for it and when, try
@@ -1017,7 +1039,7 @@ export class Engine {
     const current = await gh.getRun(s.fullName, tracked.id);
     const attempt = current.run_attempt ?? 1;
     const earlier = tracked.earlier ?? 0;
-    if (current.status !== "completed" || attempt > tracked.retries - earlier + 1) {
+    if (!tracked.lost && (current.status !== "completed" || attempt > tracked.retries - earlier + 1)) {
       tracked.retries = Math.max(tracked.retries, earlier + attempt - 1);
       tracked.retryAt = undefined;
       tracked.firstSeenAt = now;
@@ -1035,18 +1057,19 @@ export class Engine {
       this.log("enabled", "The build workflow was turned off on GitHub. Turned it back on before retrying.");
       tracked.reenabled = (tracked.reenabled ?? 0) + 1;
     }
-    if (attempt < RUN_ATTEMPT_LIMIT) await gh.rerunFailedJobs(s.fullName, tracked.id);
+    if (attempt < RUN_ATTEMPT_LIMIT && !tracked.lost) await gh.rerunFailedJobs(s.fullName, tracked.id);
     else {
-      // GitHub won't restart this run many more times: carry on in a new run.
+      // GitHub won't restart this run many more times, or lost the last restart: carry on in a new run.
       const run = await this.dispatch(s, gh, wf.id, current.head_branch ?? (await gh.getRepo(s.fullName)).default_branch, now);
       if (!run) {
         s.run = undefined;
         return this.settle(s);
       }
-      this.log("new_run", `GitHub limits how many times one run can be restarted, so Guardian started a new run of this build.`, run.html_url);
+      if (!tracked.lost) this.log("new_run", `GitHub limits how many times one run can be restarted, so Guardian started a new run of this build.`, run.html_url);
       tracked.id = run.id;
       tracked.url = run.html_url;
       tracked.earlier = tracked.retries + 1;
+      tracked.lost = undefined;
     }
     tracked.retries += 1;
     tracked.mac = false;

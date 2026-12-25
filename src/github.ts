@@ -338,4 +338,8 @@ export class RepoClient {
   rerunFailedJobs(full: string, runId: number): Promise<void> {
     return json(this.fetcher, this.token, "POST", `/repos/${full}/actions/runs/${runId}/rerun-failed-jobs`);
   }
+
+  cancelRun(full: string, runId: number): Promise<void> {
+    return json(this.fetcher, this.token, "POST", `/repos/${full}/actions/runs/${runId}/cancel`);
+  }
 }
