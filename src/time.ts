@@ -69,8 +69,8 @@ export const NIGHT_END_UTC = 13; // about 7 AM Central
 
 // Days when GitHub is likely quiet all day, so the overnight pace runs around
 // the clock: from the end of one night to the end of the last night, in UTC.
-// Christmas Eve and Christmas Day 2026.
-export const ALL_DAY_WINDOWS: [number, number][] = [[Date.parse("2026-12-24T13:00:00Z"), Date.parse("2026-12-26T13:00:00Z")]];
+// Christmas Eve 2026 through Sunday Dec 27, while GitHub is short on Macs.
+export const ALL_DAY_WINDOWS: [number, number][] = [[Date.parse("2026-12-24T13:00:00Z"), Date.parse("2026-12-28T13:00:00Z")]];
 
 export function inAllDayWindow(t: number): boolean {
   return Boolean(allDay(t));

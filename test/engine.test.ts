@@ -1737,11 +1737,13 @@ describe("not hammering GitHub", () => {
 });
 
 describe("a quiet holiday at GitHub", () => {
-  it("runs the overnight pace all day on Christmas Eve and Christmas Day, and ends Dec 26 at 7 AM Central", () => {
+  it("runs the overnight pace all day from Christmas Eve through Sunday Dec 27, and ends Dec 28 at 7 AM Central", () => {
     expect(inNight(utc("2026-12-24T18:00:00"))).toBe(true);
     expect(inNight(utc("2026-12-25T20:00:00"))).toBe(true);
-    expect(nightEnd(utc("2026-12-24T18:00:00"))).toBe(utc("2026-12-26T13:00:00"));
-    expect(inNight(utc("2026-12-26T18:00:00"))).toBe(false);
+    expect(inNight(utc("2026-12-26T18:00:00"))).toBe(true);
+    expect(inNight(utc("2026-12-27T20:00:00"))).toBe(true);
+    expect(nightEnd(utc("2026-12-24T18:00:00"))).toBe(utc("2026-12-28T13:00:00"));
+    expect(inNight(utc("2026-12-28T18:00:00"))).toBe(false);
     expect(inNight(utc("2026-12-23T18:00:00"))).toBe(false);
   });
 
@@ -1757,7 +1759,7 @@ describe("a quiet holiday at GitHub", () => {
     // Not for a failure someone has to fix, a paused repo, or outside the window.
     expect(holidayRetry(state("live", { phase: "attention", lastOutcome: "build_failed", nextAt: now }), now)).toBeNull();
     expect(holidayRetry(state("live", { ...b, paused: true }), now)).toBeNull();
-    expect(holidayRetry(state("live", { phase: "attention", lastOutcome: "runner_retries_exhausted", nextAt: now }), utc("2026-12-27T15:00:00"))).toBeNull();
+    expect(holidayRetry(state("live", { phase: "attention", lastOutcome: "runner_retries_exhausted", nextAt: now }), utc("2026-12-28T15:00:00"))).toBeNull();
   });
 });
 
@@ -1967,8 +1969,8 @@ describe("an app about to expire", () => {
     const s2 = await e2.wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 896, url: "https://gh/runs/896", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
     expect(s2.run?.retryAt).toBe(now + 10 * MINUTE);
     // In the day the ladder stays.
-    now = utc("2026-12-27T16:00:00");
-    gh.runs = [run({ id: 899, status: "completed", conclusion: "failure", created_at: "2026-12-27T15:40:00Z" })];
+    now = utc("2026-12-29T16:00:00");
+    gh.runs = [run({ id: 899, status: "completed", conclusion: "failure", created_at: "2026-12-29T15:40:00Z" })];
     failNoRunner();
     const s3 = await engine().wake(state("live", { lastUploadAt: now - 40 * DAY, phase: "following", nextAt: now, run: { id: 899, url: "https://gh/runs/899", startedBy: "guardian", retries: 0, firstSeenAt: now - 20 * MINUTE } }), "alarm");
     expect(s3.run?.retryAt).toBe(now + 30 * MINUTE);
