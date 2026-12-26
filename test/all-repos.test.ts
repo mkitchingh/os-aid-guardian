@@ -86,16 +86,19 @@ describe("the GitHub steps, right before the install", () => {
   });
 });
 
-describe("the Help page", () => {
+describe("the FAQ & Troubleshooting page", () => {
   it("answers the common questions and is linked from every page's footer and the home page", async () => {
     const env = { DB: makeD1() };
     const help = await (await worker.fetch(new Request("https://g.example/help"), env as never, {} as never)).text();
-    expect(help).toContain("<h1 style=\"margin:0 0 28px;font-size:36px\">Help</h1>");
+    expect(help).toContain("<h1 style=\"margin:0 0 28px;font-size:36px\">FAQ &amp; Troubleshooting</h1>");
+    expect(help).toContain("When does Guardian start a build?");
+    expect(help).toContain("What is holiday mode?");
     expect(help).toContain("Guardian can&#39;t protect your app yet.");
     expect(help).toContain("I fixed it, try again");
     const home = await (await worker.fetch(new Request("https://g.example/"), env as never, {} as never)).text();
-    expect(home).toContain('<a href="/help">Help and common questions</a>');
-    expect(home).toContain('<a href="/help">Help</a> · <a href="https://github.com/mkitchingh/os-aid-guardian">About</a>');
+    expect(home).toContain('<a href="/help">FAQ &amp; Troubleshooting</a></p></div>');
+    expect(home).toContain('<a href="/help" style="font-size:15px;font-weight:600;text-decoration:none;padding:10px 4px">FAQ &amp; Troubleshooting</a>'); // header, every page
+    expect(home).toContain('<a href="/help">FAQ &amp; Troubleshooting</a> · <a href="https://github.com/mkitchingh/os-aid-guardian">About</a>');
     expect(help).not.toContain("another build tool");
     expect(help).not.toContain("Common build errors"); // none seen yet
   });
