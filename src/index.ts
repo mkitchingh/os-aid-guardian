@@ -3,7 +3,7 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminActivity, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, helpPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
@@ -545,9 +545,9 @@ export default {
     const icon = iconResponse(url.pathname);
     if (icon) return icon;
     if (url.pathname === "/status") return status(env);
-    if (url.pathname === "/words") {
+    if (url.pathname === "/words" || url.pathname === "/help") {
       const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;
-      return wordsPage(session?.login ?? null);
+      return (url.pathname === "/help" ? helpPage : wordsPage)(session?.login ?? null);
     }
     if (url.pathname === "/") {
       const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;

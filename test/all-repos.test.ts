@@ -85,3 +85,16 @@ describe("the GitHub steps, right before the install", () => {
     expect(page.indexOf("On the next screen (GitHub):")).toBeLessThan(page.indexOf("Continue to GitHub</button>"));
   });
 });
+
+describe("the Help page", () => {
+  it("answers the common questions and is linked from every page's footer and the home page", async () => {
+    const env = { DB: makeD1() };
+    const help = await (await worker.fetch(new Request("https://g.example/help"), env as never, {} as never)).text();
+    expect(help).toContain("<h1 style=\"margin:0 0 28px;font-size:36px\">Help</h1>");
+    expect(help).toContain("Guardian can&#39;t protect your app yet.");
+    expect(help).toContain("I fixed it, try again");
+    const home = await (await worker.fetch(new Request("https://g.example/"), env as never, {} as never)).text();
+    expect(home).toContain('<a href="/help">Help and common questions</a>');
+    expect(home).toContain('<a href="/help">Help</a> · <a href="https://github.com/mkitchingh/os-aid-guardian">About</a>');
+  });
+});
