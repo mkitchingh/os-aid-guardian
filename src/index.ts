@@ -132,7 +132,7 @@ export async function requireEmail(env: Env, cf: CfConfig, now: number): Promise
 //     Every repo's date is worked out again; nothing is emailed.
 // refresh() has to stay inside the Workers Free limit of 50 outside requests
 // per call, which is why the upload recheck reads at most 12 runs' jobs.
-const SCHEDULE_VERSION = "19";
+const SCHEDULE_VERSION = "20"; // 20: the all-day window runs through Dec 27
 export const REFRESH_VERSION = [SCHEDULE_VERSION, RULES_VERSION, TOKEN_RULES, UPLOAD_RULES].join(".");
 
 export async function refreshSchedules(env: Env): Promise<void> {
