@@ -164,17 +164,24 @@ const HELP: { q: string; a: string }[] = [
   { q: "My app isn't on my page.", a: "<p>You probably picked a different account on GitHub. If your app is at github.com/my-org/Trio, Guardian has to be installed on my-org. Press <strong>Add it on GitHub</strong> at the bottom of your page and pick that account.</p>" },
   { q: "I need a build now.", a: "<p>On your app, press <strong>Build as soon as possible</strong>. Guardian keeps trying overnight until the build lands.</p>" },
   { q: "I got a LoopFollow email saying one step is left.", a: "<p>Guardian ran Add Identifiers for you. Now add the LoopFollow App Group to the identifiers the email names, on developer.apple.com, then run the build again.</p>" },
-  { q: "Can I use Guardian with another build tool?", a: "<p>It's safer to pick one. Two tools restarting the same build can end up with two builds waiting at once.</p>" },
   { q: "Does Guardian see my Apple keys or change my code?", a: "<p>No. It never sees your keys or your GitHub token, and never changes your code.</p>" },
   { q: "How do I stop using Guardian?", a: '<p><a href="https://github.com/settings/installations">Uninstall it on GitHub</a>. It loses access right away.</p>' },
   { q: "Still stuck?", a: '<p>Tag <a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a> in any OS-AID Facebook group, or tag <a href="https://discord.com/users/294478657194295298">@mk_3000_</a> in the app\'s Discord.</p>' },
 ];
 
-export function helpPage(signedIn: string | null): Response {
+// common: the build errors Guardian has seen most lately, most first.
+export function helpPage(signedIn: string | null, common: { cause: string; fix: string[] }[] = []): Response {
+  const item = (q: string, a: string) => `<h2 style="margin:0 0 6px;font-size:18px">${esc(q)}</h2><div style="margin:0 0 22px;color:#3C4450">${a}</div>`;
+  const errors = common.length
+    ? `<h2 style="margin:36px 0 8px;font-size:24px">Common build errors</h2>
+<p class="muted" style="margin:0 0 16px">The errors Guardian has seen most in the last few months, and how to fix them. Your Guardian page and email tell you which one you have.</p>
+<div class="card">${common.map((c) => item(c.cause, `<ol>${c.fix.map((x) => `<li>${linkify(esc(x))}</li>`).join("")}</ol>`)).join("\n")}</div>`
+    : "";
   const body = `<style>.help .card p{margin:0}.help .card ol{margin:0;padding-left:22px}</style>
 <main class="wrap help" style="padding-top:40px;max-width:760px">
 <h1 style="margin:0 0 28px;font-size:36px">Help</h1>
-<div class="card">${HELP.map((h) => `<h2 style="margin:0 0 6px;font-size:18px">${esc(h.q)}</h2><div style="margin:0 0 22px;color:#3C4450">${h.a}</div>`).join("\n")}</div>
+<div class="card">${HELP.map((h) => item(h.q, h.a)).join("\n")}</div>
+${errors}
 </main>`;
   return layout("Help · OS-AID Guardian", body, signedIn);
 }

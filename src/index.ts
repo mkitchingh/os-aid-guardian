@@ -12,8 +12,8 @@ import { cfConfig, DESTINATION_LIMIT, listDestinations, normalizeEmail, promoteV
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
-import { nextMorning } from "./time";
-import { RULES_VERSION } from "./failure";
+import { DAY, nextMorning } from "./time";
+import { knownCauses, RULES_VERSION } from "./failure";
 import { TOKEN_RULES, UPLOAD_RULES } from "./engine";
 
 export { RepoGuardian } from "./guardian";
@@ -511,6 +511,20 @@ async function start(req: Request, env: Env, url: URL): Promise<Response> {
   return new Response(null, { status: 303, headers: { location: INSTALL_URL, "set-cookie": cookie(SIGNUP_COOKIE, value, 86400) } });
 }
 
+// The build errors Guardian has explained most in the last 90 days, counted
+// once per repo, most first, for the Help page.
+async function commonErrors(db: D1Database, limit = 8): Promise<{ cause: string; fix: string[] }[]> {
+  const rows = (
+    await db.prepare("SELECT DISTINCT repo_id, detail FROM events WHERE kind = 'build_failed' AND at > ?1").bind(Date.now() - 90 * DAY).all<{ repo_id: number; detail: string }>()
+  ).results;
+  return knownCauses()
+    .map((c) => ({ ...c, repos: new Set(rows.filter((r) => r.detail.includes(c.cause)).map((r) => r.repo_id)).size }))
+    .filter((c) => c.repos > 0)
+    .sort((a, b) => b.repos - a.repos)
+    .slice(0, limit)
+    .map(({ cause, fix }) => ({ cause, fix }));
+}
+
 // Past its deadline for an alert address without one.
 async function needsEmail(env: Env, repoId: number): Promise<boolean> {
   return Boolean(
@@ -547,7 +561,7 @@ export default {
     if (url.pathname === "/status") return status(env);
     if (url.pathname === "/words" || url.pathname === "/help") {
       const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;
-      return (url.pathname === "/help" ? helpPage : wordsPage)(session?.login ?? null);
+      return url.pathname === "/help" ? helpPage(session?.login ?? null, await commonErrors(env.DB)) : wordsPage(session?.login ?? null);
     }
     if (url.pathname === "/") {
       const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;

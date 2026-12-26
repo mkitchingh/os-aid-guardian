@@ -96,5 +96,28 @@ describe("the Help page", () => {
     const home = await (await worker.fetch(new Request("https://g.example/"), env as never, {} as never)).text();
     expect(home).toContain('<a href="/help">Help and common questions</a>');
     expect(home).toContain('<a href="/help">Help</a> · <a href="https://github.com/mkitchingh/os-aid-guardian">About</a>');
+    expect(help).not.toContain("another build tool");
+    expect(help).not.toContain("Common build errors"); // none seen yet
+  });
+
+  it("lists the build errors Guardian has seen most lately, counted once per repo", async () => {
+    const db = makeD1();
+    const now = Date.now();
+    const add = (repo: number, cause: string, daysAgo = 1) =>
+      db.prepare("INSERT INTO events (repo_id, at, kind, detail) VALUES (?1, ?2, 'build_failed', ?3)").bind(repo, now - daysAgo * 86400_000, `The build failed at "Build". ${cause}`).run();
+    const pat = "GitHub wouldn't accept your GH_PAT token. It has most likely expired, or it was deleted or pasted wrong.";
+    const match = "The MATCH_PASSWORD secret is wrong.";
+    for (const r of [1, 2, 3]) await add(r, match);
+    await add(4, pat);
+    await add(4, pat); // the same repo again counts once
+    await add(5, "The build said something no rule knows.");
+    await add(6, pat, 120); // too long ago
+    const help = await (await worker.fetch(new Request("https://g.example/help"), { DB: db } as never, {} as never)).text();
+    expect(help).toContain("Common build errors");
+    const m = help.indexOf(match), p = help.indexOf("accept your GH_PAT token");
+    expect(m).toBeGreaterThan(0);
+    expect(p).toBeGreaterThan(m); // three repos before one
+    expect(help).toContain("Re-enter the MATCH_PASSWORD secret");
+    expect(help).not.toContain("no rule knows");
   });
 });
