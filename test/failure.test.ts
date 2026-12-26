@@ -20,6 +20,7 @@ describe("why a build failed", () => {
     // Validate Secrets, unsigned Apple agreement
     ["::error::\u2757\ufe0f Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account (review and accept any updated agreement), then wait a few minutes for changes to take effect and try again.", "License Agreement"],
     ["[!] A required agreement is missing or has expired. This request requires an in-effect agreement that has not been signed or has expired.", "License Agreement"],
+    ["Unable to process request - PLA Update available - You currently don't have access to this membership resource. To resolve this issue, your team's Account Holder, Jane Doe, must agree to the latest Program License Agreement.", "License Agreement"],
     // LoopFollow docs
     ["The Apple Watch app identifiers are not set up yet", "Apple Watch identifiers"],
     ["The LoopFollow Notification Service identifier is not set up yet", "Notification Service identifier"],
@@ -344,6 +345,24 @@ describe("a real Validate Fastlane Secrets log with an unsigned Apple agreement"
     t("##[error]\u2757\ufe0f Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account (review and accept any updated agreement), then wait a few minutes for changes to take effect and try again."),
     t("##[error]Process completed with exit code 2."),
   ].join("\n");
+
+  it("reads Apple's PLA wording at Certificates, under fastlane's release notes, and quotes the reason line", () => {
+    const pla = "Unable to process request - PLA Update available - You currently don't have access to this membership resource. To resolve this issue, your team's Account Holder, Jane Doe, must agree to the latest Program License Agreement.";
+    const lines = [
+      `[13:55:01]: ${pla}`,
+      "[13:55:01]: fastlane finished with errors",
+      "[!] The request could not be completed because:",
+      `\t${pla}`,
+      "#######################################################################",
+      "# fastlane 2.243.0 is available. You are on 2.237.0.",
+      ...Array.from({ length: 150 }, (_, i) => `* [core] Change ${i} (#30${i}) via Someone (@someone)`),
+      "Please update using `bundle update fastlane`",
+      "##[error]Process completed with exit code 1.",
+    ];
+    const f = explainFailure("Check certificates / Certificates", "Check Distribution certificate and launch Nuke certificates if needed", lines.join("\n"));
+    expect(f.cause).toMatch(/License Agreement/);
+    expect(f.excerpt).toContain("PLA Update available");
+  });
 
   it("says the agreement and nothing else: no secret blamed, no script line quoted", () => {
     for (const l of [log, errorsFirst(log)]) {
