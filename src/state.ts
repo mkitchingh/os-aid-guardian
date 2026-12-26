@@ -27,6 +27,7 @@ export interface TrackedRun {
   asked?: boolean; // a person started it: Check now, I fixed it, Build now, or the Run workflow button on GitHub
   mac?: boolean; // GitHub gave the current attempt's build job a Mac (false: not yet; unset: not looked yet)
   lost?: boolean; // GitHub took the last restart but never queued its jobs: the next try is a new run
+  unread?: true; // Guardian started it, but GitHub couldn't show it yet: a 404 soon after isn't a deletion
 }
 
 // A build Guardian started (or kept restarting) that just reached TestFlight.
@@ -105,6 +106,7 @@ export interface AddIds {
   forRun: string; // the failed build this is for (its URL)
   runId?: number; // the Add Identifiers run being followed
   url?: string;
+  unreadSince?: number; // Guardian started that run, but GitHub couldn't show it yet
   tries: number; // runs started or restarted
   nextAt: number; // when to look again, or restart
   waiting?: boolean; // the last try got no Mac: restart it at nextAt

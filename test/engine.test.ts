@@ -51,8 +51,14 @@ class FakeGitHub implements Client {
     return this.of(workflowId, [...this.runs, ...this.olderRuns]).filter((r) => r.status === "completed" && r.conclusion === "success");
   }
   olderRuns: Run[] = []; // runs too far back for listRuns to show
+  unreadable = new Map<number, number>(); // run id -> reads that still answer 404, as for a run GitHub just made
   async getRun(_f: string, id: number) {
     this.calls.push(`getRun ${id}`);
+    const lag = this.unreadable.get(id) ?? 0;
+    if (lag > 0) {
+      this.unreadable.set(id, lag - 1);
+      throw new GitHubError(404, `/repos/${_f}/actions/runs/${id}`, "Not Found");
+    }
     const r = this.runs.find((x) => x.id === id);
     if (!r) throw new GitHubError(404, `/repos/${_f}/actions/runs/${id}`, "nope");
     return r;
@@ -475,6 +481,42 @@ describe("safety", () => {
     expect(gh.mutations()).toEqual(["enable", "dispatch"]);
     expect(kinds(e)).toContain("dispatch_unconfirmed");
     expect(publicStatus(s)).toBe("attention");
+  });
+
+  it("tracks a new run GitHub can't read back yet, and never starts a second one", async () => {
+    now = utc("2027-01-10T08:43:00");
+    gh.unreadable.set(500, 2); // read back on the third try
+    const e = engine();
+    let s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]);
+    expect(s.run?.id).toBe(500);
+    expect(kinds(e)).not.toContain("error");
+
+    // Still unreadable after three tries: tracked anyway, looked at again shortly, never sent again.
+    gh.runs = [];
+    gh.workflow = { ...gh.workflow, state: "active" };
+    gh.unreadable.set(500, 5);
+    const e2 = engine();
+    s = await e2.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(s.run).toMatchObject({ id: 500, url: `https://github.com/${FULL}/actions/runs/500`, unread: true });
+    expect(s.phase).toBe("following");
+    now += 15 * MINUTE;
+    const e3 = engine();
+    s = await e3.wake(s, "alarm");
+    expect(s.run?.id).toBe(500);
+    expect(s.nextAt).toBe(now + 2 * MINUTE);
+    expect(kinds(e3)).not.toContain("error");
+    expect(gh.mutations().filter((m) => m === "dispatch")).toHaveLength(2); // one per scenario
+  });
+
+  it("starts a build someone asked for only once, even when GitHub can't read the new run back at first", async () => {
+    now = utc("2026-12-26T15:17:00");
+    gh.workflow = { ...gh.workflow, state: "active" };
+    gh.unreadable.set(500, 3);
+    let s = state("live", { lastUploadAt: now - 80 * DAY, nextAt: now, asap: { setAt: now - HOUR, nextAt: now, nights: 0, tries: 0, tonight: 0 } });
+    for (let i = 0; i < 3; i++) s = await engine().wake({ ...s, nextAt: Math.min(s.nextAt, now) }, "alarm");
+    expect(gh.mutations().filter((m) => m === "dispatch")).toHaveLength(1);
+    expect(s.run?.id).toBe(500);
   });
 
   it("finds the run when GitHub does not return its ID", async () => {
@@ -2394,6 +2436,19 @@ describe("Add Identifiers", () => {
     expect(gh.mutations().filter((m) => m.startsWith("rerun")).length).toBe(ADD_IDS_TRIES - 1);
   });
 
+  it("waits for an Add Identifiers run GitHub can't read back yet instead of calling it deleted", async () => {
+    let s = await failedBuild();
+    gh.unreadable.set(700, 4); // the three reads right after starting it, and the next look
+    s = await engine().wake(s, "alarm");
+    expect(s.addIds?.runId).toBe(700);
+    now += 5 * MINUTE;
+    const e = engine();
+    s = await e.wake(s, "alarm");
+    expect(kinds(e)).not.toContain("add_ids_failed");
+    expect(s.addIds?.result).toBeUndefined();
+    expect(s.addIds?.nextAt).toBe(now + 2 * MINUTE);
+  });
+
   it("says so when the action itself fails, or its run is deleted", async () => {
     let s = await failedBuild();
     s = await engine().wake(s, "alarm");
@@ -2408,7 +2463,7 @@ describe("Add Identifiers", () => {
     s = await failedBuild();
     s = await engine().wake(s, "alarm");
     gh.runs = gh.runs.filter((r) => r.id !== 700);
-    now += 5 * MINUTE;
+    now += 31 * MINUTE; // past the time a new run may be unreadable
     const e = engine();
     s = await e.wake(s, "alarm");
     expect(kinds(e)).toEqual(["add_ids_failed"]);

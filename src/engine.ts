@@ -51,6 +51,7 @@ export const TOKEN_RULES = 2;
 const ASAP_FOLLOW_EVERY = 5 * MINUTE;
 const PUSH_FOLLOW_EVERY = 2 * MINUTE;
 export const FOLLOW_EVERY = 15 * MINUTE;
+const NEW_RUN_LAG = 30 * MINUTE; // how long a new run may be missing from GitHub's API before it counts as deleted
 // How far back, and how many successful runs, Guardian reads to find the last build that reached TestFlight.
 const UPLOAD_LOOKBACK = 100 * DAY;
 const UPLOAD_MAX_CHECKS = 15;
@@ -526,7 +527,7 @@ export class Engine {
     // A build is starting, so Guardian's own extra try isn't needed any more.
     if (s.scheduled?.auto) s.scheduled = undefined;
     this.log("dispatched", `Started a build (${reason}).`, run.html_url);
-    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, mac: false, reason, reenabled, ...(manual ? { manual: true } : {}) };
+    s.run = { id: runId, url: run.html_url, startedBy: "guardian", retries: 0, firstSeenAt: now, mac: false, reason, reenabled, ...(manual ? { manual: true } : {}), ...(run.unread ? { unread: true as const } : {}) };
     s.phase = "following";
     s.lastOutcome = "building";
     s.nextAt = now + FOLLOW_EVERY;
@@ -534,10 +535,22 @@ export class Engine {
 
   // Starts a new run of the workflow and returns it, or null when no run shows
   // up. The caller never sends it again then, so there's never a duplicate.
-  private async dispatch(s: RepoState, gh: Client, workflowId: number, branch: string, now: number): Promise<Run | null> {
+  private async dispatch(s: RepoState, gh: Client, workflowId: number, branch: string, now: number): Promise<(Run & { unread?: true }) | null> {
     let runId = await gh.dispatch(s.fullName, workflowId, branch);
     if (runId === null) runId = await this.findDispatchedRun(s, gh, workflowId, branch, now);
-    return runId === null ? null : gh.getRun(s.fullName, runId);
+    if (runId === null) return null;
+    // GitHub's API can answer 404 for a run it made a moment ago. The run
+    // exists, so it's returned either way: an error here once let a build
+    // someone asked for be started three times.
+    for (let i = 0; i < 3; i++) {
+      try {
+        return await gh.getRun(s.fullName, runId);
+      } catch (e) {
+        if (!(e instanceof GitHubError && e.status === 404)) throw e;
+      }
+      await this.deps.sleep(3000);
+    }
+    return { id: runId, event: "workflow_dispatch", status: "queued", conclusion: null, head_branch: branch, created_at: new Date(now).toISOString(), html_url: `https://github.com/${s.fullName}/actions/runs/${runId}`, workflow_id: workflowId, unread: true };
   }
 
   private async findDispatchedRun(s: RepoState, gh: Client, workflowId: number, branch: string, since: number) {
@@ -553,7 +566,16 @@ export class Engine {
   private async follow(s: RepoState, app: AppConfig, gh: Client) {
     const now = this.deps.now();
     const tracked = s.run!;
-    const run = await gh.getRun(s.fullName, tracked.id);
+    // A run Guardian just started that GitHub couldn't show yet: look again shortly.
+    const run = await gh.getRun(s.fullName, tracked.id).catch((e) => {
+      if (e instanceof GitHubError && e.status === 404 && tracked.unread && now - tracked.firstSeenAt < NEW_RUN_LAG) return null;
+      throw e;
+    });
+    if (!run) {
+      s.nextAt = now + 2 * MINUTE;
+      return;
+    }
+    tracked.unread = undefined;
     const jobs = run.status === "completed" ? await gh.listJobs(s.fullName, tracked.id) : [];
     const verdict = classifyRun(run, jobs, app.buildJob);
     switch (verdict) {
@@ -914,13 +936,20 @@ export class Engine {
       if (!run) return finish("failed", page, "add_ids_failed", "Guardian asked GitHub to run the Add Identifiers action, but no run appeared.");
       a.tries += 1;
       follow(run);
+      a.unreadSince = run.unread ? now : undefined;
       return this.log("add_ids_started", "The build needs identifiers that the Add Identifiers action creates, so Guardian started it.", run.html_url);
     }
-    // Deleted on GitHub: there's nothing left to follow.
+    // Deleted on GitHub: there's nothing left to follow. A run Guardian started
+    // moments ago may just not be readable yet: look again shortly.
     const run = await gh.getRun(s.fullName, a.runId).catch((e) => {
-      if (e instanceof GitHubError && e.status === 404) return null;
+      if (e instanceof GitHubError && e.status === 404) return a.unreadSince && now - a.unreadSince < NEW_RUN_LAG ? undefined : null;
       throw e;
     });
+    if (run === undefined) {
+      a.nextAt = now + 2 * MINUTE;
+      return;
+    }
+    a.unreadSince = undefined;
     if (!run) return finish("failed", page, "add_ids_failed", "The Add Identifiers run Guardian was following was deleted on GitHub.");
     // Restarted already, by someone else when it isn't finished: then only follow it.
     if (a.waiting && run.status === "completed") {
@@ -1179,6 +1208,7 @@ export class Engine {
       tracked.url = run.html_url;
       tracked.earlier = tracked.retries + 1;
       tracked.lost = undefined;
+      tracked.unread = run.unread;
     }
     tracked.retries += 1;
     tracked.mac = false;
