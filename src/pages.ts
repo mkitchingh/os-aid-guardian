@@ -82,7 +82,7 @@ export function layout(title: string, body: string, signedIn: string | null): Re
 <title>${esc(title)}</title>${ICON_LINKS}<style>${CSS}</style></head><body>
 <div class="wrap"><header class="top"><a class="brand" href="/">${SHIELD}OS-AID Guardian</a>${right}</header></div>
 ${body}
-<footer class="bottom">A free community service. <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a><br>Questions? Tag <a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a> in any OS-AID Facebook group (Trio, Loop and others), or tag <a href="https://discord.com/users/294478657194295298">@mk_3000_</a> in the app's Discord.</footer>
+<footer class="bottom">A free community service. <a href="/help">Help</a> · <a href="https://github.com/mkitchingh/os-aid-guardian">About</a> · <a href="https://github.com/mkitchingh/os-aid-guardian/issues">Report a problem</a><br>Questions? Tag <a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a> in any OS-AID Facebook group (Trio, Loop and others), or tag <a href="https://discord.com/users/294478657194295298">@mk_3000_</a> in the app's Discord.</footer>
 ${LOCAL_TIMES}${STATS}</body></html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -135,7 +135,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </div></section>
 <section style="margin-top:56px;display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:20px">
   <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Guardian never</h2><ul style="margin:0;padding-left:20px;line-height:1.7;color:#3C4450"><li>changes your code, files or settings</li><li>sees your Apple keys or GitHub token</li><li>runs builds you didn't need</li></ul></div>
-  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop, LoopFollow or LoopCaregiver, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a></p></div>
+  <div class="card"><h2 style="margin:0 0 12px;font-size:20px">Works with</h2><p style="margin:0 0 8px;color:#3C4450">Your own fork of Trio, Loop, LoopFollow or LoopCaregiver, built with GitHub Actions (Browser Build).</p><p class="muted" style="margin:0;font-size:15px"><a href="https://github.com/mkitchingh/os-aid-guardian">How it works in detail</a> · <a href="/help">Help and common questions</a></p></div>
 </section>
 <section style="margin-top:56px"><div class="card"><h2 style="margin:0 0 12px;font-size:20px">Why I built this tool</h2><p style="margin:0;color:#3C4450;line-height:1.6">My daughter uses Trio. It is her second round with a DIY system, and I wanted her to own it this time. The one issue she couldn't really overcome was GitHub resources rarely being available. It got much worse when GitHub started aggressively disabling workflows for Trio (Loop too). I first built a one-off system to take care of this for her. It worked well. As I saw others in the community suffering the same issue, I wanted to give back.</p></div></section></main>`;
   return layout("OS-AID Guardian", body, opts.signedIn);
@@ -150,6 +150,40 @@ export function wordsPage(signedIn: string | null): Response {
 <div class="card">${WORDS.map((w) => `<h2 style="margin:0 0 6px;font-size:18px">${esc(w.term)}</h2><p style="margin:0 0 20px;color:#3C4450">${esc(w.means)}</p>`).join("")}</div>
 </main>`;
   return layout("What these words mean · OS-AID Guardian", body, signedIn);
+}
+
+// ---------- Help ----------
+
+// Each answer is a sentence or two, or a few steps. Plain HTML, written here.
+const HELP: { q: string; a: string }[] = [
+  { q: 'My page says "waiting for a Mac." Is something wrong?', a: "<p>No. GitHub is busy and hasn't given your build a Mac yet. Guardian keeps trying, mostly overnight US time when Macs are free. You don't need to do anything.</p>" },
+  { q: "My build failed. What do I do?", a: "<ol><li>Open your Guardian page or the email Guardian sent. It says why the build failed and how to fix it.</li><li>Fix it.</li><li>Press <strong>I fixed it, try again</strong>.</li></ol>" },
+  { q: "I didn't get an email from Guardian.", a: "<ol><li>Check your spam folder.</li><li>Make sure you clicked the link in Cloudflare's email. It confirms your address.</li><li>On your Guardian page, check the address. Press <strong>Use a different email</strong> to change it.</li></ol>" },
+  { q: 'My page says "Guardian can\'t protect your app yet."', a: "<p>You picked \"All repositories\" on GitHub. Press <strong>Fix this on GitHub</strong>, choose <strong>Only select repositories</strong>, pick your app, and press Save.</p>" },
+  { q: "My page says protection is paused.", a: "<p>If there's a <strong>Resume</strong> button, press it. If not, Guardian paused it because there's no alert email. Add one at the top of the page, and protection starts again right away.</p>" },
+  { q: "My app isn't on my page.", a: "<p>You probably picked a different account on GitHub. If your app is at github.com/my-org/Trio, Guardian has to be installed on my-org. Press <strong>Add it on GitHub</strong> at the bottom of your page and pick that account.</p>" },
+  { q: "I need a build now.", a: "<p>On your app, press <strong>Build as soon as possible</strong>. Guardian keeps trying overnight until the build lands.</p>" },
+  { q: "I got a LoopFollow email saying one step is left.", a: "<p>Guardian ran Add Identifiers for you. Now add the LoopFollow App Group to the identifiers the email names, on developer.apple.com, then run the build again.</p>" },
+  { q: "Does Guardian see my Apple keys or change my code?", a: "<p>No. It never sees your keys or your GitHub token, and never changes your code.</p>" },
+  { q: "How do I stop using Guardian?", a: '<p><a href="https://github.com/settings/installations">Uninstall it on GitHub</a>. It loses access right away.</p>' },
+  { q: "Still stuck?", a: '<p>Tag <a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a> in any OS-AID Facebook group, or tag <a href="https://discord.com/users/294478657194295298">@mk_3000_</a> in the app\'s Discord.</p>' },
+];
+
+// common: the build errors Guardian has seen most lately, most first.
+export function helpPage(signedIn: string | null, common: { cause: string; fix: string[] }[] = []): Response {
+  const item = (q: string, a: string) => `<h2 style="margin:0 0 6px;font-size:18px">${esc(q)}</h2><div style="margin:0 0 22px;color:#3C4450">${a}</div>`;
+  const errors = common.length
+    ? `<h2 style="margin:36px 0 8px;font-size:24px">Common build errors</h2>
+<p class="muted" style="margin:0 0 16px">The errors Guardian has seen most in the last few months, and how to fix them. Your Guardian page and email tell you which one you have.</p>
+<div class="card">${common.map((c) => item(c.cause, `<ol>${c.fix.map((x) => `<li>${linkify(esc(x))}</li>`).join("")}</ol>`)).join("\n")}</div>`
+    : "";
+  const body = `<style>.help .card p{margin:0}.help .card ol{margin:0;padding-left:22px}</style>
+<main class="wrap help" style="padding-top:40px;max-width:760px">
+<h1 style="margin:0 0 28px;font-size:36px">Help</h1>
+<div class="card">${HELP.map((h) => item(h.q, h.a)).join("\n")}</div>
+${errors}
+</main>`;
+  return layout("Help · OS-AID Guardian", body, signedIn);
 }
 
 // ---------- Your apps ----------

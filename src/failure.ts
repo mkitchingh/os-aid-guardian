@@ -36,6 +36,14 @@ interface Rule {
   addIds?: boolean; // the Add Identifiers action creates what's missing (Guardian runs it)
 }
 
+const GH_PAT_REFUSED = "GitHub wouldn't accept your GH_PAT token. It has most likely expired, or it was deleted or pasted wrong.";
+
+// Every build error Guardian can name, with its fix, for the Help page.
+export function knownCauses(): { cause: string; fix: string[] }[] {
+  const all = [...RULES.map((r) => ({ cause: r.cause, fix: r.fix })), { cause: GH_PAT_REFUSED, fix: GH_PAT_REPLACE }];
+  return [...new Map(all.map((c) => [c.cause, c])).values()];
+}
+
 export const ERRORS_PAGE = "https://loopkit.github.io/loopdocs/browser/bb-errors/";
 const REVOKE = "In your Apple Developer account, under Certificates, revoke the Distribution certificates. Leave Development certificates alone.";
 export const RUN_AGAIN = "Run the build action again.";
@@ -279,7 +287,7 @@ export function explainFailure(job: string, step: string | null, log: string | n
   const accessStep = [job, step].some((x) => /(^|\/ ?)(access|validate access token)$/i.test((x ?? "").trim()));
   const refused = lines.find((l) => /returned error: 401\b/.test(l));
   if (accessStep && refused) {
-    return { job, step, cause: "GitHub wouldn't accept your GH_PAT token. It has most likely expired, or it was deleted or pasted wrong.", fix: GH_PAT_REPLACE, excerpt: shorten(refused), secret: "GH_PAT" };
+    return { job, step, cause: GH_PAT_REFUSED, fix: GH_PAT_REPLACE, excerpt: shorten(refused), secret: "GH_PAT" };
   }
   // Nothing recognized: quote the last error line, which is usually the reason.
   let excerpt: string | null = null;
