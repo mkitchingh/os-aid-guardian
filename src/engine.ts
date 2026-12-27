@@ -323,8 +323,11 @@ export class Engine {
     const latest = await this.findLastUpload(s, app, gh, runs, wf.id);
     if (latest !== null && latest > (s.lastUploadAt ?? 0)) s.lastUploadAt = latest;
 
+    // A run that failed but was started before the latest build reached
+    // TestFlight has nothing left to do: don't follow it and restart it.
     const recent = recentRun(runs, branch, now);
-    if (recent && !(fixedRetry && recent.status === "completed")) {
+    const superseded = recent?.status === "completed" && recent.conclusion !== "success" && Date.parse(recent.created_at) < (s.lastUploadAt ?? 0);
+    if (recent && !superseded && !(fixedRetry && recent.status === "completed")) {
       this.log("found_recent_run", `A run started ${recent.event === "schedule" ? "by the fork's schedule" : "recently"} is being followed.`, recent.html_url);
       s.run = foundRun(recent, now);
       s.phase = "following";

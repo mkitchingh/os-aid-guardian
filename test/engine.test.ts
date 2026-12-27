@@ -1908,6 +1908,17 @@ describe("I fixed it, try again", () => {
     expect(s.run?.id).toBe(700);
   });
 
+  it("doesn't pick up a run started before the latest build reached TestFlight", async () => {
+    now = utc("2026-12-23T20:30:00");
+    failedRun(60); // the person's own run, which got no Mac
+    gh.ahead = 0;
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: now - 5 * MINUTE, nextAt: now }), "alarm");
+    expect(kinds(e)).not.toContain("found_recent_run");
+    expect(gh.mutations()).toEqual([]);
+    expect(s.run).toBeUndefined();
+  });
+
   it("leaves the weekly check as it was", async () => {
     now = utc("2026-12-23T20:30:00");
     failedRun(120);
