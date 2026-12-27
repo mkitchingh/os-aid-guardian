@@ -261,3 +261,30 @@ describe("the Resume button", () => {
     expect(calls).toEqual(["7 false"]);
   });
 });
+
+describe("the welcome email, end to end", () => {
+  const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+  const ORIGIN = "https://guardian.example";
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes out once when a new person gives an address Cloudflare has already confirmed", async () => {
+    const db = makeD1();
+    await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, enrolled_at) VALUES (7, 'v/Trio', 1, 'trio', 'protected', 'live', 0, ?1)").bind(Date.now() - DAY).run();
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ success: true, errors: [], result: [{ tag: "t1", email: "v@example.com", verified: "2026-12-26T00:00:00Z" }] })));
+    const mails: string[] = [];
+    const env = {
+      DB: db, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", CF_EMAIL_TOKEN: "t", CF_ACCOUNT_ID: "a",
+      EMAIL: { send: async (m: { to: string; subject: string }) => void mails.push(`${m.to}: ${m.subject}`) },
+      REPO_GUARDIAN: { idFromName: (n: string) => n, get: () => ({ catchUpEmail: async () => undefined }) },
+    };
+    const cookie = `${SESSION_COOKIE}=${await seal(await sessionKey(pem), { uid: 1, login: "v", repos: [7], exp: Date.now() + 3600_000 })}`;
+    const give = () => {
+      const body = new FormData();
+      body.set("email", "v@example.com");
+      return worker.fetch(new Request(`${ORIGIN}/apps/alerts`, { method: "POST", headers: { cookie, origin: ORIGIN }, body }), env as never, { waitUntil: () => undefined } as never);
+    };
+    await give();
+    await give(); // giving the same address again doesn't send it twice
+    expect(mails).toEqual(["v@example.com: You're set up with OS-AID Guardian"]);
+  });
+});

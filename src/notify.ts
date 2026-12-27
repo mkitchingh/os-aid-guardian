@@ -88,6 +88,9 @@ interface Copy {
   runUrl?: string;
   runLabel?: string; // link text for runUrl
   footer?: string;
+  todoLabel?: string; // heading over the numbered list, "What to do" by default
+  help?: boolean; // end with a line pointing to the FAQ page
+  list?: { heading: string; items: string[] }; // a short bulleted list after the opening paragraphs
   extra?: { heading: string; text: string; steps: string[] }; // a second, smaller issue after the main one
   also?: { cause: string; fix: string[] }[]; // other problems found in the same failed build
 }
@@ -367,8 +370,10 @@ function layout(c: Copy) {
     c.headline,
     "",
     c.what,
+    ...(c.list?.items.length ? ["", `${c.list.heading}:`, ...c.list.items.map((t) => `- ${t}`)] : []),
     ...(c.log ? ["", "From the build log:", c.log] : []),
-    ...(c.todo.length ? ["", "What to do:", ...c.todo.map((t, i) => `${i + 1}. ${t}`)] : []),
+    ...(c.todo.length ? ["", `${c.todoLabel ?? "What to do"}:`, ...c.todo.map((t, i) => `${i + 1}. ${t}`)] : []),
+    ...(c.help ? ["", `Questions? See ${SITE}/help`] : []),
     ...(c.runUrl ? ["", `${runLabel}: ${c.runUrl}`] : []),
     ...(c.also?.length ? ["", "Also found in this build:", ...c.also.flatMap((a) => [`- ${a.cause}`, ...a.fix.filter((t) => t !== RUN_AGAIN).map((t) => `  ${t}`)])] : []),
     ...(c.extra ? ["", `${c.extra.heading}:`, c.extra.text, ...c.extra.steps.map((t, i) => `${i + 1}. ${t}`)] : []),
@@ -384,9 +389,12 @@ function layout(c: Copy) {
 <div style="background:#ffffff;border:1px solid #DDE1E7;border-radius:12px;padding:32px">
 <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3">${esc(c.headline)}</h1>
 ${c.what.split("\n\n").map((p) => `<p style="margin:0 0 20px;font-size:16px;line-height:1.6;color:#3C4450">${esc(p)}</p>`).join("")}
+${c.list?.items.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">${esc(c.list.heading)}</p>
+<ul style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.list.items.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
 ${c.log ? `<p style="margin:0 0 6px;font-size:14px;font-weight:600;color:#3C4450">From the build log</p><pre style="margin:0 0 20px;padding:10px 12px;background:#F4F5F7;border-radius:8px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word;color:#14181F">${esc(c.log)}</pre>` : ""}
-${c.todo.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">What to do</p>
+${c.todo.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">${esc(c.todoLabel ?? "What to do")}</p>
 <ol style="margin:0 0 24px;padding-left:22px;font-size:16px;line-height:1.7;color:#3C4450">${c.todo.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>` : ""}
+${c.help ? `<p style="margin:0 0 20px;font-size:16px;line-height:1.6;color:#3C4450">Questions? See <a href="${SITE}/help" style="color:#1F5FBF">${SITE}/help</a></p>` : ""}
 ${c.runUrl ? `<p style="margin:0 0 20px;font-size:15px"><a href="${esc(c.runUrl)}" style="color:#1F5FBF">${esc(runLabel)}</a></p>` : ""}
 ${c.also?.length ? `<p style="margin:0 0 8px;font-size:16px;font-weight:600">Also found in this build</p>
 <ul style="margin:0 0 24px;padding-left:22px;font-size:15px;line-height:1.6;color:#3C4450">${c.also.map((a) => `<li style="margin-bottom:6px">${esc(a.cause)}${a.fix.filter((t) => t !== RUN_AGAIN).map((t) => `<br>${esc(t)}`).join("")}</li>`).join("")}</ul>` : ""}
@@ -415,6 +423,25 @@ export function noteEmail(subject: string, headline: string, message: string, st
     what: paras.join("\n\n"),
     todo: steps.split("\n").map((l) => l.replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean),
     footer: "This is a one-off message from OS-AID Guardian about your app.",
+  });
+}
+
+// Sent once to each new person, when their alert address is confirmed.
+// apps: what Guardian protects for them, like "Trio (my-org/Trio)".
+export function welcomeEmail(apps: string[] = []) {
+  return layout({
+    subject: "You're set up with OS-AID Guardian",
+    headline: "Guardian is protecting your app",
+    what: "Thanks for signing up. Guardian keeps restarting your build until GitHub gives it a Mac, so you don't have to.",
+    list: { heading: apps.length === 1 ? "Your app" : "Your apps", items: apps },
+    todoLabel: "What to expect",
+    todo: [
+      "Every Sunday morning Guardian checks your app and starts a build when one is due.",
+      "You only get an email when something needs you, when a build lands in TestFlight, or when your app is close to expiring.",
+      "If a build fails, the email tells you why and how to fix it.",
+    ],
+    help: true,
+    footer: "You get this once, when your alert address is confirmed.",
   });
 }
 

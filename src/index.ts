@@ -12,6 +12,7 @@ import { cfConfig, DESTINATION_LIMIT, listDestinations, normalizeEmail, promoteV
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
+import { sendWelcome } from "./welcome";
 import { DAY, nextMorning } from "./time";
 import { knownCauses, RULES_VERSION } from "./failure";
 import { TOKEN_RULES, UPLOAD_RULES } from "./engine";
@@ -540,10 +541,11 @@ async function setAddress(env: Env, cf: CfConfig, repoIds: number[], raw: string
   return r;
 }
 
-// Resumes repos paused for want of an address, and sends any alert that was
-// held back, once these repos have one.
+// Resumes repos paused for want of an address, sends any alert that was
+// held back, and welcomes a new person, once these repos have one.
 const catchUp = (env: Env) => async (ids: number[]) => {
   for (const id of ids) await guardian(env, id).catchUpEmail().catch(() => undefined);
+  await sendWelcome(env.DB, env.EMAIL, ids).catch((e) => console.log(JSON.stringify({ msg: "welcome email failed", error: String(e) })));
 };
 
 export default {
