@@ -192,15 +192,10 @@ describe("report", () => {
       (1, ${at("2026-12-20T17:00:00Z")}, 'dispatched', 'Started a build (monthly_overdue).'),
       (2, ${at("2026-12-21T16:00:00Z")}, 'dispatched', 'Started a build (another try, because the app expires soon).'),
       (1, ${at("2026-12-20T18:00:00Z")}, 'built', 'Build and TestFlight upload succeeded.'),
-      (1, ${at("2026-12-20T16:30:00Z")}, 'rerun', 'Started attempt 2.'),
       (1, ${at("2026-12-20T15:30:00Z")}, 'asap', 'You asked Guardian to build as soon as possible.'),
       (3, ${at("2026-12-10T16:00:00Z")}, 'dispatched', 'Started a build (upstream_updates).'),
       (3, ${at("2026-12-22T04:59:00Z")}, 'built', 'Build and TestFlight upload succeeded.'),
       (3, ${at("2026-12-22T05:00:00Z")}, 'built', 'Build and TestFlight upload succeeded.')`);
-    db.raw.exec(`INSERT INTO sent_emails (repo_id, at, to_addr, kind, subject, text, error) VALUES
-      (1, ${at("2026-12-20T16:00:00Z")}, 'a@example.com', 'welcome', 'x', 'y', NULL),
-      (1, ${at("2026-12-20T16:00:00Z")}, 'a@example.com', 'build_failed', 'x', 'y', 'refused'),
-      (NULL, ${at("2026-12-20T16:00:00Z")}, 'me@example.com', 'operator', 'x', 'y', NULL)`);
     const env = { DB: db } as unknown as Env;
     const tileOf = (html: string, label: string) => html.match(new RegExp(`<div class="rv">([\\d,]+)</div><div class="rk">${label}</div>`))?.[1];
 
@@ -211,8 +206,8 @@ describe("report", () => {
     expect(tileOf(html, "Builds that reached TestFlight")).toBe("2");
     expect(tileOf(html, "Builds Guardian started for people")).toBe("3");
     expect(tileOf(html, "Build ASAP requests")).toBe("1");
-    expect(tileOf(html, "Automatic retries when GitHub had no Mac")).toBe("1");
-    expect(tileOf(html, "Emails sent to users")).toBe("1");
+    expect(html).not.toContain("retries");
+    expect(html).not.toContain("Emails");
     expect(html).toContain("<span>Someone pressed Build ASAP</span><b>1</b>");
     expect(html).toContain("<span>Monthly build was due</span><b>1</b>");
     expect(html).toContain("<span>App was about to expire</span><b>1</b>");

@@ -827,7 +827,7 @@ export async function adminReport(env: Env, email: string, url: URL): Promise<Re
 
   const kinds = Object.fromEntries(
     (
-      await env.DB.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE kind IN ('built', 'dispatched', 'asap', 'rerun') AND at >= ?1 AND at < ?2 GROUP BY kind")
+      await env.DB.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE kind IN ('built', 'dispatched', 'asap') AND at >= ?1 AND at < ?2 GROUP BY kind")
         .bind(from, to)
         .all<{ kind: string; n: number }>()
     ).results.map((r) => [r.kind, r.n]),
@@ -848,9 +848,6 @@ export async function adminReport(env: Env, email: string, url: URL): Promise<Re
       .all<{ app: string; n: number }>()
   ).results;
   const apps = byApp.reduce((a, r) => a + r.n, 0);
-  const emails = (
-    await env.DB.prepare("SELECT COUNT(*) AS n FROM sent_emails WHERE at >= ?1 AND at < ?2 AND error IS NULL AND kind NOT IN ('operator', 'test')").bind(from, to).first<{ n: number }>()
-  )?.n ?? 0;
   const status = (
     await env.DB.prepare(
       "SELECT status AS s, COUNT(*) AS n FROM repos WHERE status != 'removed' GROUP BY status",
@@ -880,7 +877,6 @@ export async function adminReport(env: Env, email: string, url: URL): Promise<Re
 .rt{background:#fff;border:1px solid #E2E6EC;border-radius:12px;padding:18px 18px 16px 22px;position:relative;overflow:hidden}
 .rt::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--a)}
 .rv{font:400 40px/1.05 Georgia,"Times New Roman",serif;font-variant-numeric:tabular-nums}.rk{color:#4A5361;margin-top:6px}
-.rg.small .rv{font-size:30px}
 .rcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:16px 0;align-items:start}
 .rc{background:#fff;border:1px solid #E2E6EC;border-radius:12px;padding:18px}.rc h3{font-size:16px;margin:0 0 12px}.rn{margin:-8px 0 12px;font-size:13px}
 .rr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin-bottom:10px}.rr b{font-variant-numeric:tabular-nums}
@@ -891,8 +887,7 @@ export async function adminReport(env: Env, email: string, url: URL): Promise<Re
 <form class="rp-form" method="get" action="/admin/report"><label>From <input type="date" name="from" value="${esc(from ? ymdEastern(from) : "")}"></label>
 <label>To <input type="date" name="to" value="${esc(ymdEastern(to - 1))}"></label><button>Show</button></form>
 <p class="muted">${esc(shown)}. Dates are Eastern time.</p>
-<div class="rg">${tile("People who joined", people, "#1F9D74")}${tile("Apps protected", apps, "#1F9D74")}${tile("Builds that reached TestFlight", kinds.built ?? 0, "#1F9D74")}${tile("Builds Guardian started for people", kinds.dispatched ?? 0, "#1F9D74")}</div>
-<div class="rg small">${tile("Build ASAP requests", kinds.asap ?? 0, "#D9822B")}${tile("Automatic retries when GitHub had no Mac", kinds.rerun ?? 0, "#D9822B")}${tile("Emails sent to users", emails, "#D9822B")}</div>
+<div class="rg">${tile("People who joined", people, "#1F9D74")}${tile("Apps protected", apps, "#1F9D74")}${tile("Builds that reached TestFlight", kinds.built ?? 0, "#1F9D74")}${tile("Builds Guardian started for people", kinds.dispatched ?? 0, "#1F9D74")}${tile("Build ASAP requests", kinds.asap ?? 0, "#D9822B")}</div>
 <div class="rcs">
 ${bars("Apps protected, by app", byApp.map((r) => [appName(r.app), r.n] as [string, number]), (i) => palette[i % palette.length]!)}
 ${bars("Why Guardian started each build", [...reasons], () => palette[0]!)}
@@ -907,7 +902,6 @@ ${bars(
   (i) => ["#1F9D74", "#D9822B", "#9AA3AF", "#9AA3AF"][i] ?? "#9AA3AF",
   "Right now, whatever the dates.",
 )}
-</div>
-<p class="muted">Emails are kept for ${KEEP_SENT_DAYS} days, so older periods count fewer of them.</p>`;
+</div>`;
   return shell(`Report · OS-AID Guardian admin`, email, null, body);
 }
