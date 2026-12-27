@@ -292,6 +292,12 @@ export class RepoClient {
     return res.ahead_by;
   }
 
+  // Number of commits on the branch that came after sha.
+  async commitsSince(full: string, sha: string, branch: string): Promise<number> {
+    const res = await this.get<{ ahead_by: number }>(`/repos/${full}/compare/${encodeURIComponent(sha)}...${encodeURIComponent(branch)}`);
+    return res.ahead_by;
+  }
+
   // The workflow file as it is on the branch. Forks of public repos are public,
   // so this reads the public copy and needs no extra permission. Null if it
   // could not be read.

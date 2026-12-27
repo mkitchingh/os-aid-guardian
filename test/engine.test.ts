@@ -75,6 +75,11 @@ class FakeGitHub implements Client {
     this.calls.push("compare");
     return this.ahead;
   }
+  newerCommits = 0; // commits on the branch after a run's commit
+  async commitsSince() {
+    this.calls.push("commitsSince");
+    return this.newerCommits;
+  }
   source: string | null = "on:\n  workflow_dispatch:\n  schedule:\n    - cron: \"43 6 * * 0\"\n";
   async workflowSource() {
     return this.source;
@@ -2214,6 +2219,43 @@ describe("back-to-back tries", () => {
     s = await e.wake(s, "alarm");
     expect(kinds(e)).toContain("built");
     expect(s.push).toBeUndefined();
+  });
+
+  it("starts a new build instead of a restart when the fork has newer code than the run", async () => {
+    now = utc("2026-12-27T20:00:00");
+    const failed = { status: "completed", conclusion: "failure", head_branch: "main", head_sha: "old1", html_url: "https://gh/runs/400" } as const;
+    const waiting = () =>
+      state("live", { lastUploadAt: utc("2026-11-13T20:00:00"), phase: "retry_wait", nextAt: now, run: { id: 400, url: "https://gh/runs/400", startedBy: "guardian", retries: 2, firstSeenAt: now - HOUR, retryAt: now } });
+    gh.runs = [run({ id: 400, ...failed, run_attempt: 3 })];
+    gh.jobs.set(400, [job({ conclusion: "failure", runner_name: null, steps: [] })]);
+    gh.dispatchReturns = 600;
+
+    // Same code as the run: restarted as before.
+    let e = engine();
+    let s = await e.wake(waiting(), "alarm");
+    expect(gh.mutations().filter((m) => m !== "enable")).toEqual(["rerun 400"]);
+    expect(gh.calls).toContain("commitsSince");
+
+    // The run's first job synced the fork to a new version: a new build, with the tries still counted.
+    gh.calls = [];
+    gh.runs = [run({ id: 400, ...failed, run_attempt: 3 })];
+    gh.newerCommits = 4;
+    e = engine();
+    s = await e.wake(waiting(), "alarm");
+    expect(gh.mutations().filter((m) => m !== "enable")).toEqual(["dispatch"]);
+    expect(e.events.find((x) => x.kind === "new_run")!.detail).toBe("Your fork has newer code than this build, so Guardian started a new build with it instead of repeating the old one.");
+    expect(e.events.find((x) => x.kind === "rerun")!.detail).toContain("Started attempt 4");
+    expect(s.run).toMatchObject({ id: 600, earlier: 3, retries: 3 });
+
+    // Can't tell: restarted, as before.
+    gh.calls = [];
+    gh.runs = [run({ id: 400, ...failed, run_attempt: 3 })];
+    gh.commitsSince = async () => {
+      throw new GitHubError(500, "compare", "down");
+    };
+    e = engine();
+    s = await e.wake(waiting(), "alarm");
+    expect(gh.mutations().filter((m) => m !== "enable")).toEqual(["rerun 400"]);
   });
 
   it("moves the build to a new run before GitHub's limit of 50 restarts, and keeps counting tries", async () => {

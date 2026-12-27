@@ -138,6 +138,7 @@ export interface Client {
   listJobs(full: string, runId: number): Promise<Job[]>;
   getVariable(full: string, name: string): Promise<string | null>;
   upstreamAhead(full: string, branch: string, upstreamOwner: string): Promise<number>;
+  commitsSince?(full: string, sha: string, branch: string): Promise<number>; // commits on the branch after sha
   enableWorkflow(full: string, workflowId: number): Promise<void>;
   workflowSource(full: string, branch: string, path: string): Promise<string | null>;
   dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
