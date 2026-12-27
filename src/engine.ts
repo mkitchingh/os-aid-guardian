@@ -1197,7 +1197,11 @@ export class Engine {
       this.log("enabled", "The build workflow was turned off on GitHub. Turned it back on before retrying.");
       tracked.reenabled = (tracked.reenabled ?? 0) + 1;
     }
-    if (attempt < RUN_ATTEMPT_LIMIT && !tracked.lost) await gh.rerunFailedJobs(s.fullName, tracked.id);
+    // A restart repeats the run exactly as it began. If the fork has newer
+    // code since (say a new version with fewer Macs per build), start a new
+    // run so the retry uses it.
+    const updated = attempt < RUN_ATTEMPT_LIMIT && !tracked.lost && (await this.forkMovedOn(s, gh, current));
+    if (attempt < RUN_ATTEMPT_LIMIT && !tracked.lost && !updated) await gh.rerunFailedJobs(s.fullName, tracked.id);
     else {
       // GitHub won't restart this run many more times, or lost the last restart: carry on in a new run.
       const run = await this.dispatch(s, gh, wf.id, current.head_branch ?? (await gh.getRepo(s.fullName)).default_branch, now);
@@ -1206,7 +1210,8 @@ export class Engine {
         s.run = undefined;
         return this.settle(s);
       }
-      if (!tracked.lost) this.log("new_run", `GitHub limits how many times one run can be restarted, so Guardian started a new run of this build.`, run.html_url);
+      if (updated) this.log("new_run", "Your fork has newer code than this build, so Guardian started a new build with it instead of repeating the old one.", run.html_url);
+      else if (!tracked.lost) this.log("new_run", `GitHub limits how many times one run can be restarted, so Guardian started a new run of this build.`, run.html_url);
       tracked.id = run.id;
       tracked.url = run.html_url;
       tracked.earlier = tracked.retries + 1;
@@ -1229,6 +1234,16 @@ export class Engine {
     // Overnight there's no fixed number of tries, and a night can go past the ladder.
     if (nightRush(s, tracked, now) || pushing(s, now) || tracked.retries + 1 > total + 1) this.log("rerun", `Started attempt ${tracked.retries + 1}.`, tracked.url);
     else this.log("rerun", `Started attempt ${tracked.retries + 1} of ${total + 1}.`, tracked.url);
+  }
+
+  // Whether the run's branch has commits the run didn't build. Unknown counts as no.
+  private async forkMovedOn(s: RepoState, gh: Client, run: Run): Promise<boolean> {
+    if (!gh.commitsSince || !run.head_sha || !run.head_branch) return false;
+    try {
+      return (await gh.commitsSince(s.fullName, run.head_sha, run.head_branch)) > 0;
+    } catch {
+      return false;
+    }
   }
 
   // A build that never got a Mac, for learning which hours have Macs free (see
