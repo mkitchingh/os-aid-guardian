@@ -130,7 +130,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </section>
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your app. Don't choose All repositories.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your apps. You can pick more than one. Don't choose All repositories.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Every Sunday morning it checks your fork. If there's an update, it's the monthly build week, or your last build is getting old, it starts a build.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>
@@ -163,7 +163,8 @@ const HELP: { q: string; a: string }[] = [
   { q: "What is holiday mode?", a: "<p>On days GitHub is usually quiet, like major holidays, Guardian turns on holiday mode. It tries builds all day instead of only overnight, so builds can land sooner. It turns off on its own afterward.</p>" },
   { q: "My build failed. What do I do?", a: "<ol><li>Open your Guardian page or the email Guardian sent. It says why the build failed and how to fix it.</li><li>Fix it.</li><li>Press <strong>I fixed it, try again</strong>.</li></ol>" },
   { q: "I didn't get an email from Guardian.", a: "<ol><li>Check your spam folder.</li><li>Make sure you clicked the link in Cloudflare's email. It confirms your address.</li><li>On your Guardian page, check the address. Press <strong>Use a different email</strong> to change it.</li></ol>" },
-  { q: 'My page says "Guardian can\'t protect your app yet."', a: "<p>You picked \"All repositories\" on GitHub. Press <strong>Fix this on GitHub</strong>, choose <strong>Only select repositories</strong>, pick your app, and press Save.</p>" },
+  { q: 'My page says "Guardian can\'t protect your app yet."', a: "<p>You picked \"All repositories\" on GitHub. Press <strong>Fix this on GitHub</strong>, choose <strong>Only select repositories</strong>, pick your apps, and press Save.</p>" },
+  { q: "Can Guardian protect more than one app?", a: "<p>Yes. On GitHub, pick every app you want protected, like Trio, LoopWorkspace and LoopFollow.</p><p>To add one later:</p><ol><li>Press <strong>Add it on GitHub</strong> at the bottom of your page.</li><li>Pick the account your app is in.</li><li>Add the app and press Save.</li></ol>" },
   { q: "My page says protection is paused.", a: "<p>If there's a <strong>Resume</strong> button, press it. If not, Guardian paused it because there's no alert email. Add one at the top of the page, and protection starts again right away.</p>" },
   { q: "My app isn't on my page.", a: "<p>You probably picked a different account on GitHub. If your app is at github.com/my-org/Trio, Guardian has to be installed on my-org. Press <strong>Add it on GitHub</strong> at the bottom of your page and pick that account.</p>" },
   { q: "I got a LoopFollow email saying one step is left.", a: "<p>Guardian ran Add Identifiers for you. Now add the LoopFollow App Group to the identifiers the email names, on developer.apple.com, then run the build again.</p>" },
@@ -538,8 +539,8 @@ function allReposBlock(list: AllReposInstall[]): string {
   return list
     .map(
       (i) => `<section class="alerts nomail" role="alert"><p style="margin:0"><strong>Guardian can't protect your app yet.</strong></p>
-<p style="margin:8px 0 0">You picked "All repositories" on GitHub${list.length > 1 ? ` for ${esc(i.account_login)}` : ""}. Guardian needs you to pick just your app.</p>
-<ol style="margin:8px 0 0;padding-left:22px"><li>Press the button below.</li><li>Choose "Only select repositories".</li><li>Pick your app (like Trio or LoopWorkspace).</li><li>Press Save.</li></ol>
+<p style="margin:8px 0 0">You picked "All repositories" on GitHub${list.length > 1 ? ` for ${esc(i.account_login)}` : ""}. Guardian needs you to pick just your apps.</p>
+<ol style="margin:8px 0 0;padding-left:22px"><li>Press the button below.</li><li>Choose "Only select repositories".</li><li>Pick every app you want protected, like Trio, LoopWorkspace or LoopFollow. You can pick more than one.</li><li>Press Save.</li></ol>
 <p style="margin:12px 0 0"><a class="btn primary" href="${esc(installSettings(i))}">Fix this on GitHub</a></p></section>`,
     )
     .join("\n");
@@ -575,7 +576,7 @@ ${allReposBlock(allRepos)}
 ${alertsBlock(rows, Boolean(o.selfService), o.prefill)}
 ${notice ? `<p class="notice">${esc(notice)}</p>` : ""}
 <div style="display:flex;flex-direction:column;gap:20px">${list}${waitingHtml}${deniedHtml}</div>
-${rows.length ? `<p class="muted" style="margin:40px 0 0;font-size:15px">Have a fork in another account or organization? <a href="${INSTALL_URL}">Add it on GitHub</a>.</p>` : ""}
+${rows.length ? `<p class="muted" style="margin:40px 0 0;font-size:15px">Want Guardian to protect another app? <a href="${INSTALL_URL}">Add it on GitHub</a>.</p>` : ""}
 <p class="muted" style="margin:${rows.length ? 12 : 40}px 0 0;font-size:15px">To stop using Guardian, <a href="https://github.com/settings/installations">uninstall it on GitHub</a>. It loses access immediately.</p>
 </main>`;
   return layout("Your apps · OS-AID Guardian", body, login);
@@ -588,7 +589,7 @@ const WHY_EMAIL = "Guardian emails you when a build fails, when your app is abou
 // What to do on GitHub's install screen, shown right before it.
 function githubSteps(): string {
   return `<p style="margin:16px 0 0"><strong>On the next screen (GitHub):</strong></p>
-<ol style="margin:6px 0 0;padding-left:22px"><li>Pick the account your app is in. If your app is at github.com/my-org/Trio, pick my-org.</li><li>Choose <strong>Only select repositories</strong>.</li><li>Pick your app (like Trio or LoopWorkspace).</li><li>Press Install.</li></ol>`;
+<ol style="margin:6px 0 0;padding-left:22px"><li>Pick the account your app is in. If your app is at github.com/my-org/Trio, pick my-org.</li><li>Choose <strong>Only select repositories</strong>.</li><li>Pick every app you want protected, like Trio, LoopWorkspace or LoopFollow. You can pick more than one.</li><li>Press Install.</li></ol>`;
 }
 
 // "Check why my build failed": the GitHub steps, then on to the install.

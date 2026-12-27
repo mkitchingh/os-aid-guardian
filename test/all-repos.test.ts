@@ -71,6 +71,7 @@ describe("the GitHub steps, right before the install", () => {
     const page = await (await call("/check")).text();
     expect(page).toContain("On the next screen (GitHub):");
     expect(page).toContain("Choose <strong>Only select repositories</strong>.");
+    expect(page).toContain("You can pick more than one.");
     expect(page).toContain('action="/check"');
     const go = await call("/check", { method: "POST", headers: { origin: "https://g.example" } });
     expect(go.status).toBe(303);
@@ -93,10 +94,12 @@ describe("the FAQ & Troubleshooting page", () => {
     expect(help).toContain("<h1 style=\"margin:0 0 28px;font-size:36px\">FAQ &amp; Troubleshooting</h1>");
     expect(help).toContain("When does Guardian start a build?");
     expect(help).toContain("What is holiday mode?");
+    expect(help).toContain("Can Guardian protect more than one app?");
     expect(help).toContain("Guardian can&#39;t protect your app yet.");
     expect(help).toContain("I fixed it, try again");
     const home = await (await worker.fetch(new Request("https://g.example/"), env as never, {} as never)).text();
     expect(home).toContain('<a href="/help">FAQ &amp; Troubleshooting</a></p></div>');
+    expect(home).toContain("pick your apps. You can pick more than one.");
     expect(home).toContain('<a href="/help" style="font-size:15px;font-weight:600;text-decoration:none;padding:10px 4px">FAQ &amp; Troubleshooting</a>'); // header, every page
     expect(home).toContain('<a href="/help">FAQ &amp; Troubleshooting</a> · <a href="https://github.com/mkitchingh/os-aid-guardian">About</a>');
     expect(help).not.toContain("another build tool");
