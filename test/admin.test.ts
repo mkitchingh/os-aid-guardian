@@ -167,3 +167,67 @@ describe("GH_PAT warning on the admin page", () => {
     }
   });
 });
+
+describe("report", () => {
+  it("finds midnight Eastern time in winter and summer", async () => {
+    const { easternMidnight } = await import("../src/admin");
+    expect(easternMidnight("2026-12-27")).toBe(Date.parse("2026-12-27T05:00:00Z"));
+    expect(easternMidnight("2026-07-04")).toBe(Date.parse("2026-07-04T04:00:00Z"));
+    expect(easternMidnight("not a date")).toBeNull();
+  });
+
+  it("counts what Guardian did between two dates and groups builds by why they started", async () => {
+    const { adminReport } = await import("../src/admin");
+    const db = makeD1();
+    const at = (iso: string) => Date.parse(iso);
+    db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, removed_at) VALUES
+      (1, 'a', 'User', ${at("2026-12-20T15:00:00Z")}, 0, NULL), (2, 'b', 'User', ${at("2026-12-10T15:00:00Z")}, 0, NULL), (3, 'c', 'User', ${at("2026-12-20T15:00:00Z")}, 0, ${at("2026-12-21T15:00:00Z")})`);
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, enrolled_at) VALUES
+      (1, 'a/Trio', 1, 'trio', 'protected', 'live', 0, ${at("2026-12-20T15:00:00Z")}),
+      (2, 'a/LoopFollow', 1, 'loopfollow', 'building', 'live', 0, ${at("2026-12-21T15:00:00Z")}),
+      (3, 'b/Trio', 2, 'trio', 'paused', 'live', 0, ${at("2026-12-10T15:00:00Z")}),
+      (4, 'c/Trio', 3, 'trio', 'removed', 'live', 0, ${at("2026-12-20T15:00:00Z")})`);
+    db.raw.exec(`INSERT INTO events (repo_id, at, kind, detail) VALUES
+      (1, ${at("2026-12-20T16:00:00Z")}, 'dispatched', 'Started a build (you asked for a build).'),
+      (1, ${at("2026-12-20T17:00:00Z")}, 'dispatched', 'Started a build (monthly_overdue).'),
+      (2, ${at("2026-12-21T16:00:00Z")}, 'dispatched', 'Started a build (another try, because the app expires soon).'),
+      (1, ${at("2026-12-20T18:00:00Z")}, 'built', 'Build and TestFlight upload succeeded.'),
+      (1, ${at("2026-12-20T16:30:00Z")}, 'rerun', 'Started attempt 2.'),
+      (1, ${at("2026-12-20T15:30:00Z")}, 'asap', 'You asked Guardian to build as soon as possible.'),
+      (3, ${at("2026-12-10T16:00:00Z")}, 'dispatched', 'Started a build (upstream_updates).'),
+      (3, ${at("2026-12-22T04:59:00Z")}, 'built', 'Build and TestFlight upload succeeded.'),
+      (3, ${at("2026-12-22T05:00:00Z")}, 'built', 'Build and TestFlight upload succeeded.')`);
+    db.raw.exec(`INSERT INTO sent_emails (repo_id, at, to_addr, kind, subject, text, error) VALUES
+      (1, ${at("2026-12-20T16:00:00Z")}, 'a@example.com', 'welcome', 'x', 'y', NULL),
+      (1, ${at("2026-12-20T16:00:00Z")}, 'a@example.com', 'build_failed', 'x', 'y', 'refused'),
+      (NULL, ${at("2026-12-20T16:00:00Z")}, 'me@example.com', 'operator', 'x', 'y', NULL)`);
+    const env = { DB: db } as unknown as Env;
+    const tileOf = (html: string, label: string) => html.match(new RegExp(`<div class="rv">([\\d,]+)</div><div class="rk">${label}</div>`))?.[1];
+
+    // Dec 20 and 21, Eastern time: Dec 22 04:59Z is still Dec 21 in New York.
+    const html = await (await adminReport(env, "me@example.com", new URL("https://x/admin/report?from=2026-12-20&to=2026-12-21"))).text();
+    expect(tileOf(html, "People who joined")).toBe("1");
+    expect(tileOf(html, "Apps protected")).toBe("2");
+    expect(tileOf(html, "Builds that reached TestFlight")).toBe("2");
+    expect(tileOf(html, "Builds Guardian started for people")).toBe("3");
+    expect(tileOf(html, "Build ASAP requests")).toBe("1");
+    expect(tileOf(html, "Automatic retries when GitHub had no Mac")).toBe("1");
+    expect(tileOf(html, "Emails sent to users")).toBe("1");
+    expect(html).toContain("<span>Someone pressed Build ASAP</span><b>1</b>");
+    expect(html).toContain("<span>Monthly build was due</span><b>1</b>");
+    expect(html).toContain("<span>App was about to expire</span><b>1</b>");
+    expect(html).not.toContain("New version upstream");
+    expect(html).toContain("<span>Trio</span><b>1</b>");
+    expect(html).toContain("<span>LoopFollow</span><b>1</b>");
+    // Today's standing ignores the dates.
+    expect(html).toContain("<span>Paused by the user</span><b>1</b>");
+    expect(html).toContain('value="2026-12-20"');
+
+    const all = await (await adminReport(env, "me@example.com", new URL("https://x/admin/report"))).text();
+    expect(tileOf(all, "People who joined")).toBe("2");
+    expect(tileOf(all, "Apps protected")).toBe("3");
+    expect(tileOf(all, "Builds Guardian started for people")).toBe("4");
+    expect(all).toContain("<span>New version upstream</span><b>1</b>");
+    expect(all).toContain('<a href="/admin/report" class="on">All time</a>');
+  });
+});

@@ -1,7 +1,7 @@
 import { pruneSent, recordSent } from "./sent";
 import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
-import { adminActivity, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
+import { adminActivity, adminReport, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, helpPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
@@ -202,6 +202,7 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === "GET") {
     if (url.pathname === "/admin") return adminHome(env, email, url);
     if (url.pathname === "/admin/activity") return adminActivity(env, email, url);
+    if (url.pathname === "/admin/report") return adminReport(env, email, url);
     if (url.pathname === "/admin/emails") return adminEmails(env, email, url);
     const sent = url.pathname.match(/^\/admin\/emails\/(\d+)$/);
     if (sent) return adminEmailPage(env, email, Number(sent[1]));
