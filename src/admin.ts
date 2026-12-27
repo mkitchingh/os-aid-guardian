@@ -128,7 +128,7 @@ function shell(title: string, email: string, notice: string | null, body: string
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${ICON_LINKS}<style>${STYLE}</style></head><body><main>
 <header><h1><a href="/admin" style="color:inherit;text-decoration:none">OS-AID Guardian admin</a></h1>
-<nav><a href="/admin">Everyone</a><a href="/admin/activity">Activity</a><a href="/admin/emails">Sent emails</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
+<nav><a href="/admin">Everyone</a><a href="/admin/activity">Activity</a><a href="/admin/report">Report</a><a href="/admin/emails">Sent emails</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
 <p class="who">Signed in as ${esc(email)}</p>
 ${notice ? `<p class="n">${esc(notice)}</p>` : ""}
 ${body}
@@ -778,4 +778,130 @@ ${tiles}
 <p class="muted">${total} event${total === 1 ? "" : "s"}${pages > 1 ? `, page ${page} of ${pages}` : ""}.
 ${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>`;
   return shell(`Activity · OS-AID Guardian admin`, email, url.searchParams.get("notice"), body);
+}
+
+// Report: what Guardian did for people over a date range, for sharing.
+const REPORT_REASONS: [string, string[]][] = [
+  ["Someone pressed Build ASAP", ["you asked for a build"]],
+  ["Monthly build was due", ["monthly", "monthly_overdue"]],
+  ["App was about to expire", ["expiring_soon", "another try, because the app expires soon"]],
+  ["New version upstream", ["upstream_updates"]],
+  ["Someone scheduled a build", ["scheduled by you"]],
+  ["Retried after a fix", ["fixed_retry"]],
+  ["Overnight retry after no Mac", ["no_mac_overnight"]],
+];
+
+// Midnight Eastern time at the start of a YYYY-MM-DD day, like every date in the admin.
+export function easternMidnight(ymd: string): number | null {
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const hour = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23" });
+  for (const offset of [5, 4]) {
+    const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), offset);
+    if (hour.format(t) === "00") return t;
+  }
+  return null;
+}
+
+// The YYYY-MM-DD after a YYYY-MM-DD, or "" if it isn't one.
+const nextDay = (ymd: string) => {
+  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1)).toISOString().slice(0, 10) : "";
+};
+const ymdEastern = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(t);
+
+export async function adminReport(env: Env, email: string, url: URL): Promise<Response> {
+  const now = Date.now();
+  const preset = url.searchParams.get("range") ?? "";
+  const fromParam = url.searchParams.get("from") ?? "";
+  const toParam = url.searchParams.get("to") ?? "";
+  let from = 0;
+  let to = now;
+  if (preset === "7d" || preset === "30d") from = now - (preset === "7d" ? 7 : 30) * DAY;
+  else if (!preset) {
+    from = easternMidnight(fromParam) ?? 0;
+    const end = easternMidnight(nextDay(toParam));
+    if (end !== null) to = Math.min(now, end);
+  }
+  if (to < from) [from, to] = [to, from];
+
+  const kinds = Object.fromEntries(
+    (
+      await env.DB.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE kind IN ('built', 'dispatched', 'asap') AND at >= ?1 AND at < ?2 GROUP BY kind")
+        .bind(from, to)
+        .all<{ kind: string; n: number }>()
+    ).results.map((r) => [r.kind, r.n]),
+  );
+  const details = (
+    await env.DB.prepare("SELECT detail, COUNT(*) AS n FROM events WHERE kind = 'dispatched' AND at >= ?1 AND at < ?2 GROUP BY detail").bind(from, to).all<{ detail: string; n: number }>()
+  ).results;
+  const reasons = new Map<string, number>();
+  for (const d of details) {
+    const why = d.detail.match(/^Started a build \((.+)\)\.$/)?.[1] ?? "";
+    const label = REPORT_REASONS.find(([, keys]) => keys.includes(why))?.[0] ?? "Other";
+    reasons.set(label, (reasons.get(label) ?? 0) + d.n);
+  }
+  const people = (await env.DB.prepare("SELECT COUNT(*) AS n FROM installations WHERE removed_at IS NULL AND created_at >= ?1 AND created_at < ?2").bind(from, to).first<{ n: number }>())?.n ?? 0;
+  const byApp = (
+    await env.DB.prepare("SELECT app, COUNT(*) AS n FROM repos WHERE status != 'removed' AND COALESCE(enrolled_at, 0) >= ?1 AND COALESCE(enrolled_at, 0) < ?2 GROUP BY app")
+      .bind(from, to)
+      .all<{ app: string; n: number }>()
+  ).results;
+  const apps = byApp.reduce((a, r) => a + r.n, 0);
+  const status = (
+    await env.DB.prepare(
+      "SELECT status AS s, COUNT(*) AS n FROM repos WHERE status != 'removed' GROUP BY status",
+    ).all<{ s: string; n: number }>()
+  ).results;
+  const statusCount = Object.fromEntries(status.map((r) => [r.s, r.n]));
+
+  const n = (v: number) => v.toLocaleString("en-US");
+  const tile = (label: string, v: number, accent: string) => `<div class="rt" style="--a:${accent}"><div class="rv">${n(v)}</div><div class="rk">${label}</div></div>`;
+  const bars = (title: string, rows: [string, number][], color: (i: number) => string, note = "") => {
+    const list = rows.filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    const max = Math.max(1, ...list.map(([, v]) => v));
+    const body = list.length
+      ? list.map(([l, v], i) => `<div class="rr"><span>${esc(l)}</span><b>${n(v)}</b><div class="track"><div style="width:${((100 * v) / max).toFixed(1)}%;background:${color(i)}"></div></div></div>`).join("")
+      : `<p class="muted">Nothing in this period.</p>`;
+    return `<div class="rc"><h3>${title}</h3>${note ? `<p class="muted rn">${note}</p>` : ""}${body}</div>`;
+  };
+  const palette = ["#2F6FDE", "#1F9D74", "#D9822B", "#8A5CD0"];
+  const appName = (k: string) => appByKey(k)?.name ?? k;
+
+  const pick = (k: string, label: string) => `<a href="/admin/report${k ? `?range=${k}` : ""}"${preset === k && !(k === "" && (fromParam || toParam)) ? ' class="on"' : ""}>${label}</a>`;
+  const shown = `${from ? day(from) : "The start"} to ${day(to - 1)}`;
+  const body = `<style>
+.rp-form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 4px}.rp-form input[type=date]{padding:6px 8px;border:1px solid #C5CCD6;border-radius:8px}
+.rp-pick a{margin-right:12px}.rp-pick a.on{font-weight:700;color:#14181F;text-decoration:none}
+.rg{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:16px 0}
+.rt{background:#fff;border:1px solid #E2E6EC;border-radius:12px;padding:18px 18px 16px 22px;position:relative;overflow:hidden}
+.rt::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--a)}
+.rv{font:400 40px/1.05 Georgia,"Times New Roman",serif;font-variant-numeric:tabular-nums}.rk{color:#4A5361;margin-top:6px}
+.rcs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:16px 0;align-items:start}
+.rc{background:#fff;border:1px solid #E2E6EC;border-radius:12px;padding:18px}.rc h3{font-size:16px;margin:0 0 12px}.rn{margin:-8px 0 12px;font-size:13px}
+.rr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin-bottom:10px}.rr b{font-variant-numeric:tabular-nums}
+.track{grid-column:1/-1;height:10px;border-radius:999px;background:#EDF0F4;overflow:hidden}.track div{height:100%;border-radius:999px}
+</style>
+<h2>Report</h2>
+<p class="rp-pick">${pick("", "All time")}${pick("30d", "Last 30 days")}${pick("7d", "Last 7 days")}</p>
+<form class="rp-form" method="get" action="/admin/report"><label>From <input type="date" name="from" value="${esc(from ? ymdEastern(from) : "")}"></label>
+<label>To <input type="date" name="to" value="${esc(ymdEastern(to - 1))}"></label><button>Show</button></form>
+<p class="muted">${esc(shown)}. Dates are Eastern time.</p>
+<div class="rg">${tile("People who joined", people, "#1F9D74")}${tile("Apps protected", apps, "#1F9D74")}${tile("Builds that reached TestFlight", kinds.built ?? 0, "#1F9D74")}${tile("Builds Guardian started for people", kinds.dispatched ?? 0, "#1F9D74")}${tile("Build ASAP requests", kinds.asap ?? 0, "#D9822B")}</div>
+<div class="rcs">
+${bars("Apps protected, by app", byApp.map((r) => [appName(r.app), r.n] as [string, number]), (i) => palette[i % palette.length]!)}
+${bars("Why Guardian started each build", [...reasons], () => palette[0]!)}
+${bars(
+  "Where every app stands today",
+  [
+    ["Protected", statusCount.protected ?? 0],
+    ["Building or waiting for a Mac", statusCount.building ?? 0],
+    ["Paused by the user", statusCount.paused ?? 0],
+    ["Needs a look", statusCount.attention ?? 0],
+  ],
+  (i) => ["#1F9D74", "#D9822B", "#9AA3AF", "#9AA3AF"][i] ?? "#9AA3AF",
+  "Right now, whatever the dates.",
+)}
+</div>`;
+  return shell(`Report · OS-AID Guardian admin`, email, null, body);
 }
