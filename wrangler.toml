@@ -20,7 +20,7 @@ SIGNUP_OPEN = "true"
 #   ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAILS  admin page behind Cloudflare Access
 
 [triggers]
-crons = ["17 * * * *"]
+crons = ["17 * * * *", "*/10 * * * *"] # hourly sweep; welcome emails that are due
 
 [[durable_objects.bindings]]
 name = "REPO_GUARDIAN"

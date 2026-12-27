@@ -12,7 +12,9 @@ import { cfConfig, DESTINATION_LIMIT, listDestinations, normalizeEmail, promoteV
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
-import { sendWelcome } from "./welcome";
+import { queueWelcome, sendDueWelcomes } from "./welcome";
+
+export const WELCOME_CRON = "*/10 * * * *";
 import { DAY, nextMorning } from "./time";
 import { knownCauses, RULES_VERSION } from "./failure";
 import { TOKEN_RULES, UPLOAD_RULES } from "./engine";
@@ -542,10 +544,10 @@ async function setAddress(env: Env, cf: CfConfig, repoIds: number[], raw: string
 }
 
 // Resumes repos paused for want of an address, sends any alert that was
-// held back, and welcomes a new person, once these repos have one.
+// held back, and queues a welcome for a new person, once these repos have one.
 const catchUp = (env: Env) => async (ids: number[]) => {
   for (const id of ids) await guardian(env, id).catchUpEmail().catch(() => undefined);
-  await sendWelcome(env.DB, env.EMAIL, ids).catch((e) => console.log(JSON.stringify({ msg: "welcome email failed", error: String(e) })));
+  await queueWelcome(env.DB, ids).catch((e) => console.log(JSON.stringify({ msg: "welcome queue failed", error: String(e) })));
 };
 
 export default {
@@ -577,7 +579,9 @@ export default {
     return new Response("Not found", { status: 404 });
   },
 
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(sweep(env));
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // The hourly sweep, plus a light check every 10 minutes for welcome emails that are due.
+    if (event.cron === WELCOME_CRON) ctx.waitUntil(sendDueWelcomes(env.DB, env.EMAIL).catch((e) => console.log(JSON.stringify({ msg: "welcome send failed", error: String(e) }))));
+    else ctx.waitUntil(sweep(env));
   },
 } satisfies ExportedHandler<Env>;

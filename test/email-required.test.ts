@@ -15,7 +15,7 @@ vi.mock("cloudflare:workers", () => ({
   },
 }));
 const { RepoGuardian } = await import("../src/guardian");
-const { default: worker, requireEmail } = await import("../src/index");
+const { default: worker, requireEmail, WELCOME_CRON } = await import("../src/index");
 
 const DAY = 86400_000;
 const NOW = Date.parse("2026-12-23T15:00:00Z");
@@ -267,7 +267,7 @@ describe("the welcome email, end to end", () => {
   const ORIGIN = "https://guardian.example";
   afterEach(() => vi.unstubAllGlobals());
 
-  it("goes out once when a new person gives an address Cloudflare has already confirmed", async () => {
+  it("goes out once, a little later, when a new person gives an address Cloudflare has already confirmed", async () => {
     const db = makeD1();
     await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, enrolled_at) VALUES (7, 'v/Trio', 1, 'trio', 'protected', 'live', 0, ?1)").bind(Date.now() - DAY).run();
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ success: true, errors: [], result: [{ tag: "t1", email: "v@example.com", verified: "2026-12-26T00:00:00Z" }] })));
@@ -284,7 +284,15 @@ describe("the welcome email, end to end", () => {
       return worker.fetch(new Request(`${ORIGIN}/apps/alerts`, { method: "POST", headers: { cookie, origin: ORIGIN }, body }), env as never, { waitUntil: () => undefined } as never);
     };
     await give();
-    await give(); // giving the same address again doesn't send it twice
+    await give(); // giving the same address again doesn't queue it twice
+    expect(mails).toEqual([]); // not straight away: Cloudflare can refuse a just-confirmed address
+    const ctl = { cron: WELCOME_CRON } as ScheduledController;
+    const later = Date.now() + 21 * 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    let job: Promise<unknown> = Promise.resolve();
+    await worker.scheduled!(ctl, env as never, { waitUntil: (p: Promise<unknown>) => void (job = p) } as never);
+    await job;
+    vi.restoreAllMocks();
     expect(mails).toEqual(["v@example.com: You're set up with OS-AID Guardian"]);
   });
 });
