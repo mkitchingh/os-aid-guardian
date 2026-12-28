@@ -7,12 +7,31 @@ describe("admin table", () => {
   it("shows a last sign-in for an org-owned fork, from the repos the person could reach", async () => {
     const db = makeD1();
     db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at) VALUES (5, 'Some-org', 'Organization', 0, 0)`);
-    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (9, 'Some-org/Trio', 5, 'trio', 'protected', 'live', 0)`);
     const signedIn = Date.parse("2026-12-20T15:00:00Z");
-    db.raw.exec(`INSERT INTO users (github_id, login, first_seen, last_signin) VALUES (1, 'parent', ${signedIn}, ${signedIn})`);
-    db.raw.exec(`INSERT INTO user_repos (github_id, repo_id, seen_at) VALUES (1, 9, ${signedIn})`);
-    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text();
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, last_signin) VALUES (9, 'Some-org/Trio', 5, 'trio', 'protected', 'live', 0, ${signedIn})`);
+    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin?show=1"))).text();
     expect(html).toContain("Dec 20, 26");
+  });
+
+  it("opens with the totals and anything waiting for approval, and loads everyone only when asked", async () => {
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at) VALUES (5, 'zed', 'User', 0, 0), (6, 'nobody', 'User', 0, 0)`);
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (9, 'zed/Trio', 5, 'trio', 'protected', 'live', 0)`);
+    db.raw.exec(`INSERT INTO candidates (repo_id, full_name, installation_id, state, reason, created_at, updated_at) VALUES (10, 'zed/LoopCopy', 5, 'pending', 'A copy.', 0, 0)`);
+    const env = { DB: db } as unknown as Env;
+    const home = await (await adminHome(env, "me@example.com", new URL("https://x/admin"))).text();
+    expect(home).toContain("Repos protected");
+    expect(home).toContain("Waiting for your approval");
+    expect(home).toContain("zed/LoopCopy");
+    expect(home).toContain('href="/admin?show=1">Show everyone');
+    expect(home).not.toContain('href="/admin/repos/9"');
+    expect(home).not.toContain("Installed, nothing protected");
+    const all = await (await adminHome(env, "me@example.com", new URL("https://x/admin?show=1"))).text();
+    expect(all).toContain('href="/admin/repos/9"');
+    expect(all).toContain("Installed, nothing protected");
+    expect(all).toContain('name="show" value="1"');
+    // A tile link or a search shows the list too.
+    expect(await (await adminHome(env, "me@example.com", new URL("https://x/admin?status=protected"))).text()).toContain('href="/admin/repos/9"');
   });
 });
 
@@ -22,7 +41,7 @@ describe("waiting for a Mac", () => {
     const db = makeD1();
     db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, waiting_mac) VALUES (9, 'someone/Trio', 5, 'trio', 'building', 'live', 0, 1), (10, 'other/Trio', 5, 'trio', 'building', 'live', 0, 0)`);
     const env = { DB: db } as unknown as Env;
-    const html = await (await adminHome(env, "me@example.com", new URL("https://x/admin"))).text();
+    const html = await (await adminHome(env, "me@example.com", new URL("https://x/admin?show=1"))).text();
     expect(html).toContain(">waiting for a Mac</span>");
     expect(html).toContain(">building</span>");
     expect(html).toContain("Building or waiting");
@@ -63,7 +82,7 @@ describe("installed, nothing protected", () => {
     db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at) VALUES (5, 'has-trio', 'User', 0, 0), (6, 'only-denied', 'User', 0, 0), (7, 'picked-nothing', 'User', 0, 0)`);
     db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (9, 'has-trio/Trio', 5, 'trio', 'protected', 'live', 0)`);
     db.raw.exec(`INSERT INTO candidates (repo_id, full_name, installation_id, state, reason, created_at, updated_at) VALUES (10, 'only-denied/os-aid-guardian', 6, 'denied', 'A fork, but not of Trio, Loop or LoopFollow.', 0, 0)`);
-    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text();
+    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin?show=1"))).text();
     const part = html.slice(html.indexOf("Installed, nothing protected"));
     expect(part).toContain("only-denied/os-aid-guardian");
     expect(part).toContain("you turned it down");
@@ -94,9 +113,9 @@ describe("sorting and activity", () => {
     const db = makeD1();
     const now = Date.now();
     db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at) VALUES (5, 'zed', 'User', 0, 0), (6, 'amy', 'User', 0, 0)`);
-    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, last_upload_at, enrolled_at) VALUES
-      (1, 'zed/Trio', 5, 'trio', 'protected', 'live', 0, ${now - 10 * 86400000}, ${now - 3 * 86400000}),
-      (2, 'amy/LoopFollow', 6, 'loopfollow', 'attention', 'live', 0, NULL, ${now - 1 * 86400000})`);
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, last_upload_at, enrolled_at, last_signin) VALUES
+      (1, 'zed/Trio', 5, 'trio', 'protected', 'live', 0, ${now - 10 * 86400000}, ${now - 3 * 86400000}, ${now - 86400000}),
+      (2, 'amy/LoopFollow', 6, 'loopfollow', 'attention', 'live', 0, NULL, ${now - 1 * 86400000}, NULL)`);
     db.raw.exec(`INSERT INTO events (repo_id, at, kind, detail, run_url) VALUES
       (1, ${now - 3600000}, 'dispatched', 'Started a build (monthly_overdue).', 'https://github.com/zed/Trio/actions/runs/1'),
       (1, ${now - 3000000}, 'runner_start', 'No Mac.', NULL),
@@ -117,7 +136,10 @@ describe("sorting and activity", () => {
     const html = await page("sort=signed&dir=desc");
     expect(rowsOf(html)).toEqual(["amy/LoopFollow", "zed/Trio"]);
     expect(html).toContain("Signed up ▼");
-    expect(html).toContain('href="/admin?sort=signed&amp;dir=asc"'.replace("&amp;", "&"));
+    expect(html).toContain('href="/admin?show=1&sort=signed&dir=asc"');
+    // Last sign-in sorts too, from the stored time, empty last both ways.
+    expect(rowsOf(await page("sort=signin&dir=desc"))).toEqual(["zed/Trio", "amy/LoopFollow"]);
+    expect(rowsOf(await page("sort=signin&dir=asc"))).toEqual(["zed/Trio", "amy/LoopFollow"]);
   });
 
   it("reports what Guardian did in a period, by kind and by repo", async () => {

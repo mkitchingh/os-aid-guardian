@@ -167,7 +167,7 @@ const COLUMNS: { key: string; label: string; sql: string; first: "asc" | "desc" 
   { key: "until", label: "Works until", sql: "r.last_upload_at", first: "asc" },
   { key: "alerts", label: "Alerts to", sql: "lower(r.notify_email)", first: "asc" },
   { key: "signed", label: "Signed up", sql: "r.enrolled_at", first: "desc" },
-  { key: "signin", label: "Last sign-in", sql: "last_signin", first: "desc" },
+  { key: "signin", label: "Last sign-in", sql: "r.last_signin", first: "desc" },
 ];
 
 interface ListRow extends RepoRow {
@@ -206,6 +206,8 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
   // Empty values always sort last, whichever way.
   const orderBy = column ? `(${column.sql}) IS NULL, ${column.sql} ${dir}, lower(r.full_name)` : SORTS[sort]!;
   const page = Math.max(1, Number(url.searchParams.get("page") ?? 1) || 1);
+  // The list of everyone loads only when asked for, so opening admin stays cheap.
+  const show = url.searchParams.has("show") || Boolean(q || status || sortParam) || page > 1;
 
   const counts = Object.fromEntries(
     (await env.DB.prepare("SELECT status, COUNT(*) AS n FROM repos WHERE status != 'removed' GROUP BY status").all<{ status: string; n: number }>()).results.map(
@@ -235,19 +237,19 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
     where.push(`r.status = ?${binds.length}`);
   }
   const whereSql = where.join(" AND ");
-  const matched = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id WHERE ${whereSql}`).bind(...binds).first<{ n: number }>())?.n ?? 0;
-  const rows = (
-    await env.DB.prepare(
-      `SELECT r.*, i.account_login, i.all_repos,
-         (SELECT MAX(t) FROM (
-            SELECT u.last_signin AS t FROM users u WHERE lower(u.login) = lower(i.account_login)
-            UNION ALL SELECT ur.seen_at FROM user_repos ur WHERE ur.repo_id = r.repo_id)) AS last_signin
-       FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id
-       WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`,
-    )
-      .bind(...binds)
-      .all<ListRow>()
-  ).results;
+  const matched = show
+    ? ((await env.DB.prepare(`SELECT COUNT(*) AS n FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id WHERE ${whereSql}`).bind(...binds).first<{ n: number }>())?.n ?? 0)
+    : 0;
+  const rows = show
+    ? (
+        await env.DB.prepare(
+          `SELECT r.*, i.account_login, i.all_repos FROM repos r LEFT JOIN installations i ON i.installation_id = r.installation_id
+           WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ${PAGE} OFFSET ${(page - 1) * PAGE}`,
+        )
+          .bind(...binds)
+          .all<ListRow>()
+      ).results
+    : [];
 
   const tile = (k: string, v: number, href?: string) =>
     `<div class="tile"><div class="k">${k}</div><div class="v">${href ? `<a href="${href}" style="color:inherit">${v}</a>` : v}</div></div>`;
@@ -271,7 +273,7 @@ ${pending
     : "";
 
   const link = (o: Record<string, string | number>) => {
-    const u = new URLSearchParams({ q, status, sort, dir: column ? dir : "", page: String(page), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) });
+    const u = new URLSearchParams({ show: "1", q, status, sort, dir: column ? dir : "", page: String(page), ...Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v)])) });
     for (const [k, v] of [...u.entries()]) if (!v || (k === "page" && v === "1")) u.delete(k);
     return `/admin${u.toString() ? `?${u}` : ""}`;
   };
@@ -295,7 +297,7 @@ ${rows
     : `<p class="muted">${q || status ? "No repos match." : "No repos protected yet."}</p>`;
 
   // Accounts that count toward People but have nothing protected, and what happened to each repo they gave Guardian.
-  const unprotected = (
+  const unprotected = !show ? [] : (
     await env.DB.prepare(
       `SELECT i.installation_id, i.account_login, i.created_at, i.all_repos, c.repo_id, c.full_name, c.state, c.reason, c.app
        FROM installations i LEFT JOIN candidates c ON c.installation_id = i.installation_id AND c.state != 'removed'
@@ -323,15 +325,17 @@ ${rows
         .map((e) => `<tr><td><a href="https://github.com/${esc(e.login)}" target="_blank" rel="noopener">${esc(e.login)}</a></td><td class="t">${esc(fmt(e.at))}</td><td>${e.all ? '<span class="muted">All repositories. Guardian is waiting for them to pick their app repos.</span>' : e.repos.length ? e.repos.join("<br>") : '<span class="muted">None. They installed Guardian without picking a repo.</span>'}</td></tr>`)
         .join("")}</table></div>`
     : "";
-  const body = `${tiles}${pendingHtml}${waiting ? `<p class="muted">${waiting} newly added repo${waiting === 1 ? " is" : "s are"} still being looked at. They appear here within the hour.</p>` : ""}
+  const head = `${tiles}${pendingHtml}${waiting ? `<p class="muted">${waiting} newly added repo${waiting === 1 ? " is" : "s are"} still being looked at. They appear here within the hour.</p>` : ""}`;
+  if (!show) return shell("OS-AID Guardian admin", email, url.searchParams.get("notice"), `${head}\n<p><a href="/admin?show=1">Show everyone</a></p>`);
+  const body = `${head}
 <h2>Everyone</h2>
 <form class="filters" method="get" action="/admin">
-<input type="search" name="q" value="${esc(q)}" placeholder="Search repo, account or email" aria-label="Search" style="min-width:260px">
+<input type="hidden" name="show" value="1"><input type="search" name="q" value="${esc(q)}" placeholder="Search repo, account or email" aria-label="Search" style="min-width:260px">
 <select name="status" aria-label="Status"><option value="">Any status</option>${Object.entries(STATUS_LABEL)
     .map(([k, v]) => `<option value="${k}"${k === status ? " selected" : ""}>${v}</option>`)
     .join("")}</select>
 <select name="sort" aria-label="Sort">${column ? `<option value="${column.key}" selected>By ${column.label.toLowerCase()}${dir === "asc" ? ", up" : ", down"}</option>` : ""}<option value="attention"${sort === "attention" ? " selected" : ""}>Needs a look first</option><option value="name"${sort === "name" ? " selected" : ""}>Name</option><option value="newest"${sort === "newest" ? " selected" : ""}>Newest signups</option><option value="expiry"${sort === "expiry" ? " selected" : ""}>Expiring soonest</option></select>
-${column ? `<input type="hidden" name="dir" value="${dir}">` : ""}<button>Show</button>${q || status || column ? ` <a href="/admin">Clear</a>` : ""}</form>
+${column ? `<input type="hidden" name="dir" value="${dir}">` : ""}<button>Show</button>${q || status || column ? ` <a href="/admin?show=1">Clear</a>` : ""}</form>
 <div class="box">${table}</div>
 <p class="muted">${matched} repo${matched === 1 ? "" : "s"}${pages > 1 ? `, page ${page} of ${pages}` : ""}.
 ${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>${unprotectedHtml}`;
@@ -698,7 +702,9 @@ export async function adminActivity(env: Env, email: string, url: URL): Promise<
   const repoId = /^\d+$/.test(repoParam) ? Number(repoParam) : null;
   const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
 
-  const kinds = (await env.DB.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at >= ?1 GROUP BY kind ORDER BY n DESC").bind(since).all<{ kind: string; n: number }>()).results;
+  // "+kind" and "+e.repo_id" below keep SQLite on the time index, so it reads only the
+  // events in the period instead of walking every event ever logged to group them.
+  const kinds = (await env.DB.prepare("SELECT kind, COUNT(*) AS n FROM events WHERE at >= ?1 GROUP BY +kind ORDER BY n DESC").bind(since).all<{ kind: string; n: number }>()).results;
   const count = Object.fromEntries(kinds.map((k) => [k.kind, k.n]));
   const mail = (
     await env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN error IS NOT NULL THEN 1 ELSE 0 END) AS failed FROM sent_emails WHERE at >= ?1 AND kind NOT IN ('operator', 'test')")
@@ -719,11 +725,12 @@ ${tile("Emails to users", mail.n, "/admin/emails")}${mail.failed ? tile("Emails 
   // Per repo, for the main actions.
   const perRepo = (
     await env.DB.prepare(
-      `SELECT e.repo_id, COALESCE(r.full_name, c.full_name) AS full_name, COUNT(*) AS total,
-         ${BY_REPO.map((k, i) => `SUM(CASE WHEN e.kind = ?${i + 2} THEN 1 ELSE 0 END) AS k${i}`).join(", ")},
-         (SELECT COUNT(*) FROM sent_emails s WHERE s.repo_id = e.repo_id AND s.at >= ?1 AND s.kind NOT IN ('operator', 'test') AND s.error IS NULL) AS mails
-       FROM events e LEFT JOIN repos r ON r.repo_id = e.repo_id LEFT JOIN candidates c ON c.repo_id = e.repo_id
-       WHERE e.at >= ?1 GROUP BY e.repo_id ORDER BY total DESC LIMIT 200`,
+      `SELECT g.*, COALESCE(r.full_name, c.full_name) AS full_name,
+         (SELECT COUNT(*) FROM sent_emails s WHERE s.repo_id = g.repo_id AND s.at >= ?1 AND s.kind NOT IN ('operator', 'test') AND s.error IS NULL) AS mails
+       FROM (SELECT e.repo_id, COUNT(*) AS total, ${BY_REPO.map((k, i) => `SUM(CASE WHEN e.kind = ?${i + 2} THEN 1 ELSE 0 END) AS k${i}`).join(", ")}
+             FROM events e WHERE e.at >= ?1 GROUP BY +e.repo_id ORDER BY total DESC LIMIT 200) g
+       LEFT JOIN repos r ON r.repo_id = g.repo_id LEFT JOIN candidates c ON c.repo_id = g.repo_id
+       ORDER BY g.total DESC`,
     )
       .bind(since, ...BY_REPO)
       .all<Record<string, number | string | null>>()

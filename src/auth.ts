@@ -123,17 +123,18 @@ export async function finishSignIn(env: Env, req: Request, url: URL, fetcher: Fe
   )
     .bind(user.id, user.login, Date.now())
     .run();
-  if (repos.length) {
-    const seen = Date.now();
-    await env.DB.batch(
-      repos.map((id) =>
-        env.DB.prepare(
-          `INSERT INTO user_repos (github_id, repo_id, seen_at) VALUES (?1, ?2, ?3)
-           ON CONFLICT (github_id, repo_id) DO UPDATE SET seen_at = excluded.seen_at`,
-        ).bind(user.id, id, seen),
-      ),
-    );
-  }
+  const seen = Date.now();
+  await env.DB.batch([
+    ...repos.map((id) =>
+      env.DB.prepare(
+        `INSERT INTO user_repos (github_id, repo_id, seen_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (github_id, repo_id) DO UPDATE SET seen_at = excluded.seen_at`,
+      ).bind(user.id, id, seen),
+    ),
+    // The admin list's Last sign-in: the repos they can see, and every repo of their own account.
+    env.DB.prepare("UPDATE repos SET last_signin = ?1 WHERE repo_id IN (SELECT repo_id FROM user_repos WHERE github_id = ?2 AND seen_at = ?1)").bind(seen, user.id),
+    env.DB.prepare("UPDATE repos SET last_signin = ?1 WHERE installation_id IN (SELECT installation_id FROM installations WHERE lower(account_login) = lower(?2))").bind(seen, user.login),
+  ]);
 
   // Bring their repos up to date with GitHub before the page loads. Read only,
   // capped at a few seconds so a slow GitHub never holds up sign-in.

@@ -146,3 +146,30 @@ describe("sign-in keeps the public profile email", () => {
     expect((await signIn(null))?.email).toBeUndefined();
   });
 });
+
+describe("sign-in records when someone last signed in, for the admin list", () => {
+  it("stamps the repos they can see and every repo of their own account, and nothing else", async () => {
+    const { makeD1 } = await import("./d1-shim");
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at) VALUES (5, 'Kid', 'User', 0, 0), (6, 'some-org', 'Organization', 0, 0), (7, 'stranger', 'User', 0, 0)`);
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES
+      (20, 'Kid/Trio', 5, 'trio', 'protected', 'live', 0), (21, 'some-org/Loop', 6, 'loop', 'protected', 'live', 0), (22, 'stranger/Trio', 7, 'trio', 'protected', 'live', 0)`);
+    const REPO_GUARDIAN = { idFromName: (n: string) => n, get: () => ({ lookNow: async () => undefined }) };
+    const env = { GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", DB: db, REPO_GUARDIAN } as unknown as Env;
+    const state = await seal(await sessionKey(pem, "guardian-oauth-v1"), { n: "good", exp: Date.now() + 60_000 });
+    const req = new Request("https://g.example/auth/callback?code=c&state=good", { headers: { cookie: `${STATE_COOKIE}=${state}` } });
+    const f = (async (url: string) => {
+      if (url.includes("/login/oauth/access_token")) return Response.json({ access_token: "t" });
+      if (url.endsWith("/user")) return Response.json({ id: 7, login: "kid" });
+      if (url.includes("/user/installations/6/repositories")) return Response.json({ repositories: [{ id: 21 }] });
+      if (url.includes("/user/installations?")) return Response.json({ installations: [{ id: 6, repository_selection: "selected", account: { login: "some-org" } }] });
+      return new Response("{}");
+    }) as unknown as typeof fetch;
+    const before = Date.now();
+    await finishSignIn(env, req, new URL(req.url), f);
+    const at = (id: number) => (db.raw.prepare("SELECT last_signin FROM repos WHERE repo_id = ?").get(id) as { last_signin: number | null }).last_signin;
+    expect(at(20)).toBeGreaterThanOrEqual(before); // their own account, matched without regard to case
+    expect(at(21)).toBeGreaterThanOrEqual(before); // an org repo they could reach
+    expect(at(22)).toBeNull();
+  });
+});
