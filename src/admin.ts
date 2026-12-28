@@ -127,6 +127,7 @@ button,select,input{font:inherit;font-size:14px}button{padding:6px 12px;border-r
 select,input[type=search],input[type=email]{padding:6px 8px;border:1px solid #C5CCD6;border-radius:8px}
 .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}.muted{color:#4A5361}.t{white-space:nowrap;color:#4A5361;width:1%}
 a.sort{color:inherit;text-decoration:none}a.sort:hover{text-decoration:underline}
+table.everyone{table-layout:fixed;min-width:900px}table.everyone td{overflow-wrap:anywhere}table.everyone td.t{width:auto}
 table.sortable th{cursor:pointer;user-select:none}
 code{background:#F1F2F4;padding:2px 6px;border-radius:6px;font-size:13px;word-break:break-all}
 `;
@@ -158,16 +159,17 @@ const SORTS: Record<string, string> = {
 };
 
 // Columns of the Everyone table, each sortable by clicking its header.
-const COLUMNS: { key: string; label: string; sql: string; first: "asc" | "desc" }[] = [
-  { key: "repo", label: "Repo", sql: "lower(r.full_name)", first: "asc" },
-  { key: "account", label: "Account", sql: "lower(i.account_login)", first: "asc" },
-  { key: "app", label: "App", sql: "r.app", first: "asc" },
-  { key: "status", label: "Status", sql: "CASE r.status WHEN 'attention' THEN 0 WHEN 'building' THEN 1 WHEN 'paused' THEN 3 ELSE 2 END", first: "asc" },
-  { key: "built", label: "Last build", sql: "r.last_upload_at", first: "desc" },
-  { key: "until", label: "Works until", sql: "r.last_upload_at", first: "asc" },
-  { key: "alerts", label: "Alerts to", sql: "lower(r.notify_email)", first: "asc" },
-  { key: "signed", label: "Signed up", sql: "r.enrolled_at", first: "desc" },
-  { key: "signin", label: "Last sign-in", sql: "r.last_signin", first: "desc" },
+// width: share of the table, so it always fits the page; long names and emails wrap.
+const COLUMNS: { key: string; width: number; label: string; sql: string; first: "asc" | "desc" }[] = [
+  { key: "repo", width: 17.5, label: "Repo", sql: "lower(r.full_name)", first: "asc" },
+  { key: "account", width: 12, label: "Account", sql: "lower(i.account_login)", first: "asc" },
+  { key: "app", width: 11, label: "App", sql: "r.app", first: "asc" },
+  { key: "status", width: 11.5, label: "Status", sql: "CASE r.status WHEN 'attention' THEN 0 WHEN 'building' THEN 1 WHEN 'paused' THEN 3 ELSE 2 END", first: "asc" },
+  { key: "built", width: 8, label: "Last build", sql: "r.last_upload_at", first: "desc" },
+  { key: "until", width: 8, label: "Works until", sql: "r.last_upload_at", first: "asc" },
+  { key: "alerts", width: 16, label: "Alerts to", sql: "lower(r.notify_email)", first: "asc" },
+  { key: "signed", width: 8, label: "Signed up", sql: "r.enrolled_at", first: "desc" },
+  { key: "signin", width: 8, label: "Last sign-in", sql: "r.last_signin", first: "desc" },
 ];
 
 interface ListRow extends RepoRow {
@@ -279,7 +281,7 @@ ${pending
   };
   const pages = Math.max(1, Math.ceil(matched / PAGE));
   const table = rows.length
-    ? `<table><tr>${COLUMNS.map((c) => {
+    ? `<table class="everyone"><colgroup>${COLUMNS.map((c) => `<col style="width:${c.width}%">`).join("")}</colgroup><tr>${COLUMNS.map((c) => {
         const on = column?.key === c.key;
         const next = on ? (dir === "asc" ? "desc" : "asc") : c.first;
         return `<th><a class="sort" href="${link({ sort: c.key, dir: next, page: 1 })}">${c.label}${on ? (dir === "asc" ? " ▲" : " ▼") : ""}</a></th>`;
@@ -290,7 +292,7 @@ ${rows
     return `<tr><td><a href="/admin/repos/${r.repo_id}">${esc(r.full_name)}</a>${r.mode === "live" ? "" : ' <span class="muted">(dry run)</span>'}${r.check_only ? ' <span class="muted">(check only)</span>' : ""}${r.last_upload_at ? "" : ' <span class="muted">(never built)</span>'}${r.scheduled_at ? ' <span class="muted">(build scheduled)</span>' : ""}</td>
 <td>${esc(r.account_login ?? "")}${r.all_repos ? ' <span class="muted">(all repos)</span>' : ""}</td><td>${esc(appByKey(r.app)?.name ?? r.app)}</td>
 <td><span class="pill ${esc(r.status)}">${esc(statusLabel(r))}</span></td>
-<td class="t">${day(r.last_upload_at)}</td><td class="t">${day(expires)}</td><td>${esc(r.notify_email ?? "")}</td>
+<td class="t">${day(r.last_upload_at)}</td><td class="t">${day(expires)}</td><td>${esc(r.notify_email ?? "").replace("@", "@<wbr>")}</td>
 <td class="t">${day(r.enrolled_at)}</td><td class="t">${day(r.last_signin)}</td></tr>`;
   })
   .join("")}</table>`
