@@ -313,3 +313,12 @@ describe("repos still being looked at", () => {
     expect(await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text()).not.toContain("still being looked at");
   });
 });
+
+describe("Xcode Cloud seen", () => {
+  it("counts each repo once and links to its events", async () => {
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO events (repo_id, at, kind, detail) VALUES (1, 1, 'xcode_cloud', 'x'), (1, 2, 'xcode_cloud', 'y'), (2, 3, 'xcode_cloud', 'z'), (3, 4, 'dispatched', 'w')`);
+    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text();
+    expect(html).toContain('<div class="k">Xcode Cloud seen</div><div class="v"><a href="/admin/activity?kind=xcode_cloud&range=all" style="color:inherit">2</a>');
+  });
+});

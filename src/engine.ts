@@ -328,6 +328,7 @@ export class Engine {
       return this.settle(s);
     }
     const branch = repo.default_branch;
+    await this.noteXcodeCloud(s, gh, branch);
     const wf = await gh.getWorkflow(s.fullName, app.workflowFile);
     await this.detectSchedule(s, app, gh, branch, wf);
     const runs = await gh.listRuns(s.fullName, wf.id, branch, 20);
@@ -519,7 +520,29 @@ export class Engine {
     return true;
   }
 
+  // Xcode Cloud builds this fork too. For now this is only noted, once per
+  // Xcode Cloud build, so the admin can follow up by hand. Guardian changes
+  // nothing because of it, and a failed look never stops a check.
+  private lookedForXcodeCloud = false;
+  private async noteXcodeCloud(s: RepoState, gh: Client, branch: string) {
+    if (!gh.xcodeCloudSuite || this.lookedForXcodeCloud) return;
+    this.lookedForXcodeCloud = true;
+    for (const ref of new Set([branch, "dev"])) {
+      const suite = await gh.xcodeCloudSuite(s.fullName, ref).catch((e) => {
+        console.log(JSON.stringify({ msg: "xcode cloud look failed", repo: s.repoId, error: String(e).slice(0, 200) }));
+        return null;
+      });
+      if (!suite) continue;
+      if (suite.id !== s.xcodeCloudSuite) {
+        s.xcodeCloudSuite = suite.id;
+        this.log("xcode_cloud", `Xcode Cloud built this fork (${ref} branch). Noted only. Guardian changed nothing.`, `https://github.com/${s.fullName}/commit/${suite.sha}/checks`);
+      }
+      return;
+    }
+  }
+
   private async start(s: RepoState, gh: Client, wf: Workflow, branch: string, reason: string, manual = false) {
+    await this.noteXcodeCloud(s, gh, branch);
     const now = this.deps.now();
     if (s.mode === "dry") {
       if (wf.state !== "active") this.log("would_enable", `Dry run: would enable the workflow (${wf.state}).`);

@@ -229,6 +229,8 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
   ).results;
   // Repos the hourly sweep will look at. Repos from an install on all repositories wait for
   // the person to pick their apps instead, and are listed under "Installed, nothing protected".
+  // Repos where Guardian has seen an Xcode Cloud build (noted only, for following up by hand).
+  const xcodeCloud = (await env.DB.prepare("SELECT COUNT(DISTINCT repo_id) AS n FROM events WHERE kind = 'xcode_cloud'").first<{ n: number }>())?.n ?? 0;
   const waiting = (
     await env.DB.prepare(
       "SELECT COUNT(*) AS n FROM candidates c LEFT JOIN installations i ON i.installation_id = c.installation_id WHERE c.state = 'new' AND COALESCE(i.all_repos, 0) = 0",
@@ -265,7 +267,7 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
   const tiles = `<div class="tiles">
 ${tile("People", people)}${tile("Repos protected", totalRepos)}${tile("Needs a look", counts.attention ?? 0, "/admin?status=attention")}
 ${tile("Building or waiting", counts.building ?? 0, "/admin?status=building")}${tile("Paused", counts.paused ?? 0, "/admin?status=paused")}
-${tile("New this week", week, "/admin?sort=newest")}${tile("Waiting for you", pending.length)}</div>`;
+${tile("New this week", week, "/admin?sort=newest")}${tile("Waiting for you", pending.length)}${tile("Xcode Cloud seen", xcodeCloud, "/admin/activity?kind=xcode_cloud&range=all")}</div>`;
 
   const appOptions = APPS.map((a) => `<option value="${a.key}">${a.name}</option>`).join("");
   const pendingHtml = pending.length
@@ -604,6 +606,7 @@ const EVENT_LABEL: Record<string, string> = {
   add_ids_started: "Started Add Identifiers",
   add_ids_rerun: "Retried Add Identifiers",
   add_ids_done: "Add Identifiers done",
+  xcode_cloud: "Xcode Cloud seen",
   add_ids_failed: "Add Identifiers failed",
   add_ids_no_mac: "No Mac for Add Identifiers",
   would_add_ids: "Dry run: would run Add Identifiers",

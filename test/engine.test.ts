@@ -75,6 +75,7 @@ class FakeGitHub implements Client {
     this.calls.push("compare");
     return this.ahead;
   }
+  xcodeCloudSuite?: Client["xcodeCloudSuite"]; // set by the Xcode Cloud tests only
   newerCommits = 0; // commits on the branch after a run's commit
   async commitsSince() {
     this.calls.push("commitsSince");
@@ -2557,5 +2558,50 @@ describe("Add Identifiers", () => {
     expect(gh.mutations()).toEqual(["dispatch"]);
     expect(s.phase).toBe("following");
     expect(wantsAddIds(s)).toBe(false);
+  });
+});
+
+describe("Xcode Cloud (noted only)", () => {
+  it("notes an Xcode Cloud build once, changes nothing else, and looks once per wake", async () => {
+    const looks: string[] = [];
+    const withXcode = (id: number | null) => {
+      gh.xcodeCloudSuite = async (_f: string, ref: string) => {
+        looks.push(ref);
+        return ref === "dev" && id !== null ? { id, sha: "abc123" } : null;
+      };
+    };
+    // The monthly Sunday: a weekly check that starts a build.
+    now = utc("2027-01-10T08:43:00");
+    withXcode(77);
+    let e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["xcode_cloud", "enabled", "dispatched"]);
+    expect(gh.mutations()).toEqual(["enable", "dispatch"]); // same as without Xcode Cloud
+    expect(looks).toEqual(["main", "dev"]);
+    const note = e.events.find((x) => x.kind === "xcode_cloud")!;
+    expect(note.detail).toBe("Xcode Cloud built this fork (dev branch). Noted only. Guardian changed nothing.");
+    expect(note.runUrl).toBe(`https://github.com/${FULL}/commit/abc123/checks`);
+    expect(s.xcodeCloudSuite).toBe(77);
+
+    // The same Xcode Cloud build next week: not noted again. A new one is.
+    now = utc("2027-01-17T08:43:00");
+    e = engine();
+    const later = await e.wake({ ...s, phase: "idle", run: undefined, lastUploadAt: now - DAY, nextAt: now }, "alarm");
+    expect(kinds(e)).not.toContain("xcode_cloud");
+    withXcode(78);
+    e = engine();
+    await e.wake({ ...later, nextAt: now + 7 * DAY }, "check_now");
+    expect(kinds(e)).toContain("xcode_cloud");
+  });
+
+  it("never lets a failed look stop the check", async () => {
+    now = utc("2026-12-20T08:43:00");
+    gh.xcodeCloudSuite = async () => {
+      throw new GitHubError(403, "check-suites", "Resource not accessible by integration");
+    };
+    const e = engine();
+    const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
+    expect(kinds(e)).toEqual(["not_due"]);
+    expect(s.xcodeCloudSuite).toBeUndefined();
   });
 });
