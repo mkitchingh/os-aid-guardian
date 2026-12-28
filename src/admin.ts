@@ -326,16 +326,18 @@ ${rows
         .join("")}</table></div>`
     : "";
   const head = `${tiles}${pendingHtml}${waiting ? `<p class="muted">${waiting} newly added repo${waiting === 1 ? " is" : "s are"} still being looked at. They appear here within the hour.</p>` : ""}`;
-  if (!show) return shell("OS-AID Guardian admin", email, url.searchParams.get("notice"), `${head}\n<p><a href="/admin?show=1">Show everyone</a></p>`);
-  const body = `${head}
-<h2>Everyone</h2>
+  // Until Show is pressed, only the heading and the search controls, nothing below them.
+  const controls = `<h2>Everyone</h2>
 <form class="filters" method="get" action="/admin">
 <input type="hidden" name="show" value="1"><input type="search" name="q" value="${esc(q)}" placeholder="Search repo, account or email" aria-label="Search" style="min-width:260px">
 <select name="status" aria-label="Status"><option value="">Any status</option>${Object.entries(STATUS_LABEL)
     .map(([k, v]) => `<option value="${k}"${k === status ? " selected" : ""}>${v}</option>`)
     .join("")}</select>
 <select name="sort" aria-label="Sort">${column ? `<option value="${column.key}" selected>By ${column.label.toLowerCase()}${dir === "asc" ? ", up" : ", down"}</option>` : ""}<option value="attention"${sort === "attention" ? " selected" : ""}>Needs a look first</option><option value="name"${sort === "name" ? " selected" : ""}>Name</option><option value="newest"${sort === "newest" ? " selected" : ""}>Newest signups</option><option value="expiry"${sort === "expiry" ? " selected" : ""}>Expiring soonest</option></select>
-${column ? `<input type="hidden" name="dir" value="${dir}">` : ""}<button>Show</button>${q || status || column ? ` <a href="/admin?show=1">Clear</a>` : ""}</form>
+${column ? `<input type="hidden" name="dir" value="${dir}">` : ""}<button>Show</button>${q || status || column ? ` <a href="/admin?show=1">Clear</a>` : ""}</form>`;
+  if (!show) return shell("OS-AID Guardian admin", email, url.searchParams.get("notice"), `${head}\n${controls}`);
+  const body = `${head}
+${controls}
 <div class="box">${table}</div>
 <p class="muted">${matched} repo${matched === 1 ? "" : "s"}${pages > 1 ? `, page ${page} of ${pages}` : ""}.
 ${page > 1 ? `<a href="${link({ page: page - 1 })}">Previous</a>` : ""} ${page < pages ? `<a href="${link({ page: page + 1 })}">Next</a>` : ""}</p>${unprotectedHtml}`;

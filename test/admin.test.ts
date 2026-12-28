@@ -23,7 +23,11 @@ describe("admin table", () => {
     expect(home).toContain("Repos protected");
     expect(home).toContain("Waiting for your approval");
     expect(home).toContain("zed/LoopCopy");
-    expect(home).toContain('href="/admin?show=1">Show everyone');
+    expect(home).toContain("<h2>Everyone</h2>");
+    expect(home).toContain('name="show" value="1"');
+    expect(home).toContain("<button>Show</button>");
+    expect(home).not.toContain("Show everyone");
+    expect(home).not.toContain("<table><tr><th><a class=\"sort\"");
     expect(home).not.toContain('href="/admin/repos/9"');
     expect(home).not.toContain("Installed, nothing protected");
     const all = await (await adminHome(env, "me@example.com", new URL("https://x/admin?show=1"))).text();
