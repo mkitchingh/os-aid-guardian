@@ -292,11 +292,23 @@ describe("turning it on, and pressing a step", () => {
     expect(storage.alarm()).toBeNull();
   });
 
-  it("not for an app that has been built, and not while a build runs", async () => {
+  it("not for an app that has been built", async () => {
     await storage.put("state", state({ lastUploadAt: NOW - 86400_000 }));
     expect(await g.setSetupHelp(true)).toBe("This app has already been built, so it doesn't need setup help.");
-    await storage.put("state", state({ setup: { done: {} }, phase: "following", run: { id: 5, url: "u", startedBy: "guardian", retries: 0, firstSeenAt: NOW } }));
-    expect(await g.startSetup("secrets")).toBe("A build is running right now. Try again when it's done.");
+  });
+
+  it("a press stops Guardian working on a build: the ASAP request and the build it was trying, even while paused", async () => {
+    await storage.put("state", state({ paused: true, setup: { done: {} }, asap: { setAt: NOW - 3 * 3600_000, nextAt: NOW - 3 * 3600_000, nights: 0, tries: 5, tonight: 5 }, phase: "following", run: { id: 5, url: "u", startedBy: "guardian", retries: 4, firstSeenAt: NOW, asap: true } }));
+    expect(await g.startSetup("secrets")).toBe("Got it. Guardian is starting it now and will keep trying if GitHub has no Mac free.");
+    const s = (await storage.get("state")) as RepoState;
+    expect(s.asap).toBeUndefined();
+    expect(s.run).toBeUndefined();
+    expect(s.phase).toBe("idle");
+    expect(s.setup!.current).toMatchObject({ step: "secrets", tries: 0 });
+    expect(storage.alarm()).toBe(NOW);
+    const ev = (await db.prepare("SELECT kind FROM events WHERE repo_id = 7 ORDER BY id").all<{ kind: string }>()).results.map((e) => e.kind);
+    expect(ev).toEqual(["setup_stopped_build", "setup_asked"]);
+    expect((await db.prepare("SELECT asap_since FROM repos WHERE repo_id = 7").first<{ asap_since: number | null }>())!.asap_since).toBeNull();
   });
 });
 

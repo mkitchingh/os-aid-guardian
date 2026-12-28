@@ -460,16 +460,26 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
-  // The person pressed a setup step on their page.
+  // The person pressed a setup step on their page. A build can't work before
+  // setup is done, so Guardian stops working on one: a Build ASAP request is
+  // dropped and a build it was trying is no longer followed or restarted. A
+  // build already on GitHub is left to end on its own.
   async startSetup(step: SetupStep): Promise<string> {
     return this.serial(async () => {
       const s = await this.load();
       if (!s?.setup || s.lastUploadAt) return "Setup help isn't on for this app.";
       if (s.setup.current) return "Guardian is already running a setup step. Wait for it to finish.";
-      if (s.run) return "A build is running right now. Try again when it's done.";
+      const events: { kind: string; detail: string }[] = [];
+      if (s.asap || s.run) {
+        events.push({ kind: "setup_stopped_build", detail: "Stopped trying to build until setup is done. Press Build as soon as possible after setup." });
+        s.asap = undefined;
+        s.run = undefined;
+        if (s.phase === "following" || s.phase === "retry_wait") s.phase = "idle";
+      }
       s.setup.current = { step, tries: 0, nextAt: Date.now(), startedAt: Date.now() };
       s.setup.note = undefined;
-      await this.persist(s, [{ kind: "setup_asked", detail: `You asked Guardian to run ${SETUP_STEPS[step].label}.` }]);
+      events.push({ kind: "setup_asked", detail: `You asked Guardian to run ${SETUP_STEPS[step].label}.` });
+      await this.persist(s, events);
       return "Got it. Guardian is starting it now and will keep trying if GitHub has no Mac free.";
     });
   }
