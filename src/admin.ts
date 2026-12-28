@@ -6,6 +6,7 @@ import type { Env } from "./guardian";
 import { FROM, noteEmail, testEmail } from "./notify";
 import { esc } from "./html";
 import { TESTFLIGHT_DAYS } from "./decide";
+import { SETUP_STEPS } from "./setup";
 import { DAY } from "./time";
 
 // The operator's pages: totals, the approval queue, a searchable table of
@@ -451,6 +452,11 @@ export async function checkNow(env: Env, repoId: number): Promise<string> {
   if (before?.lastCheckAt && Date.now() - before.lastCheckAt < 30_000) return "Checked moments ago. The result is below.";
   const s = await stub.checkNow();
   if (!s) return "Nothing to check.";
+  // When Guardian didn't run a check, say why, not the result of an earlier build.
+  if (s.setup?.current) return `Setup help is running ${SETUP_STEPS[s.setup.current.step].label}, so Guardian didn't check for a build.`;
+  if (s.paused) return "Protection is paused, so Guardian didn't check anything or start a build.";
+  if (s.checkOnly) return "This repo is only being checked. Guardian looked at its recent builds and started nothing.";
+  if (before?.run && s.run?.id === before.run.id && (s.phase === "following" || s.phase === "retry_wait")) return "A build is already under way, so Guardian kept working on it and started nothing new.";
   const code = s.lastOutcome ?? "";
   const plain = RESULTS[code] ?? (PROBLEMS[code] ? `Needs a look: ${PROBLEMS[code]}.` : "See the events below.");
   return `Check finished. ${plain}`;

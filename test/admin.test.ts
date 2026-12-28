@@ -270,3 +270,32 @@ describe("help page", () => {
     for (const src of imgs) expect(existsSync(`public${src}`)).toBe(true);
   });
 });
+
+describe("Check now message", () => {
+  const run = async (before: Record<string, unknown>, after: Record<string, unknown>) => {
+    const { checkNow } = await import("../src/admin");
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (9, 'someone/Trio', 5, 'trio', 'paused', 'live', 0)`);
+    const stub = { state: async () => before, checkNow: async () => after };
+    const env = { DB: db, REPO_GUARDIAN: { idFromName: (n: string) => n, get: () => stub } } as unknown as Env;
+    return checkNow(env, 9);
+  };
+  // lastOutcome "building" is left over from an earlier build in every case below.
+  const old = { lastOutcome: "building", phase: "idle" };
+
+  it("says nothing was checked while setup help runs a step, or protection is paused", async () => {
+    expect(await run(old, { ...old, paused: true, setup: { done: [], current: { step: "secrets" } } })).toBe("Setup help is running the Validate Secrets action, so Guardian didn't check for a build.");
+    expect(await run(old, { ...old, paused: true })).toBe("Protection is paused, so Guardian didn't check anything or start a build.");
+  });
+
+  it("says when it only looked, or kept following a build already under way", async () => {
+    expect(await run(old, { ...old, checkOnly: true })).toBe("This repo is only being checked. Guardian looked at its recent builds and started nothing.");
+    const r = { id: 42 };
+    expect(await run({ ...old, phase: "following", run: r }, { ...old, phase: "following", run: r })).toBe("A build is already under way, so Guardian kept working on it and started nothing new.");
+  });
+
+  it("reports a real check's result as before", async () => {
+    expect(await run(old, { lastOutcome: "building", phase: "following", run: { id: 43 } })).toBe("Check finished. A build is due, so Guardian started it.");
+    expect(await run(old, { lastOutcome: "not_due", phase: "idle" })).toBe("Check finished. No build is due right now.");
+  });
+});
