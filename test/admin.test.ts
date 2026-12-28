@@ -299,3 +299,15 @@ describe("Check now message", () => {
     expect(await run(old, { lastOutcome: "not_due", phase: "idle" })).toBe("Check finished. No build is due right now.");
   });
 });
+
+describe("repos still being looked at", () => {
+  it("counts only repos the sweep will look at, not ones from an install on all repositories", async () => {
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, all_repos) VALUES (5, 'picked', 'User', 0, 0, 0), (6, 'everything', 'User', 0, 0, 1)`);
+    db.raw.exec(`INSERT INTO candidates (repo_id, full_name, installation_id, state, created_at, updated_at) VALUES (10, 'picked/Trio', 5, 'new', 0, 0), (11, 'everything/a', 6, 'new', 0, 0), (12, 'everything/b', 6, 'new', 0, 0)`);
+    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text();
+    expect(html).toContain("1 newly added repo is still being looked at.");
+    db.raw.exec(`DELETE FROM candidates WHERE repo_id = 10`);
+    expect(await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text()).not.toContain("still being looked at");
+  });
+});
