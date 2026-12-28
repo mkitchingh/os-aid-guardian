@@ -108,6 +108,7 @@ export function homePage(opts: { signupOpen: boolean; signedIn: string | null; n
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
+<p role="note" style="margin:0 0 32px;padding:14px 18px;border:1px solid #E9C95B;border-radius:12px;background:#FFF6D6;font-size:17px"><strong>Using Xcode Cloud?</strong> If you build an app with Xcode Cloud, don't use Guardian for that app too. They will conflict. <a href="/help">What to do</a></p>
 <section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
   <div style="flex:1 1 460px;min-width:0">
     <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
