@@ -1,7 +1,8 @@
 import { wordsIn } from "./words";
 import { appByKey } from "./apps";
 import { ERRORS_PAGE, RUN_ADD_IDS, RUN_AGAIN } from "./failure";
-import type { GuardianEvent, RepoState } from "./state";
+import type { GuardianEvent, RepoState, SetupStep } from "./state";
+import { APP_GROUP_HELP, SETUP_STEPS } from "./setup";
 import { DAY } from "./time";
 import { daysLeft, expiryWords, TESTFLIGHT_DAYS } from "./decide";
 import { HEALTHY } from "./outcomes";
@@ -30,6 +31,12 @@ function daysLeftOf(s: RepoState, now: number): number | null {
 // Decide whether this wake deserves an email. `emailed` is the key of the last
 // email sent for this repo, or null.
 export function planEmail(next: RepoState, emailed: string | null, now: number): { send: EmailPlan | null; emailed: string | null } {
+  // A setup step the person asked for finished: one note, even while paused.
+  const n = next.setup?.note;
+  if (n && now - n.at < STALE_NOTE) {
+    const key = `setup:${n.step}:${n.result}:${n.at}`;
+    if (key !== emailed) return { send: { key, kind: `setup_${n.result}` }, emailed: key };
+  }
   if (next.paused) return { send: null, emailed };
   // Never the same success note twice, whatever woke the repo, and never a
   // stale one: a note more than 12 hours old is news nobody needs.
@@ -267,6 +274,40 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         todo: identifierSteps(s) ?? [],
         runUrl: n?.runUrl,
         runLabel: "Open Add Identifiers on GitHub",
+      };
+    }
+    case "setup_done":
+    case "setup_failed":
+    case "setup_no_mac": {
+      const n = s?.setup?.note;
+      const step = SETUP_STEPS[n?.step ?? "secrets"];
+      const next: Record<SetupStep, string[]> = {
+        secrets: ["On your Guardian page, press Start next to Add identifiers."],
+        identifiers: [
+          `In your Apple Developer account, add the App Group to your ${app} identifiers. Only you can do this step.${APP_GROUP_HELP[s?.appKey ?? ""] ? ` How: ${APP_GROUP_HELP[s!.appKey]}` : ""}`,
+          "Then, on your Guardian page, press Start next to Create certificates.",
+        ],
+        certs: ["Setup is done. On your Guardian page, press Build as soon as possible. If protection is paused, press Resume first."],
+      };
+      const what =
+        kind === "setup_done"
+          ? `Guardian ran ${step.label} in ${repo} and it worked.`
+          : kind === "setup_failed"
+            ? `Guardian ran ${step.label} in ${repo}, but it failed. That usually means something in your setup needs fixing.`
+            : `Guardian tried ${step.label} in ${repo} several times, but GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup.`;
+      return {
+        subject: kind === "setup_done" ? `${app} setup: ${step.name.toLowerCase()} worked` : kind === "setup_failed" ? `${app} setup: ${step.name.toLowerCase()} failed` : `${app} setup: GitHub had no Mac to ${step.name.toLowerCase()}`,
+        headline: kind === "setup_done" ? `${step.name}: done` : kind === "setup_failed" ? `${step.name} didn't work` : `GitHub had no Mac for ${step.name.toLowerCase()}`,
+        what,
+        todo:
+          kind === "setup_done"
+            ? next[n?.step ?? "secrets"]
+            : kind === "setup_failed"
+              ? ["Open the run on GitHub and read the first red step. It says what to fix.", "Fix it, then press Start again on your Guardian page."]
+              : ["Press Start again on your Guardian page. Late at night or early in the morning, US time, works best."],
+        runUrl: n?.url,
+        runLabel: "Open the run on GitHub",
+        footer: "You get this when a setup step you started finishes.",
       };
     }
     case "asap_morning": {
