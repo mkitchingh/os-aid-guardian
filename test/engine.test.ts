@@ -1,7 +1,7 @@
 import { planEmail, renderEmail } from "../src/notify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { APPS } from "../src/apps";
-import { ADD_IDS_TRIES, Engine, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
+import { ONE_SHOT_TRIES, Engine, TOKEN_RULES, UPLOAD_RULES } from "../src/engine";
 import { adoptForAsap, addIdsAt, wantsAddIds, capWait, holdForCheck, holidayRetry, noMacGap, startExpiringTries, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, progressOf, refreshSchedule } from "../src/rules";
 import { initialState, type Client, type RepoState } from "../src/state";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
@@ -2468,7 +2468,7 @@ describe("Add Identifiers", () => {
     let s = await failedBuild();
     s = await engine().wake(s, "alarm");
     s.failEmailed = "https://gh/runs/500";
-    for (let i = 1; i < ADD_IDS_TRIES; i++) {
+    for (let i = 1; i < ONE_SHOT_TRIES; i++) {
       now = s.nextAt + 15 * MINUTE;
       Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
       noMac(700);
@@ -2476,7 +2476,7 @@ describe("Add Identifiers", () => {
       now = s.nextAt;
       s = await engine().wake(s, "alarm");
     }
-    expect(s.addIds?.tries).toBe(ADD_IDS_TRIES);
+    expect(s.addIds?.tries).toBe(ONE_SHOT_TRIES);
     now = s.nextAt + 15 * MINUTE;
     Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
     const e = engine();
@@ -2484,9 +2484,9 @@ describe("Add Identifiers", () => {
     expect(kinds(e)).toEqual(["add_ids_no_mac"]);
     expect(s.addIdsNote).toMatchObject({ result: "no_mac", runUrl: `https://github.com/${LF}/actions/workflows/add_identifiers.yml` });
     const note = renderEmail("add_ids_no_mac", s, now);
-    expect(note.text).toContain(`Guardian tried the Add Identifiers action in ${LF} ${ADD_IDS_TRIES} times`);
+    expect(note.text).toContain(`Guardian tried the Add Identifiers action in ${LF} ${ONE_SHOT_TRIES} times`);
     expect(note.text).toContain("1. Run the Add Identifiers action yourself on GitHub.");
-    expect(gh.mutations().filter((m) => m.startsWith("rerun")).length).toBe(ADD_IDS_TRIES - 1);
+    expect(gh.mutations().filter((m) => m.startsWith("rerun")).length).toBe(ONE_SHOT_TRIES - 1);
   });
 
   it("waits for an Add Identifiers run GitHub can't read back yet instead of calling it deleted", async () => {

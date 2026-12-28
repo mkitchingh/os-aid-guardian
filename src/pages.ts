@@ -6,6 +6,8 @@ import { appByKey } from "./apps";
 import { BUILD_ON_CHECK } from "./outcomes";
 import type { Progress } from "./rules";
 import { DAY } from "./time";
+import { APP_GROUP_HELP, SETUP_ORDER, SETUP_STEPS } from "./setup";
+import type { SetupStep } from "./state";
 import { TESTFLIGHT_DAYS } from "./decide";
 
 // Public and signed-in pages, in the look of the approved mockup. Server
@@ -224,6 +226,7 @@ export interface RepoRow {
   waiting_mac?: number | null; // 1: a build is under way but GitHub hasn't given it a Mac yet
   email_due_at?: number | null; // protection pauses then if there's still no alert address
   email_paused?: number | null; // 1: paused because none came in time
+  setup?: string | null; // JSON SetupView: first-time setup help, when the admin turned it on
   activity?: { at: number; detail: string; run_url: string | null }[];
 }
 
@@ -401,7 +404,7 @@ export function checkCard(r: RepoRow, now: number): string {
     <h3 style="margin:0 0 6px;font-size:18px">Want Guardian to keep ${esc(app)} building?</h3>
     <p style="margin:0 0 12px;font-size:15px;color:#3C4450">Right now Guardian is only checking. Turn on protection and it turns your build back on when GitHub switches it off, starts a build when one is due, keeps trying when GitHub has no Mac, and emails you when something needs you.</p>
     <div class="btns"><form method="post" action="/apps/${r.repo_id}/protect" data-busy="Turning on..."><button class="primary">Turn on protection</button></form><form method="post" action="/apps/${r.repo_id}/recheck" data-busy="Checking..."><button>Check again</button></form></div>
-  </div>
+  </div>${setupBlock(r)}
 </article>`;
 }
 
@@ -410,6 +413,48 @@ export function checkCard(r: RepoRow, now: number): string {
 function checkLabel(r: RepoRow, tone: string): string {
   if (tone !== "warn" || r.status !== "attention" || !BUILD_ON_CHECK.has(r.last_outcome ?? "")) return "Check now";
   return r.last_outcome === "build_failed" ? "I fixed it, try again" : "Build now";
+}
+
+// What saveRepo stores for the page.
+interface SetupView {
+  done: Partial<Record<SetupStep, number>>;
+  current: { step: SetupStep; tries: number } | null;
+  last: { step: SetupStep; result: "failed" | "no_mac"; at: number; url: string } | null;
+}
+
+// First-time setup help: each step with where it stands, and a Start button
+// when nothing is running. The App Group step sits between identifiers and
+// certificates, because only the person can do it.
+function setupBlock(r: RepoRow): string {
+  if (!r.setup) return "";
+  const v = JSON.parse(r.setup) as SetupView;
+  const app = appByKey(r.app)?.name ?? r.app;
+  const busy = Boolean(v.current);
+  const start = (step: SetupStep, label: string) =>
+    busy ? "" : `<form method="post" action="/apps/${r.repo_id}/setup-${step}" data-busy="Starting..." style="margin-top:6px"><button${label === "Start" ? ' class="primary"' : ""}>${label}</button></form>`;
+  const item = (step: SetupStep) => {
+    const name = `<strong>${esc(SETUP_STEPS[step].name)}</strong>`;
+    if (v.current?.step === step) {
+      const status = v.current.tries <= 1 ? "Running now. If GitHub has no Mac free, Guardian keeps trying." : `GitHub had no Mac free. Guardian is on try ${v.current.tries}.`;
+      return `<li>${name}<br><span class="muted">${status}</span></li>`;
+    }
+    if (v.last?.step === step) {
+      const why = v.last.result === "failed" ? `Didn't work. <a href="${esc(v.last.url)}" target="_blank" rel="noopener">See what went wrong</a>, fix it, then start it again.` : "GitHub never had a Mac free. Start it again later. Late at night works best.";
+      return `<li>${name}<br><span style="color:#9A4708">${why}</span>${start(step, "Start again")}</li>`;
+    }
+    const done = v.done[step];
+    if (done) return `<li>${name}<br><span style="color:#1E7A46">Done ${t(done, "datetime")}</span>${start(step, "Run again")}</li>`;
+    return `<li>${name}${start(step, "Start")}</li>`;
+  };
+  const help = APP_GROUP_HELP[r.app];
+  const appGroup = `<li><strong>Add the App Group in your Apple account</strong><br><span class="muted">Only you can do this one.${help ? ` <a href="${esc(help)}" target="_blank" rel="noopener">How to add the App Group</a>` : ""}</span></li>`;
+  const [secrets, identifiers, certs] = SETUP_ORDER.map(item);
+  return `<section style="margin-top:20px;padding:16px;border-radius:12px;background:#EEF4FC" id="setup-${r.repo_id}">
+  <h3 style="margin:0 0 4px;font-size:18px">First-time setup help</h3>
+  <p class="muted" style="margin:0 0 14px;font-size:15px">Run each step in order. If GitHub has no Mac free, Guardian keeps trying for you.</p>
+  <ol style="margin:0;padding-left:22px;display:flex;flex-direction:column;gap:14px;font-size:16px">${secrets}${identifiers}${appGroup}${certs}</ol>
+  <p class="muted" style="margin:14px 0 0;font-size:15px">When setup is done, press Build as soon as possible to build ${esc(app)}. If protection is paused, press Resume first.</p>
+</section>`;
 }
 
 function card(r: RepoRow, now: number): string {
@@ -440,7 +485,7 @@ function card(r: RepoRow, now: number): string {
     <div><div class="k">Next monthly build</div><div class="v">${t(nextMonthlySunday(now), "date")}</div></div>
   </div>
   <div class="btns">${buttons}</div>
-  ${m.tone === "paused" ? "" : buildBlock(r)}
+  ${m.tone === "paused" ? "" : buildBlock(r)}${setupBlock(r)}
 </article>`;
 }
 

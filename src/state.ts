@@ -87,6 +87,8 @@ export interface RepoState {
   addIds?: AddIds;
   // Set for one wake when Guardian's own Add Identifiers run finished: the email with the next step.
   addIdsNote?: { at: number; result: AddIdsResult; runUrl: string };
+  // Present while the admin has first-time setup help on for this repo.
+  setup?: Setup;
   failure?: Failure & { runUrl: string; reread?: number | boolean }; // reread: the RULES_VERSION that last read the log // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
@@ -102,15 +104,32 @@ export interface RepoState {
 
 export type AddIdsResult = "done" | "failed" | "no_mac";
 
-export interface AddIds {
-  forRun: string; // the failed build this is for (its URL)
-  runId?: number; // the Add Identifiers run being followed
+// One run of a helper action (Add Identifiers, or a setup step) that Guardian
+// starts and restarts until GitHub gives it a Mac (see Engine.followOneShot).
+export interface OneShot {
+  runId?: number; // the run being followed
   url?: string;
   unreadSince?: number; // Guardian started that run, but GitHub couldn't show it yet
   tries: number; // runs started or restarted
   nextAt: number; // when to look again, or restart
   waiting?: boolean; // the last try got no Mac: restart it at nextAt
+}
+
+export interface AddIds extends OneShot {
+  forRun: string; // the failed build this is for (its URL)
   result?: AddIdsResult | "skipped"; // finished; skipped: dry run, nothing done
+}
+
+// First-time setup help, which the admin turns on for someone whose app has
+// never been built. They press each step on their page; Guardian runs it,
+// restarting it when GitHub has no Mac.
+export type SetupStep = "secrets" | "identifiers" | "certs";
+export type SetupResult = "done" | "failed" | "no_mac";
+export interface Setup {
+  done: Partial<Record<SetupStep, number>>; // when each step last worked
+  current?: OneShot & { step: SetupStep }; // the step running now
+  last?: { step: SetupStep; result: Exclude<SetupResult, "done">; at: number; url: string }; // the last step that didn't work
+  note?: { at: number; step: SetupStep; result: SetupResult; url: string }; // a step just finished: the email
 }
 
 export interface Asap {

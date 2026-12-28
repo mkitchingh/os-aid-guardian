@@ -4,6 +4,7 @@
 // The timing and retry rules it applies are in rules.ts.
 
 import { appByKey, type AppConfig } from "./apps";
+import { SETUP_STEPS } from "./setup";
 import { buildDue, classifyRun, daysLeft, expiryWords, gotMac, hasSchedule, recentRun, runStartedAt, uploadTime, type DueReason, type ForkSettings } from "./decide";
 import { explainFailure, failedStep, failureSummary, RULES_VERSION, withoutScripts } from "./failure";
 import { GitHubError, type Job, type Run, type Workflow } from "./github";
@@ -30,7 +31,7 @@ import {
   startExpiringTries,
   holdForCheck,
 } from "./rules";
-import type { AddIdsResult, Client, Deps, GuardianEvent, Phase, RepoState, TrackedRun } from "./state";
+import type { AddIdsResult, Client, Deps, GuardianEvent, OneShot, Phase, RepoState, SetupResult, TrackedRun } from "./state";
 import { DAY, FORK_RUN_GRACE, HOUR, inNight, inRegularNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd } from "./time";
 
 // The app's own explanation is often an error line far above the end of the log
@@ -63,14 +64,15 @@ export const STUCK_AFTER = 10 * HOUR;
 // restart but never queues its jobs, and the run then sits "queued" for good.
 // Once a restart has shown no jobs for this long, Guardian starts a new run.
 export const LOST_AFTER = 30 * MINUTE;
-// The Add Identifiers action (see Engine.addIdentifiers): its workflow and
-// main job, how often to look at it, how many tries for a Mac, and how long a
-// queued run is followed.
-export const ADD_IDS_WORKFLOW = "add_identifiers.yml";
+// Helper actions Guardian runs once and restarts until they get a Mac (see
+// Engine.followOneShot): how often to look at one, how many tries for a Mac,
+// and how long a queued run is followed.
+const ONE_SHOT_FOLLOW_EVERY = 5 * MINUTE;
+export const ONE_SHOT_TRIES = 12;
+const ONE_SHOT_STUCK = 6 * HOUR;
+// The Add Identifiers action (see Engine.addIdentifiers): its workflow and main job.
+export const ADD_IDS_WORKFLOW = SETUP_STEPS.identifiers.workflow;
 const ADD_IDS_JOB = "Add Identifiers";
-const ADD_IDS_FOLLOW_EVERY = 5 * MINUTE;
-export const ADD_IDS_TRIES = 12;
-const ADD_IDS_STUCK = 6 * HOUR;
 // How long Guardian waits for someone else's next attempt on a run they've
 // been restarting, once the last attempt has finished.
 export const OTHERS_GRACE = 30 * MINUTE;
@@ -128,6 +130,14 @@ export class Engine {
     if (!app) {
       this.attention(s, "config", `Unknown app ${s.appKey}.`);
       s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
+      return s;
+    }
+    // Setup help ends with the first build. A step the person started runs
+    // even while protection is paused or only checking, and nothing else runs
+    // alongside it.
+    if (s.setup && s.lastUploadAt && !s.setup.current) s.setup = undefined;
+    if (s.setup?.current) {
+      if (now >= s.setup.current.nextAt - MINUTE) await this.setupWake(s);
       return s;
     }
     if (s.paused) {
@@ -913,7 +923,7 @@ export class Engine {
     const follow = (run: Run) => {
       a.runId = run.id;
       a.url = run.html_url;
-      a.nextAt = now + ADD_IDS_FOLLOW_EVERY;
+      a.nextAt = now + ONE_SHOT_FOLLOW_EVERY;
     };
     const wf = await gh.getWorkflow(s.fullName, ADD_IDS_WORKFLOW);
     if (a.runId === undefined) {
@@ -942,45 +952,132 @@ export class Engine {
       a.unreadSince = run.unread ? now : undefined;
       return this.log("add_ids_started", "The build needs identifiers that the Add Identifiers action creates, so Guardian started it.", run.html_url);
     }
+    const end = await this.followOneShot(s, gh, wf, a, { label: "the Add Identifiers action", job: ADD_IDS_JOB, rerunKind: "add_ids_rerun" });
+    switch (end?.end) {
+      case undefined:
+        return;
+      case "gone":
+        return finish("failed", page, "add_ids_failed", "The Add Identifiers run Guardian was following was deleted on GitHub.");
+      case "stuck":
+        return finish("no_mac", page, "add_ids_no_mac", "The Add Identifiers action has been waiting for a Mac for hours, so Guardian stopped following it.");
+      case "no_mac":
+        return finish("no_mac", page, "add_ids_no_mac", `GitHub didn't give the Add Identifiers action a Mac in ${a.tries} tries.`);
+      case "done":
+        return finish("done", end.url, "add_ids_done", "Guardian ran the Add Identifiers action and it worked. Only the App Group step is left.");
+      case "failed":
+        return finish("failed", end.url, "add_ids_failed", "Guardian ran the Add Identifiers action, but it failed.");
+    }
+  }
+
+  // Runs the setup step, and keeps a GitHub problem from stopping it for good:
+  // it's tried again in 15 minutes.
+  private async setupWake(s: RepoState) {
+    const now = this.deps.now();
+    try {
+      await this.setupStep(s, await this.deps.client(s.installationId));
+    } catch (e) {
+      const cur = s.setup?.current;
+      if (!cur) return;
+      cur.nextAt = now + 15 * MINUTE;
+      this.log("setup_error", `Couldn't reach GitHub for ${SETUP_STEPS[cur.step].label} (${e instanceof GitHubError ? e.status : "error"}). Trying again in 15 minutes.`);
+    }
+  }
+
+  // A first-time setup step the person pressed on their page (see Setup).
+  // Guardian starts the step's action and restarts it when GitHub has no Mac.
+  private async setupStep(s: RepoState, gh: Client) {
+    const now = this.deps.now();
+    const setup = s.setup!;
+    const cur = setup.current!;
+    const step = SETUP_STEPS[cur.step];
+    const page = `https://github.com/${s.fullName}/actions/workflows/${step.workflow}`;
+    const finish = (result: SetupResult, url: string, detail: string) => {
+      setup.current = undefined;
+      if (result === "done") {
+        setup.done[cur.step] = now;
+        if (setup.last?.step === cur.step) setup.last = undefined;
+      } else setup.last = { step: cur.step, result, at: now, url };
+      setup.note = { at: now, step: cur.step, result, url };
+      this.log(`setup_${result}`, detail, url);
+    };
+    const wf = await gh.getWorkflow(s.fullName, step.workflow);
+    if (cur.runId === undefined) {
+      if (s.mode === "dry") {
+        setup.current = undefined;
+        return this.log("would_setup", `Dry run: would run ${step.label}.`);
+      }
+      if (this.capped(s, now, (at) => { cur.nextAt = at; })) return;
+      if (wf.state !== "active") await gh.enableWorkflow(s.fullName, wf.id);
+      const run = await this.dispatch(s, gh, wf.id, (await gh.getRepo(s.fullName)).default_branch, now);
+      if (!run) return finish("failed", page, `Guardian asked GitHub to run ${step.label}, but no run appeared.`);
+      cur.tries = 1;
+      cur.runId = run.id;
+      cur.url = run.html_url;
+      cur.unreadSince = run.unread ? now : undefined;
+      cur.nextAt = now + ONE_SHOT_FOLLOW_EVERY;
+      return this.log("setup_started", `Started ${step.label} for you.`, run.html_url);
+    }
+    const end = await this.followOneShot(s, gh, wf, cur, { label: step.label, rerunKind: "setup_rerun" });
+    switch (end?.end) {
+      case undefined:
+        return;
+      case "done":
+        return finish("done", end.url, `${capitalize(step.label)} worked.`);
+      case "failed":
+        return finish("failed", end.url, `${capitalize(step.label)} failed.`);
+      case "gone":
+        return finish("failed", page, `The run of ${step.label} was deleted on GitHub.`);
+      case "stuck":
+        return finish("no_mac", page, `${capitalize(step.label)} waited hours for a Mac, so Guardian stopped following it.`);
+      case "no_mac":
+        return finish("no_mac", page, `GitHub didn't give ${step.label} a Mac in ${cur.tries} tries.`);
+    }
+  }
+
+  // Follows a run of a helper action that Guardian started, restarting it when
+  // GitHub gave it no Mac. Returns how it ended, or nothing while it's still
+  // going. job: the job whose success means it worked; without one, the run's
+  // own result counts.
+  private async followOneShot(s: RepoState, gh: Client, wf: Workflow, o: OneShot, opts: { label: string; job?: string; rerunKind: string }): Promise<{ end: "done" | "failed" | "gone" | "stuck" | "no_mac"; url: string } | undefined> {
+    const now = this.deps.now();
     // Deleted on GitHub: there's nothing left to follow. A run Guardian started
     // moments ago may just not be readable yet: look again shortly.
-    const run = await gh.getRun(s.fullName, a.runId).catch((e) => {
-      if (e instanceof GitHubError && e.status === 404) return a.unreadSince && now - a.unreadSince < NEW_RUN_LAG ? undefined : null;
+    const run = await gh.getRun(s.fullName, o.runId!).catch((e) => {
+      if (e instanceof GitHubError && e.status === 404) return o.unreadSince && now - o.unreadSince < NEW_RUN_LAG ? undefined : null;
       throw e;
     });
     if (run === undefined) {
-      a.nextAt = now + 2 * MINUTE;
+      o.nextAt = now + 2 * MINUTE;
       return;
     }
-    a.unreadSince = undefined;
-    if (!run) return finish("failed", page, "add_ids_failed", "The Add Identifiers run Guardian was following was deleted on GitHub.");
+    o.unreadSince = undefined;
+    if (!run) return { end: "gone", url: o.url ?? "" };
     // Restarted already, by someone else when it isn't finished: then only follow it.
-    if (a.waiting && run.status === "completed") {
-      if (this.capped(s, now, (at) => { a.nextAt = at; })) return;
+    if (o.waiting && run.status === "completed") {
+      if (this.capped(s, now, (at) => { o.nextAt = at; })) return;
       if (wf.state !== "active") await gh.enableWorkflow(s.fullName, wf.id);
-      await gh.rerunFailedJobs(s.fullName, a.runId);
-      a.tries += 1;
-      a.waiting = undefined;
-      a.nextAt = now + ADD_IDS_FOLLOW_EVERY;
-      return this.log("add_ids_rerun", `GitHub didn't give the Add Identifiers action a Mac. Started try ${a.tries}.`, a.url);
-    }
-    a.waiting = undefined;
-    if (run.status !== "completed") {
-      if (now - runStartedAt(run) > ADD_IDS_STUCK) return finish("no_mac", page, "add_ids_no_mac", "The Add Identifiers action has been waiting for a Mac for hours, so Guardian stopped following it.");
-      a.nextAt = now + ADD_IDS_FOLLOW_EVERY;
+      await gh.rerunFailedJobs(s.fullName, o.runId!);
+      o.tries += 1;
+      o.waiting = undefined;
+      o.nextAt = now + ONE_SHOT_FOLLOW_EVERY;
+      this.log(opts.rerunKind, `GitHub didn't give ${opts.label} a Mac. Started try ${o.tries}.`, o.url);
       return;
     }
-    switch (classifyRun(run, await gh.listJobs(s.fullName, a.runId), ADD_IDS_JOB)) {
-      case "built":
-        return finish("done", run.html_url, "add_ids_done", "Guardian ran the Add Identifiers action and it worked. Only the App Group step is left.");
-      case "runner_start":
-        if (a.tries >= ADD_IDS_TRIES) return finish("no_mac", page, "add_ids_no_mac", `GitHub didn't give the Add Identifiers action a Mac in ${a.tries} tries.`);
-        a.waiting = true;
-        a.nextAt = now + this.gap(now, s);
-        return;
-      default:
-        return finish("failed", run.html_url, "add_ids_failed", "Guardian ran the Add Identifiers action, but it failed.");
+    o.waiting = undefined;
+    if (run.status !== "completed") {
+      if (now - runStartedAt(run) > ONE_SHOT_STUCK) return { end: "stuck", url: run.html_url };
+      o.nextAt = now + ONE_SHOT_FOLLOW_EVERY;
+      return;
     }
+    const verdict = classifyRun(run, await gh.listJobs(s.fullName, o.runId!), opts.job ?? "");
+    if (opts.job ? verdict === "built" : run.conclusion === "success") return { end: "done", url: run.html_url };
+    if (verdict === "runner_start") {
+      if (o.tries >= ONE_SHOT_TRIES) return { end: "no_mac", url: run.html_url };
+      o.waiting = true;
+      o.nextAt = now + this.gap(now, s);
+      return;
+    }
+    return { end: "failed", url: run.html_url };
   }
 
   // Right after a repo is added: look at what's already on GitHub so the person
@@ -1286,3 +1383,5 @@ function foundRun(run: Run, now: number): TrackedRun {
 
 // The "Check status" job, where every app tests GH_PAT, when it ran to the end.
 const passedCheckStatus = (j: Job) => /^check status/i.test(j.name.trim()) && j.conclusion === "success";
+
+const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);

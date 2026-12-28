@@ -4,8 +4,9 @@ import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
 import { Engine } from "./engine";
+import { SETUP_STEPS } from "./setup";
 import { addIdsAt, adoptForAsap, EMAIL_GRACE_DAYS, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, wantsAddIds } from "./rules";
-import { initialState, type Mode, type RepoState } from "./state";
+import { initialState, type Mode, type RepoState, type SetupStep } from "./state";
 import { DAY, inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
@@ -45,8 +46,9 @@ const ENROLL_GRACE = 10 * 60_000;
 // Notes about something that just happened. Each goes out once: the flag that
 // asks for it is cleared as soon as it's sent, so a later look or catch-up
 // can't send it again.
-const ONE_TIME = new Set(["built_by_guardian", "asap_morning", "add_ids_done", "add_ids_failed", "add_ids_no_mac"]);
+const ONE_TIME = new Set(["built_by_guardian", "asap_morning", "add_ids_done", "add_ids_failed", "add_ids_no_mac", "setup_done", "setup_failed", "setup_no_mac"]);
 function sent(s: RepoState, kind: string) {
+  if (kind.startsWith("setup_") && s.setup) s.setup.note = undefined;
   if (kind === "built_by_guardian") s.justBuilt = undefined;
   if (kind === "asap_morning") s.asapMorning = undefined;
   if (kind.startsWith("add_ids_")) s.addIdsNote = undefined;
@@ -85,8 +87,13 @@ export class RepoGuardian extends DurableObject<Env> {
 
   private async persist(s: RepoState, events: Engine["events"] = []): Promise<void> {
     await this.ctx.storage.put("state", s);
-    if (s.paused) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.min(s.nextAt, this.takeMailRetry(), s.asap && !s.run ? Math.max(s.asap.nextAt, Date.now()) : Infinity, wantsAddIds(s) ? Math.max(addIdsAt(s), Date.now()) : Infinity));
+    // A setup step the person started runs even while protection is paused.
+    const setupAt = s.setup?.current ? Math.max(s.setup.current.nextAt, Date.now()) : Infinity;
+    const mailAt = this.takeMailRetry();
+    if (s.paused) {
+      if (setupAt < Infinity) await this.ctx.storage.setAlarm(Math.min(setupAt, mailAt));
+      else await this.ctx.storage.deleteAlarm();
+    } else await this.ctx.storage.setAlarm(Math.min(s.nextAt, mailAt, setupAt, s.asap && !s.run ? Math.max(s.asap.nextAt, Date.now()) : Infinity, wantsAddIds(s) ? Math.max(addIdsAt(s), Date.now()) : Infinity));
     const now = Date.now();
     await addEvents(this.env.DB, s.repoId, events, now);
     await saveRepo(this.env.DB, s, now);
@@ -129,8 +136,9 @@ export class RepoGuardian extends DurableObject<Env> {
   // logs what it would send. A failed send is logged and never blocks the check.
   private async notify(next: RepoState, events: Engine["events"]): Promise<void> {
     const now = Date.now();
-    // Only checking: no alerts until the person turns on protection.
-    if (next.checkOnly) return;
+    // Only checking: no alerts until the person turns on protection, except
+    // about a setup step they asked for.
+    if (next.checkOnly && !next.setup?.note) return;
     // Just signed up: hold every email until the person has had time to say
     // they only came to check. Whatever is due then goes out.
     const graceUntil = (await this.ctx.storage.get<number>("graceUntil")) ?? 0;
@@ -143,6 +151,7 @@ export class RepoGuardian extends DurableObject<Env> {
     if (next.asapMorning && now - next.asapMorning.at >= STALE_NOTE) next.asapMorning = undefined;
     if (next.headsUp && now - next.headsUp.at >= STALE_NOTE) next.headsUp = undefined;
     if (next.addIdsNote && now - next.addIdsNote.at >= STALE_NOTE) next.addIdsNote = undefined;
+    if (next.setup?.note && now - next.setup.note.at >= STALE_NOTE) next.setup.note = undefined;
     const emailed = (await this.ctx.storage.get<string>("emailed")) ?? null;
     const plan = planEmail(next, emailed, now);
     if (!plan.send) {
@@ -428,6 +437,40 @@ export class RepoGuardian extends DurableObject<Env> {
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       if (s) await markRemoved(this.env.DB, s.repoId, Date.now());
+    });
+  }
+
+  // The admin turns first-time setup help on or off. Only for an app that has
+  // never been built; it ends by itself with the first build.
+  async setSetupHelp(on: boolean): Promise<string> {
+    return this.serial(async () => {
+      const s = await this.load();
+      if (!s) return "Repo not found.";
+      if (on) {
+        if (s.lastUploadAt) return "This app has already been built, so it doesn't need setup help.";
+        if (s.setup) return "Setup help is already on.";
+        s.setup = { done: {} };
+        await this.persist(s, [{ kind: "setup_help_on", detail: "First-time setup help turned on for you." }]);
+        return "Setup help is on. They'll see the setup steps on their page.";
+      }
+      if (!s.setup) return "Setup help is already off.";
+      s.setup = undefined;
+      await this.persist(s, [{ kind: "setup_help_off", detail: "First-time setup help turned off." }]);
+      return "Setup help is off.";
+    });
+  }
+
+  // The person pressed a setup step on their page.
+  async startSetup(step: SetupStep): Promise<string> {
+    return this.serial(async () => {
+      const s = await this.load();
+      if (!s?.setup || s.lastUploadAt) return "Setup help isn't on for this app.";
+      if (s.setup.current) return "Guardian is already running a setup step. Wait for it to finish.";
+      if (s.run) return "A build is running right now. Try again when it's done.";
+      s.setup.current = { step, tries: 0, nextAt: Date.now() };
+      s.setup.note = undefined;
+      await this.persist(s, [{ kind: "setup_asked", detail: `You asked Guardian to run ${SETUP_STEPS[step].label}.` }]);
+      return "Got it. Guardian is starting it now and will keep trying if GitHub has no Mac free.";
     });
   }
 

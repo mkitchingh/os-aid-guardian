@@ -35,6 +35,7 @@ interface RepoRow {
   token_no_workflow?: number | null;
   waiting_mac?: number | null;
   push_until?: number | null;
+  setup?: string | null;
 }
 
 interface EventRow {
@@ -85,6 +86,12 @@ function pushButton(r: RepoRow): string {
   return on
     ? ` <form method="post" action="/admin/repos/${r.repo_id}/unpush" class="inline"><button>Stop back-to-back tries</button></form> <span class="muted">On until ${esc(fmt(r.push_until!))}</span>`
     : ` <form method="post" action="/admin/repos/${r.repo_id}/push" class="inline" data-busy="Turning on..."><button>Try back to back until 7 AM</button></form>`;
+}
+
+// First-time setup help (see Setup in state.ts): only for an app that has never been built.
+function setupButton(r: RepoRow): string {
+  if (r.setup) return ` <form method="post" action="/admin/repos/${r.repo_id}/setup-off" class="inline"><button>Turn off setup help</button></form> <span class="muted">Setup help is on</span>`;
+  return r.last_upload_at ? "" : ` <form method="post" action="/admin/repos/${r.repo_id}/setup-on" class="inline" data-busy="Turning on..."><button>Turn on setup help</button></form>`;
 }
 
 export function sentence(r: RepoRow): string {
@@ -376,7 +383,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <input id="c${r.repo_id}" name="cc" type="text" value="${esc(splitCc(r.notify_cc).join(", "))}" placeholder="none (only you can see this)" style="min-width:260px"><button>Save</button></form>
 <div style="display:flex;flex-wrap:wrap;gap:8px">
 <form method="post" action="/admin/repos/${r.repo_id}/test-email" class="inline" data-busy="Sending..."><button${r.notify_email || r.notify_cc ? "" : " disabled"}>Send test email</button></form>
-<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>${pushButton(r)}${r.check_only ? `<form method="post" action="/admin/repos/${r.repo_id}/protect" class="inline" data-busy="Turning on..."><button>Turn on protection</button></form>` : ""}
+<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>${pushButton(r)}${setupButton(r)}${r.check_only ? `<form method="post" action="/admin/repos/${r.repo_id}/protect" class="inline" data-busy="Turning on..."><button>Turn on protection</button></form>` : ""}
 <a href="/admin/emails?repo=${r.repo_id}" style="align-self:center">Sent emails</a>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>

@@ -1,3 +1,4 @@
+import type { SetupStep } from "./state";
 import { pruneSent, recordSent } from "./sent";
 import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
@@ -217,7 +218,7 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   const back = (path: string, notice: string) => Response.redirect(`${url.origin}${path}?notice=${encodeURIComponent(notice)}`, 303);
 
-  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note|protect|push|unpush)$/);
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note|protect|push|unpush|setup-on|setup-off)$/);
   if (m) {
     const repoId = Number(m[1]);
     let notice: string;
@@ -225,6 +226,7 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
     else if (m[2] === "protect") notice = (await guardian(env, repoId).protect(true)) ? "Protection is on. No email was sent." : "Protection was already on.";
     else if (m[2] === "push") notice = (await guardian(env, repoId).setPush(nextMorning(Date.now()))) ? "Back-to-back tries are on until about 7 AM Central." : "Repo not found.";
     else if (m[2] === "unpush") notice = (await guardian(env, repoId).setPush(null)) ? "Back-to-back tries are off." : "Repo not found.";
+    else if (m[2] === "setup-on" || m[2] === "setup-off") notice = await guardian(env, repoId).setSetupHelp(m[2] === "setup-on");
     else if (m[2] === "email") {
       notice = await setAlertEmail(env, repoId, String((await req.formData()).get("email") ?? ""));
       await guardian(env, repoId).catchUpEmail().catch(() => undefined);
@@ -434,7 +436,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
 
-  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|build|stop|schedule|unschedule|autobuild-on|autobuild-off|protect|recheck)$/);
+  const m = url.pathname.match(/^\/apps\/(\d+)\/(check|pause|resume|build|stop|schedule|unschedule|autobuild-on|autobuild-off|protect|recheck|setup-secrets|setup-identifiers|setup-certs)$/);
   if (req.method === "POST" && m) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
     const repoId = Number(m[1]);
@@ -443,6 +445,9 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     let notice: string;
     if (m[2] === "check") {
       notice = await checkNow(env, repoId);
+    } else if (m[2]!.startsWith("setup-")) {
+      if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
+      notice = await guardian(env, repoId).startSetup(m[2]!.slice(6) as SetupStep);
     } else if (m[2] === "protect" || m[2] === "recheck") {
       if (!(await isEnrolled(env, repoId))) return new Response("Not found", { status: 404 });
       if (m[2] === "recheck") {
