@@ -161,6 +161,10 @@ export function wordsPage(signedIn: string | null): Response {
 const HELP: { q: string; a: string }[] = [
   { q: 'My page says "waiting for a Mac." Is something wrong?', a: "<p>No. GitHub is busy and hasn't given your build a Mac yet. Guardian keeps trying, mostly overnight US time when Macs are free. You don't need to do anything.</p>" },
   {
+    q: "I'm switching an app to Xcode Cloud. What do I do?",
+    a: '<p>Press <strong>Pause</strong> on your Guardian page for that app first. Guardian then leaves it alone: it won\'t start builds or turn the GitHub build back on.</p><p>Not using Guardian for that app anymore? You can <a href="https://github.com/settings/installations">remove it from Guardian on GitHub</a> instead.</p><p>If you leave Guardian on, it turns the GitHub build back on and the two builds clash.</p>',
+  },
+  {
     q: "GitHub says my build workflow is disabled.",
     a: `<p>That's normal. GitHub keeps turning build workflows off on its own. That's one of the main reasons Guardian exists. GitHub may say it was disabled manually, even though you didn't do it. You don't need to turn it back on. Guardian turns it on each time it starts a build, so it may show as disabled again between builds.</p><img src="/img/faq-github-disabled.webp" alt="GitHub saying a build workflow was disabled" width="682" height="148" loading="lazy" class="shot">`,
   },
