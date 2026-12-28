@@ -17,6 +17,9 @@ export class GitHubError extends Error {
   }
 }
 
+// Apple's Xcode Cloud GitHub app (github.com/apps/xcode-cloud).
+export const XCODE_CLOUD_APP_ID = 117084;
+
 export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface Repo {
@@ -296,6 +299,22 @@ export class RepoClient {
   async commitsSince(full: string, sha: string, branch: string): Promise<number> {
     const res = await this.get<{ ahead_by: number }>(`/repos/${full}/compare/${encodeURIComponent(sha)}...${encodeURIComponent(branch)}`);
     return res.ahead_by;
+  }
+
+  // Xcode Cloud's check on the commit at ref, if it built that commit. Xcode
+  // Cloud's GitHub app leaves one on every commit it builds. Public forks need
+  // no extra permission. Null when there is none or the branch doesn't exist.
+  async xcodeCloudSuite(full: string, ref: string): Promise<{ id: number; sha: string } | null> {
+    try {
+      const res = await this.get<{ check_suites?: { id: number; head_sha: string }[] }>(
+        `/repos/${full}/commits/${encodeURIComponent(ref)}/check-suites?app_id=${XCODE_CLOUD_APP_ID}&per_page=1`,
+      );
+      const suite = res.check_suites?.[0];
+      return suite ? { id: suite.id, sha: suite.head_sha } : null;
+    } catch (e) {
+      if (e instanceof GitHubError && (e.status === 404 || e.status === 422)) return null;
+      throw e;
+    }
   }
 
   // The workflow file as it is on the branch. Forks of public repos are public,

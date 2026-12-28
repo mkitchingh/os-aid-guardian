@@ -89,6 +89,7 @@ export interface RepoState {
   addIdsNote?: { at: number; result: AddIdsResult; runUrl: string };
   // Present while the admin has first-time setup help on for this repo.
   setup?: Setup;
+  xcodeCloudSuite?: number; // the latest Xcode Cloud check seen on the fork, so each is noted once
   failure?: Failure & { runUrl: string; reread?: number | boolean }; // reread: the RULES_VERSION that last read the log // why the last build failed, for the alert email
   noSchedule?: boolean; // the fork's build workflow has no schedule of its own
   autoBuilds?: boolean; // false: the person turned off builds Guardian starts on its own
@@ -158,6 +159,7 @@ export interface Client {
   getVariable(full: string, name: string): Promise<string | null>;
   upstreamAhead(full: string, branch: string, upstreamOwner: string): Promise<number>;
   commitsSince?(full: string, sha: string, branch: string): Promise<number>; // commits on the branch after sha
+  xcodeCloudSuite?(full: string, ref: string): Promise<{ id: number; sha: string } | null>; // Xcode Cloud's check on the commit at ref
   enableWorkflow(full: string, workflowId: number): Promise<void>;
   workflowSource(full: string, branch: string, path: string): Promise<string | null>;
   dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;
