@@ -50,19 +50,28 @@ export const RECONCILE_PER_SWEEP = 2;
 
 // ---------- Installations ----------
 
-// selection: GitHub's repository_selection, when the source gave it.
-export async function upsertInstallation(db: D1Database, inst: { id: number; login: string; type?: string | null; selection?: string | null }, now: number) {
+type InstallationInfo = { id: number; login: string; type?: string | null; selection?: string | null };
+
+// selection: GitHub's repository_selection, when the source gave it. Writes
+// only when something changed, since the sweep passes every installation each hour.
+function installationStmt(db: D1Database, inst: InstallationInfo, now: number): D1PreparedStatement {
   const all = inst.selection === "all" ? 1 : inst.selection === "selected" ? 0 : null;
-  await db
+  return db
     .prepare(
       `INSERT INTO installations (installation_id, account_login, account_type, created_at, updated_at, removed_at, all_repos)
        VALUES (?1, ?2, ?3, ?4, ?4, NULL, ?5)
        ON CONFLICT (installation_id) DO UPDATE SET account_login = excluded.account_login,
          account_type = COALESCE(excluded.account_type, installations.account_type), updated_at = excluded.updated_at, removed_at = NULL,
-         all_repos = COALESCE(excluded.all_repos, installations.all_repos)`,
+         all_repos = COALESCE(excluded.all_repos, installations.all_repos)
+       WHERE installations.account_login IS NOT excluded.account_login OR installations.removed_at IS NOT NULL
+         OR (excluded.account_type IS NOT NULL AND installations.account_type IS NOT excluded.account_type)
+         OR (excluded.all_repos IS NOT NULL AND installations.all_repos IS NOT excluded.all_repos)`,
     )
-    .bind(inst.id, inst.login, inst.type ?? null, now, all)
-    .run();
+    .bind(inst.id, inst.login, inst.type ?? null, now, all);
+}
+
+export async function upsertInstallation(db: D1Database, inst: InstallationInfo, now: number) {
+  await installationStmt(db, inst, now).run();
 }
 
 export async function removeInstallation(d: EnrollDeps, installationId: number) {
@@ -344,10 +353,8 @@ export async function reconcile(d: EnrollDeps, cursor: { page: number; index: nu
     index = 0;
     insts = await d.gh.listInstallations(1);
   }
-  for (const i of insts) {
-    if (i.suspended_at) continue;
-    await upsertInstallation(d.db, { id: i.id, login: i.account.login, type: i.account.type, selection: i.repository_selection }, now);
-  }
+  const stmts = insts.filter((i) => !i.suspended_at).map((i) => installationStmt(d.db, { id: i.id, login: i.account.login, type: i.account.type, selection: i.repository_selection }, now));
+  if (stmts.length) await d.db.batch(stmts);
   for (let n = 0; n < RECONCILE_PER_SWEEP && index < insts.length; n++, index++) {
     const inst = insts[index]!;
     if (inst.suspended_at) continue;

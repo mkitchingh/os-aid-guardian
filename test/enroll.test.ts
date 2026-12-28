@@ -261,6 +261,30 @@ describe("enrollment flow", () => {
     expect(removed).toEqual([10]);
   });
 
+  it("saves an installation in the sweep only when something about it changed", async () => {
+    const row = () => d.db.prepare("SELECT account_login, updated_at, removed_at, all_repos FROM installations WHERE installation_id = 1").first<{ account_login: string; updated_at: number; removed_at: number | null; all_repos: number | null }>();
+    installs = [{ id: 1, account: { login: "u1", type: "User" }, repository_selection: "selected" }];
+    await reconcile(d, { page: 1, index: 0 });
+    const first = (await row())!;
+    expect(first.all_repos).toBe(0);
+    // Nothing changed: no write, so updated_at stays put.
+    await d.db.prepare("UPDATE installations SET updated_at = 5 WHERE installation_id = 1").run();
+    await reconcile(d, { page: 1, index: 0 });
+    expect((await row())!.updated_at).toBe(5);
+    // A rename, a switch to all repositories, or a removed install coming back each write.
+    installs = [{ id: 1, account: { login: "u1-renamed", type: "User" }, repository_selection: "selected" }];
+    await reconcile(d, { page: 1, index: 0 });
+    expect((await row())!.account_login).toBe("u1-renamed");
+    await d.db.prepare("UPDATE installations SET updated_at = 5 WHERE installation_id = 1").run();
+    installs = [{ id: 1, account: { login: "u1-renamed", type: "User" }, repository_selection: "all" }];
+    await reconcile(d, { page: 1, index: 0 });
+    expect((await row())!.all_repos).toBe(1);
+    expect((await row())!.updated_at).not.toBe(5);
+    await d.db.prepare("UPDATE installations SET removed_at = 9 WHERE installation_id = 1").run();
+    await reconcile(d, { page: 1, index: 0 });
+    expect((await row())!.removed_at).toBeNull();
+  });
+
   it("holds an install on all repositories until the person picks their apps, then protects only those", async () => {
     const fork = (id: number, full: string) => repo(id, full, { fork: true, source: { id: TRIO, full_name: "nightscout/Trio" } });
     repos.set("a/Trio", fork(1, "a/Trio"));
