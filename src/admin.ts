@@ -227,7 +227,13 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
        WHERE c.state = 'pending' ORDER BY c.created_at LIMIT 100`,
     ).all<PendingRow>()
   ).results;
-  const waiting = (await env.DB.prepare("SELECT COUNT(*) AS n FROM candidates WHERE state = 'new'").first<{ n: number }>())?.n ?? 0;
+  // Repos the hourly sweep will look at. Repos from an install on all repositories wait for
+  // the person to pick their apps instead, and are listed under "Installed, nothing protected".
+  const waiting = (
+    await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM candidates c LEFT JOIN installations i ON i.installation_id = c.installation_id WHERE c.state = 'new' AND COALESCE(i.all_repos, 0) = 0",
+    ).first<{ n: number }>()
+  )?.n ?? 0;
 
   const where = ["r.status != 'removed'"];
   const binds: (string | number)[] = [];
