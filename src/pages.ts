@@ -160,6 +160,15 @@ export function wordsPage(signedIn: string | null): Response {
 // Each answer is a sentence or two, or a few steps. Plain HTML, written here.
 const HELP: { q: string; a: string }[] = [
   { q: 'My page says "waiting for a Mac." Is something wrong?', a: "<p>No. GitHub is busy and hasn't given your build a Mac yet. Guardian keeps trying, mostly overnight US time when Macs are free. You don't need to do anything.</p>" },
+  {
+    q: "GitHub says my build workflow is disabled.",
+    a: `<p>That's normal. GitHub keeps turning build workflows off on its own. That's one of the main reasons Guardian exists. You don't need to turn it back on. Guardian turns it on each time it starts a build, so it may show as disabled again between builds.</p><img src="/img/faq-github-disabled.webp" alt="GitHub saying a build workflow was disabled" width="682" height="148" loading="lazy" class="shot">`,
+  },
+  {
+    q: "Where do I see what's happening?",
+    a: `<p>Your Guardian page shows the latest: if a build is running or waiting for a Mac, when Guardian tries next, and when your app stops working.</p><img src="/img/faq-guardian-page.webp" alt="A sample Guardian page for an app waiting for a Mac" width="656" height="633" loading="lazy" class="shot"><p>You can still see your builds on GitHub, in your fork's Actions tab. When GitHub has no Mac, Guardian restarts the same build instead of starting a new one, so GitHub lists it once. Open it to see every try.</p>`,
+  },
+  { q: "Can I still start builds on GitHub?", a: "<p>Yes. You can still run any workflow on GitHub yourself, the same as before.</p>" },
   { q: "When does Guardian start a build?", a: "<p>Every Sunday morning Guardian checks your fork. It starts a build if:</p><ul><li>there's a new version of your app, or</li><li>it's the monthly build week (the Sunday between the 8th and the 14th), or</li><li>your last TestFlight build is more than about a month old.</li></ul><p>If your app expires in about 10 days or less, Guardian doesn't wait for Sunday. It starts a build right away.</p>" },
   { q: 'How does "Build as soon as possible" work?', a: "<ol><li>Press <strong>Build as soon as possible</strong> on your app.</li><li>Guardian starts trying tonight, overnight US time, when GitHub has the most Macs free. It keeps restarting the build until it gets one.</li><li>No Mac all night? Guardian emails you in the morning and tries again the next night, for up to two weeks.</li><li>When the build lands in TestFlight, or fails and needs a fix, Guardian stops and emails you.</li></ol>" },
   { q: "What is holiday mode?", a: "<p>On days GitHub is usually quiet, like major holidays, Guardian turns on holiday mode. It tries builds all day instead of only overnight, so builds can land sooner. It turns off on its own afterward.</p>" },
@@ -170,7 +179,10 @@ const HELP: { q: string; a: string }[] = [
   { q: "My page says protection is paused.", a: "<p>If there's a <strong>Resume</strong> button, press it. If not, Guardian paused it because there's no alert email. Add one at the top of the page, and protection starts again right away.</p>" },
   { q: "My app isn't on my page.", a: "<p>You probably picked a different account on GitHub. If your app is at github.com/my-org/Trio, Guardian has to be installed on my-org. Press <strong>Add it on GitHub</strong> at the bottom of your page and pick that account.</p>" },
   { q: "I got a LoopFollow email saying one step is left.", a: "<p>Guardian ran Add Identifiers for you. Now add the LoopFollow App Group to the identifiers the email names, on developer.apple.com, then run the build again.</p>" },
-  { q: "Does Guardian see my Apple keys or change my code?", a: "<p>No. It never sees your keys or your GitHub token, and never changes your code.</p>" },
+  {
+    q: "Does Guardian change my repo or see my keys?",
+    a: "<p>No. Guardian never changes your code, files or data, and never sees your Apple keys or GitHub token. All it does is start your build workflows, and turn them back on when GitHub turns them off. A failed build is fixed the same way as always.</p>",
+  },
   { q: "How do I stop using Guardian?", a: '<p><a href="https://github.com/settings/installations">Uninstall it on GitHub</a>. It loses access right away.</p>' },
   { q: "Still stuck?", a: '<p>Tag <a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a> in any OS-AID Facebook group, or tag <a href="https://discord.com/users/294478657194295298">@mk_3000_</a> in the app\'s Discord.</p>' },
 ];
@@ -183,7 +195,7 @@ export function helpPage(signedIn: string | null, common: { cause: string; fix: 
 <p class="muted" style="margin:0 0 16px">The errors Guardian has seen most in the last few months, and how to fix them. Your Guardian page and email tell you which one you have.</p>
 <div class="card">${common.map((c) => item(c.cause, `<ol>${c.fix.map((x) => `<li>${linkify(esc(x))}</li>`).join("")}</ol>`)).join("\n")}</div>`
     : "";
-  const body = `<style>.help .card p{margin:0}.help .card ol,.help .card ul{margin:0;padding-left:22px}.help .card p+ul,.help .card ul+p{margin-top:8px}</style>
+  const body = `<style>.help .card p{margin:0}.help .card ol,.help .card ul{margin:0;padding-left:22px}.help .card p+ul,.help .card ul+p,.help .card p+p{margin-top:8px}.help .shot{display:block;max-width:100%;height:auto;margin:12px 0;border:1px solid #E2E6EC;border-radius:10px}</style>
 <main class="wrap help" style="padding-top:40px;max-width:760px">
 <h1 style="margin:0 0 28px;font-size:36px">FAQ &amp; Troubleshooting</h1>
 <div class="card">${HELP.map((h) => item(h.q, h.a)).join("\n")}</div>

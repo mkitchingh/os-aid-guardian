@@ -19,6 +19,10 @@ SIGNUP_OPEN = "true"
 #   GITHUB_CLIENT_SECRET    the App's client secret, for Sign in with GitHub
 #   ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAILS  admin page behind Cloudflare Access
 
+# Images for the help page. Served by Cloudflare directly; the Worker never runs for them.
+[assets]
+directory = "./public"
+
 [triggers]
 crons = ["17 * * * *", "*/10 * * * *"] # hourly sweep; welcome emails that are due
 

@@ -33,6 +33,9 @@ describe("admin table", () => {
     const all = await (await adminHome(env, "me@example.com", new URL("https://x/admin?show=1"))).text();
     expect(all).toContain('href="/admin/repos/9"');
     expect(all).toContain("Installed, nothing protected");
+    // Column widths are fixed shares, so long emails wrap instead of pushing Last sign-in off the page.
+    expect(all).toContain('<table class="everyone"><colgroup>');
+    expect((all.match(/<col style="width:[\d.]+%">/g) ?? []).length).toBe(9);
     expect(all).toContain('name="show" value="1"');
     // A tile link or a search shows the list too.
     expect(await (await adminHome(env, "me@example.com", new URL("https://x/admin?status=protected"))).text()).toContain('href="/admin/repos/9"');
@@ -250,5 +253,20 @@ describe("report", () => {
     expect(tileOf(all, "Builds Guardian started for people")).toBe("4");
     expect(all).toContain("<span>New version upstream</span><b>1</b>");
     expect(all).toContain('<a href="/admin/report" class="on">All time</a>');
+  });
+});
+
+describe("help page", () => {
+  it("explains a disabled workflow and shows where to see status, with pictures that ship with the site", async () => {
+    const { helpPage } = await import("../src/pages");
+    const { existsSync } = await import("node:fs");
+    const html = await helpPage(null).text();
+    expect(html).toContain("GitHub says my build workflow is disabled.");
+    expect(html).toContain("Where do I see what");
+    expect(html).toContain("Can I still start builds on GitHub?");
+    expect(html).toContain("Does Guardian change my repo or see my keys?");
+    const imgs = [...html.matchAll(/<img src="(\/img\/[^"]+)"/g)].map((m) => m[1]!);
+    expect(imgs).toHaveLength(2);
+    for (const src of imgs) expect(existsSync(`public${src}`)).toBe(true);
   });
 });
