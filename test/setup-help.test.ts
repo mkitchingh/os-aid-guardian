@@ -133,6 +133,26 @@ describe("setup steps, in the engine", () => {
     expect(s.paused).toBe(true);
   });
 
+  it("keeps trying for 24 hours from the press, well past the 12 tries other helper actions get", async () => {
+    const pressed = now;
+    let s = state({ setup: { done: {}, current: { step: "identifiers", tries: 0, nextAt: now, startedAt: now } } });
+    s = await engine().wake(s, "alarm");
+    let e = engine();
+    for (let i = 0; i < 200 && s.setup?.current; i++) {
+      Object.assign(gh.runs[0]!, { status: "completed", conclusion: "failure" });
+      gh.jobs.set(700, noMac(1));
+      now = Math.max(now + 15 * MINUTE, s.setup.current.nextAt);
+      e = engine();
+      s = await e.wake(s, "alarm");
+      if (s.setup?.current) expect(now).toBeLessThan(pressed + 24 * 60 * MINUTE + 30 * MINUTE);
+    }
+    expect(now).toBeGreaterThanOrEqual(pressed + 24 * 60 * MINUTE);
+    const tries = gh.calls.filter((c) => c.startsWith("rerun")).length + 1;
+    expect(tries).toBeGreaterThan(12);
+    expect(e.events.at(-1)).toMatchObject({ kind: "setup_no_mac", detail: `GitHub didn't give the Add Identifiers action a Mac in 24 hours of tries (${tries} tries).` });
+    expect(s.setup!.last).toMatchObject({ step: "identifiers", result: "no_mac" });
+  });
+
   it("turns the workflow back on first, and records a real failure with its run", async () => {
     let s = state({ setup: { done: {}, current: { step: "certs", tries: 0, nextAt: now } } });
     s = await engine().wake(s, "alarm");
@@ -186,6 +206,7 @@ describe("setup emails", () => {
     const s = state({ setup: { done: {}, last: { step: "secrets", result: "no_mac", at: NOW, url: "u" }, note: { at: NOW, step: "secrets", result: "no_mac", url: "u" } } });
     const msg = renderEmail("setup_no_mac", s, NOW);
     expect(msg.subject).toBe("Trio setup: GitHub had no Mac to check your secrets");
+    expect(msg.text).toContain("for 24 hours");
     expect(msg.text).toContain("not a problem with your setup");
   });
 });

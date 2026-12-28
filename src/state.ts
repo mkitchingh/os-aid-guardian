@@ -127,7 +127,7 @@ export type SetupStep = "secrets" | "identifiers" | "certs";
 export type SetupResult = "done" | "failed" | "no_mac";
 export interface Setup {
   done: Partial<Record<SetupStep, number>>; // when each step last worked
-  current?: OneShot & { step: SetupStep }; // the step running now
+  current?: OneShot & { step: SetupStep; startedAt?: number }; // the step running now, pressed at startedAt
   last?: { step: SetupStep; result: Exclude<SetupResult, "done">; at: number; url: string }; // the last step that didn't work
   note?: { at: number; step: SetupStep; result: SetupResult; url: string }; // a step just finished: the email
 }

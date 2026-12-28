@@ -294,7 +294,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           ? `Guardian ran ${step.label} in ${repo} and it worked.`
           : kind === "setup_failed"
             ? `Guardian ran ${step.label} in ${repo}, but it failed. That usually means something in your setup needs fixing.`
-            : `Guardian tried ${step.label} in ${repo} several times, but GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup.`;
+            : `Guardian tried ${step.label} in ${repo} for 24 hours, but GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup.`;
       return {
         subject: kind === "setup_done" ? `${app} setup: ${step.name.toLowerCase()} worked` : kind === "setup_failed" ? `${app} setup: ${step.name.toLowerCase()} failed` : `${app} setup: GitHub had no Mac to ${step.name.toLowerCase()}`,
         headline: kind === "setup_done" ? `${step.name}: done` : kind === "setup_failed" ? `${step.name} didn't work` : `GitHub had no Mac for ${step.name.toLowerCase()}`,

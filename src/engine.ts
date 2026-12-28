@@ -69,6 +69,9 @@ export const LOST_AFTER = 30 * MINUTE;
 // and how long a queued run is followed.
 const ONE_SHOT_FOLLOW_EVERY = 5 * MINUTE;
 export const ONE_SHOT_TRIES = 12;
+// A setup step the person pressed keeps trying this long instead: it has to get
+// done, and each try costs little.
+export const SETUP_TRY_FOR = DAY;
 const ONE_SHOT_STUCK = 6 * HOUR;
 // The Add Identifiers action (see Engine.addIdentifiers): its workflow and main job.
 export const ADD_IDS_WORKFLOW = SETUP_STEPS.identifiers.workflow;
@@ -1000,6 +1003,7 @@ export class Engine {
       setup.note = { at: now, step: cur.step, result, url };
       this.log(`setup_${result}`, detail, url);
     };
+    cur.startedAt ??= now;
     const wf = await gh.getWorkflow(s.fullName, step.workflow);
     if (cur.runId === undefined) {
       if (s.mode === "dry") {
@@ -1017,7 +1021,7 @@ export class Engine {
       cur.nextAt = now + ONE_SHOT_FOLLOW_EVERY;
       return this.log("setup_started", `Started ${step.label} for you.`, run.html_url);
     }
-    const end = await this.followOneShot(s, gh, wf, cur, { label: step.label, rerunKind: "setup_rerun" });
+    const end = await this.followOneShot(s, gh, wf, cur, { label: step.label, rerunKind: "setup_rerun", until: (cur.startedAt ?? now) + SETUP_TRY_FOR });
     switch (end?.end) {
       case undefined:
         return;
@@ -1030,15 +1034,15 @@ export class Engine {
       case "stuck":
         return finish("no_mac", page, `${capitalize(step.label)} waited hours for a Mac, so Guardian stopped following it.`);
       case "no_mac":
-        return finish("no_mac", page, `GitHub didn't give ${step.label} a Mac in ${cur.tries} tries.`);
+        return finish("no_mac", page, `GitHub didn't give ${step.label} a Mac in 24 hours of tries (${cur.tries} tries).`);
     }
   }
 
   // Follows a run of a helper action that Guardian started, restarting it when
-  // GitHub gave it no Mac. Returns how it ended, or nothing while it's still
-  // going. job: the job whose success means it worked; without one, the run's
-  // own result counts.
-  private async followOneShot(s: RepoState, gh: Client, wf: Workflow, o: OneShot, opts: { label: string; job?: string; rerunKind: string }): Promise<{ end: "done" | "failed" | "gone" | "stuck" | "no_mac"; url: string } | undefined> {
+  // GitHub gave it no Mac, ONE_SHOT_TRIES times or until `until`. Returns how it
+  // ended, or nothing while it's still going. job: the job whose success means
+  // it worked; without one, the run's own result counts.
+  private async followOneShot(s: RepoState, gh: Client, wf: Workflow, o: OneShot, opts: { label: string; job?: string; rerunKind: string; until?: number }): Promise<{ end: "done" | "failed" | "gone" | "stuck" | "no_mac"; url: string } | undefined> {
     const now = this.deps.now();
     // Deleted on GitHub: there's nothing left to follow. A run Guardian started
     // moments ago may just not be readable yet: look again shortly.
@@ -1072,7 +1076,7 @@ export class Engine {
     const verdict = classifyRun(run, await gh.listJobs(s.fullName, o.runId!), opts.job ?? "");
     if (opts.job ? verdict === "built" : run.conclusion === "success") return { end: "done", url: run.html_url };
     if (verdict === "runner_start") {
-      if (o.tries >= ONE_SHOT_TRIES) return { end: "no_mac", url: run.html_url };
+      if (opts.until !== undefined ? now >= opts.until : o.tries >= ONE_SHOT_TRIES) return { end: "no_mac", url: run.html_url };
       o.waiting = true;
       o.nextAt = now + this.gap(now, s);
       return;

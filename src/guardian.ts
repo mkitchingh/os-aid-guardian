@@ -467,7 +467,7 @@ export class RepoGuardian extends DurableObject<Env> {
       if (!s?.setup || s.lastUploadAt) return "Setup help isn't on for this app.";
       if (s.setup.current) return "Guardian is already running a setup step. Wait for it to finish.";
       if (s.run) return "A build is running right now. Try again when it's done.";
-      s.setup.current = { step, tries: 0, nextAt: Date.now() };
+      s.setup.current = { step, tries: 0, nextAt: Date.now(), startedAt: Date.now() };
       s.setup.note = undefined;
       await this.persist(s, [{ kind: "setup_asked", detail: `You asked Guardian to run ${SETUP_STEPS[step].label}.` }]);
       return "Got it. Guardian is starting it now and will keep trying if GitHub has no Mac free.";
