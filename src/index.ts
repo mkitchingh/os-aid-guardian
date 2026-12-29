@@ -1,3 +1,4 @@
+import { clearFormerAddresses, markFormer } from "./former";
 import type { SetupStep } from "./state";
 import { pruneSent, recordSent } from "./sent";
 import { iconResponse } from "./icons";
@@ -101,6 +102,8 @@ async function sweep(env: Env): Promise<void> {
     if (cf) await requireEmail(env, cf, now).catch((e) => console.log(JSON.stringify({ msg: "email deadline check failed", error: String(e) })));
     await refreshSchedules(env);
     await pruneSent(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "sent email cleanup failed", error: String(e) })));
+    await markFormer(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "former user check failed", error: String(e) })));
+    if (cf) await clearFormerAddresses(env.DB, cf, now, operatorEmails(env)).catch((e) => console.log(JSON.stringify({ msg: "former address cleanup failed", error: String(e) })));
     for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
       await guardian(env, id).poke();
     }

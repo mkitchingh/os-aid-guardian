@@ -322,3 +322,13 @@ describe("Xcode Cloud seen", () => {
     expect(html).toContain('<div class="k">Xcode Cloud seen</div><div class="v"><a href="/admin/activity?kind=xcode_cloud&range=all" style="color:inherit">2</a>');
   });
 });
+
+describe("former users", () => {
+  it("are counted on their own, not as People", async () => {
+    const db = makeD1();
+    db.raw.exec(`INSERT INTO installations (installation_id, account_login, created_at, updated_at, left_at) VALUES (5, 'here', 0, 0, NULL), (6, 'left', 0, 0, 10)`);
+    const html = await (await adminHome({ DB: db } as unknown as Env, "me@example.com", new URL("https://x/admin"))).text();
+    expect(html).toContain('<div class="k">People</div><div class="v">1</div>');
+    expect(html).toContain('<div class="k">Former users</div><div class="v"><a href="/admin/activity?kind=taken_off&range=all" style="color:inherit">1</a>');
+  });
+});

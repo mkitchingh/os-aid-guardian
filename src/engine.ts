@@ -52,6 +52,11 @@ export const TOKEN_RULES = 2;
 const ASAP_FOLLOW_EVERY = 5 * MINUTE;
 const PUSH_FOLLOW_EVERY = 2 * MINUTE;
 export const FOLLOW_EVERY = 15 * MINUTE;
+export const takenOffDetail = (what: "repo" | "install") =>
+  what === "install"
+    ? "The OS-AID Guardian app was removed from this GitHub account, so Guardian stopped protecting this repo."
+    : "This repo was taken off the OS-AID Guardian app on GitHub, so Guardian stopped protecting it.";
+
 // GitHub refusing the same repo this many wakes in a row stops the hourly retries.
 const REFUSALS_BEFORE_STOP = 3;
 const NEW_RUN_LAG = 30 * MINUTE; // how long a new run may be missing from GitHub's API before it counts as deleted
@@ -225,14 +230,15 @@ export class Engine {
   private async handleError(s: RepoState, e: unknown) {
     const now = this.deps.now();
     if (e instanceof GitHubError && [401, 403, 404].includes(e.status)) {
+      // The app was removed from the account: GitHub no longer hands out its token.
+      if (e.status === 404 && /^\/app\/installations\/\d+\/access_tokens$/.test(e.path)) return this.takenOff(s, "install");
+      const gh = await this.deps.client(s.installationId).catch(() => null);
+      // Taken off the app on GitHub, whether or not GitHub's notice reached Guardian.
+      if (gh && (await gh.grantsRepo?.(s.repoId).catch(() => null)) === false) return this.takenOff(s, "repo");
       // GitHub also answers 403 when it won't do one thing, such as starting a run
       // again that someone else already restarted. Only call access lost when the
       // repo itself can't be read.
-      const canRead = await this.deps
-        .client(s.installationId)
-        .then((gh) => gh.getRepo(s.fullName))
-        .then(() => true)
-        .catch(() => false);
+      const canRead = gh ? await gh.getRepo(s.fullName).then(() => true, () => false) : false;
       if (canRead) {
         // Reading a public repo works even where Guardian may not change it, so a
         // readable repo doesn't mean the refusal will clear. Stop asking after a
@@ -258,6 +264,16 @@ export class Engine {
     }
     this.log("error", e instanceof Error ? e.message : String(e));
     s.nextAt = now + (s.phase === "following" ? FOLLOW_EVERY : HOUR);
+  }
+
+  // The person took the repo off the app, or removed the app: nothing to do
+  // here any more. The caller drops the repo; no email, they meant it.
+  private takenOff(s: RepoState, what: "repo" | "install") {
+    s.gone = what;
+    s.run = undefined;
+    s.asap = undefined;
+    s.scheduled = undefined;
+    this.log("taken_off", takenOffDetail(what));
   }
 
   private settle(s: RepoState) {

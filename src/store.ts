@@ -32,6 +32,17 @@ export async function markRemoved(db: D1Database, repoId: number, now: number): 
   await db.prepare("UPDATE repos SET status = 'removed', next_check_at = NULL, updated_at = ?2 WHERE repo_id = ?1").bind(repoId, now).run();
 }
 
+// What GitHub's notice would have done, for a repo Guardian found taken off the
+// app (or whose whole install is gone) on its own.
+export async function markTakenOff(db: D1Database, repoId: number, wholeInstall: number | null, now: number): Promise<void> {
+  const stmts = [db.prepare("UPDATE candidates SET state = 'removed', updated_at = ?2 WHERE repo_id = ?1").bind(repoId, now)];
+  if (wholeInstall !== null) {
+    stmts.push(db.prepare("UPDATE installations SET removed_at = ?2, updated_at = ?2 WHERE installation_id = ?1 AND removed_at IS NULL").bind(wholeInstall, now));
+    stmts.push(db.prepare("UPDATE candidates SET state = 'removed', updated_at = ?2 WHERE installation_id = ?1 AND state != 'removed'").bind(wholeInstall, now));
+  }
+  await db.batch(stmts);
+}
+
 export async function addEvents(db: D1Database, repoId: number, events: GuardianEvent[], now: number): Promise<void> {
   if (events.length === 0) return;
   const stmt = db.prepare("INSERT INTO events (repo_id, at, kind, detail, run_url) VALUES (?1, ?2, ?3, ?4, ?5)");

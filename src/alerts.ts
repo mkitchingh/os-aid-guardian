@@ -80,6 +80,15 @@ export async function ensureDestination(c: CfConfig, email: string, fetcher: Fet
   return { tag: result.tag, email: result.email.toLowerCase(), verified: result.verified ?? null };
 }
 
+// Delete an address from the account. Already gone counts as done.
+export async function deleteDestination(c: CfConfig, tag: string, fetcher: Fetcher = fetch): Promise<void> {
+  try {
+    await cf(c, "DELETE", `/addresses/${tag}`, null, fetcher);
+  } catch (e) {
+    if (!(e instanceof CfError && e.status === 404)) throw e;
+  }
+}
+
 // ---------- The flows, against D1 ----------
 
 export interface AlertResult {

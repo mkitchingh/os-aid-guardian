@@ -3,14 +3,14 @@ import { cfConfig, listDestinations, splitCc } from "./alerts";
 import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
-import { Engine } from "./engine";
+import { Engine, takenOffDetail } from "./engine";
 import { SETUP_STEPS } from "./setup";
 import { addIdsAt, adoptForAsap, EMAIL_GRACE_DAYS, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, wantsAddIds } from "./rules";
 import { initialState, type Mode, type RepoState, type SetupStep } from "./state";
 import { DAY, inNight, nextNightStart } from "./time";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
-import { addEvents, macOdds, markRemoved, saveRepo } from "./store";
+import { addEvents, macOdds, markRemoved, markTakenOff, saveRepo } from "./store";
 import { defaultCheckTime, repoOffsetMinutes } from "./time";
 
 export interface Env {
@@ -127,6 +127,10 @@ export class RepoGuardian extends DurableObject<Env> {
     const engine = this.engine();
     // On a fault, try again in 15 minutes rather than going silent.
     const next = await this.safely(engine, () => engine.wake(s, reason), { ...s, nextAt: Date.now() + 15 * 60_000 });
+    if (next.gone) {
+      await this.drop(next, engine.events);
+      return undefined;
+    }
     await this.notify(next, engine.events);
     await this.persist(next, engine.events);
     return next;
@@ -431,12 +435,26 @@ export class RepoGuardian extends DurableObject<Env> {
     });
   }
 
-  async remove(): Promise<void> {
+  // Found taken off the app: keep the history, forget the rest, stop the timer.
+  private async drop(s: RepoState, events: Engine["events"]): Promise<void> {
+    const now = Date.now();
+    await addEvents(this.env.DB, s.repoId, events, now);
+    await markTakenOff(this.env.DB, s.repoId, s.gone === "install" ? s.installationId : null, now);
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    await markRemoved(this.env.DB, s.repoId, now);
+  }
+
+  // GitHub said the repo was taken off the app, or the app was removed.
+  async remove(what: "repo" | "install" = "repo"): Promise<void> {
     await this.serial(async () => {
       const s = await this.load();
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
-      if (s) await markRemoved(this.env.DB, s.repoId, Date.now());
+      if (!s) return;
+      const now = Date.now();
+      await addEvents(this.env.DB, s.repoId, [{ kind: "taken_off", detail: takenOffDetail(what) }], now);
+      await markRemoved(this.env.DB, s.repoId, now);
     });
   }
 

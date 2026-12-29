@@ -46,6 +46,7 @@ export interface JustBuilt {
 
 export interface RepoState {
   notFork?: boolean; // a copy, not a fork: GitHub can't compare it with upstream
+  gone?: "repo" | "install"; // taken off the app, or the app was removed: the repo is to be dropped
   refusals?: number; // wakes in a row where GitHub refused Guardian's change (403/404) though the repo can still be read
   restarts?: number[]; // when Guardian restarted or started a no-Mac build in the last 24 hours (for the daily cap)
   capUntil?: number; // the daily cap is holding restarts back until then (so it is logged once)
@@ -161,6 +162,7 @@ export interface Client {
   upstreamAhead(full: string, branch: string, upstreamOwner: string): Promise<number>;
   commitsSince?(full: string, sha: string, branch: string): Promise<number>; // commits on the branch after sha
   xcodeCloudSuite?(full: string, ref: string): Promise<{ id: number; sha: string } | null>; // Xcode Cloud's check on the commit at ref
+  grantsRepo?(repoId: number): Promise<boolean | null>; // false: the repo was taken off the app
   enableWorkflow(full: string, workflowId: number): Promise<void>;
   workflowSource(full: string, branch: string, path: string): Promise<string | null>;
   dispatch(full: string, workflowId: number, ref: string): Promise<number | null>;

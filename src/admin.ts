@@ -219,7 +219,8 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
     ),
   );
   const totalRepos = Object.values(counts).reduce((a, b) => a + b, 0);
-  const people = (await env.DB.prepare("SELECT COUNT(*) AS n FROM installations WHERE removed_at IS NULL").first<{ n: number }>())?.n ?? 0;
+  const people = (await env.DB.prepare("SELECT COUNT(*) AS n FROM installations WHERE removed_at IS NULL AND left_at IS NULL").first<{ n: number }>())?.n ?? 0;
+  const former = (await env.DB.prepare("SELECT COUNT(*) AS n FROM installations WHERE left_at IS NOT NULL").first<{ n: number }>())?.n ?? 0;
   const week = (await env.DB.prepare("SELECT COUNT(*) AS n FROM repos WHERE status != 'removed' AND enrolled_at >= ?1").bind(now - 7 * 86_400_000).first<{ n: number }>())?.n ?? 0;
   const pending = (
     await env.DB.prepare(
@@ -268,7 +269,7 @@ export async function adminHome(env: Env, email: string, url: URL): Promise<Resp
   const tiles = `<div class="tiles">
 ${tile("People", people)}${tile("Repos protected", totalRepos)}${tile("Needs a look", counts.attention ?? 0, "/admin?status=attention")}
 ${tile("Building or waiting", counts.building ?? 0, "/admin?status=building")}${tile("Paused", counts.paused ?? 0, "/admin?status=paused")}
-${tile("New this week", week, "/admin?sort=newest")}${tile("Waiting for you", pending.length)}${tile("Xcode Cloud seen", xcodeCloud, "/admin/activity?kind=xcode_cloud&range=all")}</div>`;
+${tile("New this week", week, "/admin?sort=newest")}${tile("Waiting for you", pending.length)}${tile("Xcode Cloud seen", xcodeCloud, "/admin/activity?kind=xcode_cloud&range=all")}${tile("Former users", former, "/admin/activity?kind=taken_off&range=all")}</div>`;
 
   const appOptions = APPS.map((a) => `<option value="${a.key}">${a.name}</option>`).join("");
   const pendingHtml = pending.length
@@ -313,7 +314,7 @@ ${rows
     await env.DB.prepare(
       `SELECT i.installation_id, i.account_login, i.created_at, i.all_repos, c.repo_id, c.full_name, c.state, c.reason, c.app
        FROM installations i LEFT JOIN candidates c ON c.installation_id = i.installation_id AND c.state != 'removed'
-       WHERE i.removed_at IS NULL
+       WHERE i.removed_at IS NULL AND i.left_at IS NULL
          AND NOT EXISTS (SELECT 1 FROM repos r WHERE r.installation_id = i.installation_id AND r.status != 'removed')
        ORDER BY i.created_at DESC, c.full_name`,
     ).all<{ installation_id: number; account_login: string; created_at: number; all_repos: number | null; repo_id: number | null; full_name: string | null; state: string | null; reason: string | null; app: string | null }>()
@@ -608,6 +609,8 @@ const EVENT_LABEL: Record<string, string> = {
   add_ids_rerun: "Retried Add Identifiers",
   add_ids_done: "Add Identifiers done",
   xcode_cloud: "Xcode Cloud seen",
+  taken_off: "Taken off Guardian on GitHub",
+  addresses_cleared: "Alert address taken off Cloudflare",
   add_ids_failed: "Add Identifiers failed",
   add_ids_no_mac: "No Mac for Add Identifiers",
   would_add_ids: "Dry run: would run Add Identifiers",

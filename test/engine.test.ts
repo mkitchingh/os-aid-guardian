@@ -76,6 +76,7 @@ class FakeGitHub implements Client {
     return this.ahead;
   }
   xcodeCloudSuite?: Client["xcodeCloudSuite"]; // set by the Xcode Cloud tests only
+  grantsRepo?: Client["grantsRepo"]; // set by the taken-off-the-app tests only
   newerCommits = 0; // commits on the branch after a run's commit
   async commitsSince() {
     this.calls.push("commitsSince");
@@ -578,6 +579,41 @@ describe("safety", () => {
       r = await wakeAt(r.s);
       expect(r.s.refusals).toBeUndefined();
       expect(kinds(r.e)).not.toContain("github_refused");
+    });
+
+    it("lets the repo go, with no email, when it was taken off the app", async () => {
+      now = utc("2026-12-20T08:43:00");
+      refuse();
+      gh.grantsRepo = async () => false;
+      const r = await wakeAt(state("live", { lastUploadAt: utc("2026-11-01T20:00:00"), nextAt: now }));
+      expect(r.s.gone).toBe("repo");
+      expect(kinds(r.e)).toEqual(["taken_off"]);
+      expect(r.s.phase).not.toBe("attention");
+      expect(planEmail(r.s, null, now).send).toBeNull();
+    });
+
+    it("keeps counting refusals when the repo is still part of the install", async () => {
+      now = utc("2026-12-20T08:43:00");
+      refuse();
+      gh.grantsRepo = async () => true;
+      const r = await wakeAt(state("live", { lastUploadAt: utc("2026-11-01T20:00:00"), nextAt: now }));
+      expect(r.s.gone).toBeUndefined();
+      expect(r.s.refusals).toBe(1);
+    });
+
+    it("lets every repo go when the app was removed from the account", async () => {
+      now = utc("2026-12-20T08:43:00");
+      const e = new Engine({
+        now: () => now,
+        client: async () => {
+          throw new GitHubError(404, "/app/installations/1/access_tokens", '{"message":"Not Found"}');
+        },
+        sleep: async () => {},
+        random: () => 0.5,
+      });
+      const s = await e.wake(state("live", { nextAt: now }), "alarm");
+      expect(s.gone).toBe("install");
+      expect(kinds(e)).toEqual(["taken_off"]);
     });
 
     it("doesn't email the person about it", async () => {
