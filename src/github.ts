@@ -239,6 +239,14 @@ export class RepoClient {
     return all;
   }
 
+  // Whether this install still includes the repo: false when it was taken off
+  // the app, null when that can't be told (too many repos to list in full).
+  async grantsRepo(repoId: number): Promise<boolean | null> {
+    const repos = await this.listRepos();
+    if (repos.some((r) => r.id === repoId)) return true;
+    return repos.length < 300 ? false : null;
+  }
+
   getRepo(full: string): Promise<Repo> {
     return this.get(`/repos/${full}`);
   }

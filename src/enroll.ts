@@ -25,7 +25,7 @@ export type CandidateState = "new" | "enrolled" | "pending" | "denied" | "ignore
 
 export interface GuardianStub {
   enroll(e: { repoId: number; fullName: string; installationId: number; appKey: string; copy?: boolean }): Promise<string>;
-  remove(): Promise<void>;
+  remove(what?: "repo" | "install"): Promise<void>;
   catchUpEmail?(): Promise<void>; // sends an alert held back for want of an address
 }
 
@@ -81,7 +81,7 @@ export async function removeInstallation(d: EnrollDeps, installationId: number) 
     .prepare("SELECT repo_id FROM candidates WHERE installation_id = ?1 AND state = 'enrolled'")
     .bind(installationId)
     .all<{ repo_id: number }>();
-  for (const r of enrolled.results) await d.guardian(r.repo_id).remove();
+  for (const r of enrolled.results) await d.guardian(r.repo_id).remove("install");
   await d.db.prepare("UPDATE candidates SET state = 'removed', updated_at = ?2 WHERE installation_id = ?1").bind(installationId, now).run();
 }
 
