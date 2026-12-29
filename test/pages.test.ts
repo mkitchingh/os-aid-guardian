@@ -121,13 +121,15 @@ describe("the home page", () => {
     expect(h).toContain('href="/start"');
     expect(h).toContain("Protect my app");
     expect(h).toContain("Checking changes nothing.");
+    expect(h).toContain('class="cta go" href="/start"');
+    expect(h.indexOf('href="/start"')).toBeLessThan(h.indexOf('href="/check"'));
     expect(h).not.toContain("\u2014");
   });
   it("names every app at the top, not just Trio", async () => {
     const { homePage } = await import("../src/pages");
     const h = await homePage({ signupOpen: true, signedIn: null, notice: null }).text();
     const top = h.slice(h.indexOf("<h1"), h.indexOf("How it works"));
-    expect(top).toContain("For Trio, Loop, LoopFollow and LoopCaregiver.");
+    expect(top).toContain("For Trio, Loop, LoopFollow and LoopCaregiver built with GitHub Browser Build.");
   });
 });
 
