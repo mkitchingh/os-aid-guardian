@@ -108,7 +108,7 @@ export function homePage(opts: { signupOpen: boolean; signedIn: string | null; n
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
-<p role="note" style="margin:0 0 32px;padding:14px 18px;border:1px solid #E9C95B;border-radius:12px;background:#FFF6D6;font-size:17px"><strong>Using Xcode Cloud?</strong> If you build an app with Xcode Cloud, don't use Guardian for that app too. They will conflict. <a href="/help">What to do</a></p>
+<p role="note" style="margin:0 0 32px;padding:14px 18px;border:1px solid #E9C95B;border-radius:12px;background:#FFF6D6;font-size:17px"><strong>Guardian is a companion to OS-AID apps built with GitHub Browser Build.</strong> It doesn't work with apps you build with Xcode Cloud or Xcode. <a href="/help">Switching to Xcode Cloud?</a></p>
 <section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
   <div style="flex:1 1 460px;min-width:0">
     <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
@@ -162,8 +162,8 @@ export function wordsPage(signedIn: string | null): Response {
 const HELP: { q: string; a: string }[] = [
   { q: 'My page says "waiting for a Mac." Is something wrong?', a: "<p>No. GitHub is busy and hasn't given your build a Mac yet. Guardian keeps trying, mostly overnight US time when Macs are free. You don't need to do anything.</p>" },
   {
-    q: "I'm switching an app to Xcode Cloud. What do I do?",
-    a: '<p>Press <strong>Pause</strong> on your Guardian page for that app first. Guardian then leaves it alone: it won\'t start builds or turn the GitHub build back on.</p><p>Not using Guardian for that app anymore? You can <a href="https://github.com/settings/installations">remove it from Guardian on GitHub</a> instead.</p><p>If you leave Guardian on, it turns the GitHub build back on and the two builds clash.</p>',
+    q: "Does Guardian work with Xcode Cloud or Xcode?",
+    a: '<p>No. Guardian is a companion to OS-AID apps built with GitHub Browser Build. It doesn\'t work with apps you build with Xcode Cloud or Xcode.</p><p>Switching an app to Xcode Cloud? Press <strong>Pause</strong> on your Guardian page for that app first. Guardian then leaves it alone: it won\'t start builds or turn the GitHub build back on.</p><p>Not using Guardian for that app anymore? You can <a href="https://github.com/settings/installations">remove it from Guardian on GitHub</a> instead.</p><p>If you leave Guardian on, it turns the GitHub build back on and the two builds clash.</p>',
   },
   {
     q: "GitHub says my build workflow is disabled.",

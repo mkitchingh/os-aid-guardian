@@ -8,7 +8,7 @@ It works with your own fork of **Trio**, **Loop**, **LoopFollow** or **LoopCareg
 
 **Video:** [How it works, in 2 minutes](https://youtu.be/HIBHQzwIcD8)
 
-> **Using Xcode Cloud?** If you build an app with Xcode Cloud, don't use Guardian for that app too. They will conflict. Press Pause for that app on your Guardian page, or remove it from Guardian on GitHub.
+> **Guardian is a companion to OS-AID apps built with GitHub Browser Build.** It doesn't work with apps you build with Xcode Cloud or Xcode. If you switch an app to Xcode Cloud, press Pause for that app on your Guardian page, or remove it from Guardian on GitHub.
 
 <p align="center"><img src="docs/images/apps.png" alt="The Your apps page, with a card for each app showing its status, the last TestFlight build, when the app expires, and buttons to check now, pause, or build as soon as possible." width="800"></p>
 

@@ -107,11 +107,11 @@ describe("check why my build failed: the page", () => {
 });
 
 describe("the home page", () => {
-  it("warns Xcode Cloud users, before anything else on the page", async () => {
+  it("says Guardian is for Browser Build apps, not Xcode Cloud or Xcode, before anything else on the page", async () => {
     const { homePage } = await import("../src/pages");
     const h = await homePage({ signupOpen: true, signedIn: null, notice: null }).text();
-    expect(h).toContain("If you build an app with Xcode Cloud, don't use Guardian for that app too. They will conflict.");
-    expect(h.indexOf("Using Xcode Cloud?")).toBeLessThan(h.indexOf("Keep your DIY diabetes app from expiring."));
+    expect(h).toContain("Guardian is a companion to OS-AID apps built with GitHub Browser Build.</strong> It doesn't work with apps you build with Xcode Cloud or Xcode.");
+    expect(h.indexOf("Guardian is a companion")).toBeLessThan(h.indexOf("Keep your DIY diabetes app from expiring."));
   });
   it("offers both: check (nothing changes) and protect", async () => {
     const { homePage } = await import("../src/pages");
