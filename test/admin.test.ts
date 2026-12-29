@@ -262,8 +262,8 @@ describe("help page", () => {
     const { existsSync } = await import("node:fs");
     const html = await helpPage(null).text();
     expect(html).toContain("GitHub says my build workflow is disabled.");
-    expect(html).toContain("switching an app to Xcode Cloud");
-    expect(html.indexOf("switching an app to Xcode Cloud")).toBeLessThan(html.indexOf("GitHub says my build workflow is disabled."));
+    expect(html).toContain("Does Guardian work with Xcode Cloud or Xcode?");
+    expect(html.indexOf("Does Guardian work with Xcode Cloud or Xcode?")).toBeLessThan(html.indexOf("GitHub says my build workflow is disabled."));
     expect(html).toContain("Where do I see what");
     expect(html).toContain("Can I still start builds on GitHub?");
     expect(html).toContain("Does Guardian change my repo or see my keys?");
