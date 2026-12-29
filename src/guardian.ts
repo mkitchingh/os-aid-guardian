@@ -8,6 +8,7 @@ import { SETUP_STEPS } from "./setup";
 import { addIdsAt, adoptForAsap, EMAIL_GRACE_DAYS, holidayRetry, holdForCheck, migrateScheduled, nextWake, publicStatus, refreshSchedule, requestAsap, wantsAddIds } from "./rules";
 import { initialState, type Mode, type RepoState, type SetupStep } from "./state";
 import { DAY, inNight, nextNightStart } from "./time";
+import { loadSettings, settings } from "./settings";
 import { GitHubApp } from "./github";
 import { emailEvent, FROM, planEmail, renderEmail, STALE_NOTE } from "./notify";
 import { addEvents, macOdds, markRemoved, markTakenOff, saveRepo } from "./store";
@@ -25,7 +26,6 @@ export interface Env {
   ADMIN_EMAILS?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
-  SIGNUP_OPEN?: string;
   EMAIL?: SendEmail;
   CF_ACCOUNT_ID?: string;
   CF_EMAIL_TOKEN?: string;
@@ -66,8 +66,10 @@ export class RepoGuardian extends DurableObject<Env> {
 
   // Every change goes through here, one at a time, so an alarm and a manual
   // "check now" can never act on the same repo at once.
+  // The admin settings are read first, so every step sees the current ones.
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(fn, fn);
+    const step = () => loadSettings(this.env.DB).then(fn);
+    const next = this.queue.then(step, step);
     this.queue = next.catch(() => undefined);
     return next;
   }
@@ -105,6 +107,7 @@ export class RepoGuardian extends DurableObject<Env> {
       client: (id) => this.github().forInstallation(id),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       macOdds: () => macOdds(this.env.DB, Date.now()),
+      refusalsBeforeStop: settings().refusalsBeforeStop,
     });
   }
 
@@ -123,6 +126,9 @@ export class RepoGuardian extends DurableObject<Env> {
   private async run(reason: "alarm" | "check_now"): Promise<RepoState | undefined> {
     const s = await this.load();
     if (!s) return undefined;
+    // Stopped from the admin page: nothing runs and the alarm isn't set again.
+    // Once it's turned back on, the hourly sweep wakes every repo that's overdue.
+    if (settings().stopAll) return s;
     s.mode = this.mode();
     const engine = this.engine();
     // On a fault, try again in 15 minutes rather than going silent.

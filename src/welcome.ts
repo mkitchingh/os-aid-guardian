@@ -8,6 +8,7 @@ import { DAY, HOUR, MINUTE } from "./time";
 import { FROM, welcomeEmail } from "./notify";
 import { recordSent } from "./sent";
 import { appByKey } from "./apps";
+import { settings } from "./settings";
 
 export const WELCOME_WINDOW = 14 * DAY;
 export const WELCOME_DELAY = 20 * MINUTE;
@@ -18,7 +19,7 @@ const ELIGIBLE = "status != 'removed' AND mode = 'live' AND COALESCE(check_only,
 
 // Queue a welcome for each new person among these repos.
 export async function queueWelcome(db: D1Database, repoIds: number[], now = Date.now()): Promise<void> {
-  if (!repoIds.length) return;
+  if (!repoIds.length || !settings().welcomeEmails) return;
   const marks = repoIds.map((_, i) => `?${i + 3}`).join(",");
   await db
     .prepare(
@@ -31,10 +32,14 @@ export async function queueWelcome(db: D1Database, repoIds: number[], now = Date
 }
 
 // Send every queued welcome that is due.
+// Welcomes queued too long ago, say while welcome emails were off, aren't sent late.
 export async function sendDueWelcomes(db: D1Database, mail: SendEmail | undefined, now = Date.now()): Promise<void> {
-  if (!mail) return;
+  if (!mail || !settings().welcomeEmails) return;
   const due = (
-    await db.prepare("SELECT email, due_at FROM welcomed WHERE sent = 0 AND due_at <= ?1 AND tries < ?2 ORDER BY due_at LIMIT 20").bind(now, WELCOME_TRIES).all<{ email: string; due_at: number }>()
+    await db
+      .prepare("SELECT email, due_at FROM welcomed WHERE sent = 0 AND due_at <= ?1 AND tries < ?2 AND at >= ?3 ORDER BY due_at LIMIT 20")
+      .bind(now, WELCOME_TRIES, now - WELCOME_WINDOW)
+      .all<{ email: string; due_at: number }>()
   ).results;
   for (const w of due) {
     // Claim it first by pushing the next try out, so two runs at once can't both send.

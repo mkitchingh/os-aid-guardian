@@ -3,13 +3,13 @@ import type { SetupStep } from "./state";
 import { pruneSent, recordSent } from "./sent";
 import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
-import { adminActivity, adminReport, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
+import { adminActivity, adminReport, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSettings, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, helpPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
-import { overdueRepoIds, setMeta, summary } from "./store";
+import { addEvents, overdueRepoIds, setMeta, summary } from "./store";
 import { cfConfig, DESTINATION_LIMIT, listDestinations, normalizeEmail, promoteVerified, requestAlertAddress, type AlertResult, type CfConfig } from "./alerts";
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
@@ -18,6 +18,7 @@ import { queueWelcome, sendDueWelcomes } from "./welcome";
 
 export const WELCOME_CRON = "*/10 * * * *";
 import { DAY, nextMorning } from "./time";
+import { fromForm, hourLabel, loadSettings, saveSettings, settings } from "./settings";
 import { knownCauses, RULES_VERSION } from "./failure";
 import { TOKEN_RULES, UPLOAD_RULES } from "./engine";
 
@@ -75,7 +76,7 @@ export function enrollDeps(env: Env): EnrollDeps {
     gh: new GitHubApp(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY),
     guardian: (id) => guardian(env, id),
     notifyAdmin: (subject, text) => notifyAdmin(env, subject, text),
-    signupOpen: env.SIGNUP_OPEN === "true",
+    signupOpen: settings().signupOpen,
     allowlist: allowlist(env),
     now: () => Date.now(),
   };
@@ -89,24 +90,27 @@ async function sweep(env: Env): Promise<void> {
   const now = Date.now();
   await setMeta(env.DB, { last_sweep_at: String(now) });
   try {
-    const d = enrollDeps(env);
-    const m = await env.DB.prepare("SELECT value FROM meta WHERE key = 'reconcile_cursor'").first<{ value: string }>();
-    const cursor = m ? (JSON.parse(m.value) as { page: number; index: number }) : { page: 1, index: 0 };
-    const next = await reconcile(d, cursor);
-    await setMeta(env.DB, { reconcile_cursor: JSON.stringify(next) });
-    await processNew(d, PROCESS_PER_SWEEP);
+    // Stopped from the admin page: nothing here talks to GitHub, so no installs
+    // are caught up, no new repos are looked at and no repo is woken.
+    const stopped = settings().stopAll;
+    if (!stopped) {
+      const d = enrollDeps(env);
+      const m = await env.DB.prepare("SELECT value FROM meta WHERE key = 'reconcile_cursor'").first<{ value: string }>();
+      const cursor = m ? (JSON.parse(m.value) as { page: number; index: number }) : { page: 1, index: 0 };
+      const next = await reconcile(d, cursor);
+      await setMeta(env.DB, { reconcile_cursor: JSON.stringify(next) });
+      await processNew(d, PROCESS_PER_SWEEP);
+    }
     const cf = cfConfig(env);
     if (cf) await promoteVerified(env.DB, cf, [], fetch, catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
     // A repo that signed up before its sibling's address was verified.
     await shareAlertAddresses(env.DB).then(catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "address share failed", error: String(e) })));
     if (cf) await requireEmail(env, cf, now).catch((e) => console.log(JSON.stringify({ msg: "email deadline check failed", error: String(e) })));
-    await refreshSchedules(env);
+    if (!stopped) await refreshSchedules(env);
     await pruneSent(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "sent email cleanup failed", error: String(e) })));
     await markFormer(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "former user check failed", error: String(e) })));
     if (cf) await clearFormerAddresses(env.DB, cf, now, operatorEmails(env)).catch((e) => console.log(JSON.stringify({ msg: "former address cleanup failed", error: String(e) })));
-    for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) {
-      await guardian(env, id).poke();
-    }
+    if (!stopped) for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) await guardian(env, id).poke();
     await setMeta(env.DB, { last_sweep_ok_at: String(Date.now()), sweep_error: null });
   } catch (err) {
     await setMeta(env.DB, { sweep_error: String(err).slice(0, 300) });
@@ -179,11 +183,14 @@ async function status(env: Env): Promise<Response> {
   // notices if a deploy or a settings change breaks either one.
   const signIn = signInConfigured(env);
   const email = Boolean(env.EMAIL);
-  const ok = sweepFresh && s.sweep_error === null && s.overdue_wakes === 0 && signIn && email;
+  // Repos fall overdue on purpose while everything is stopped.
+  const stopped = settings().stopAll;
+  const ok = sweepFresh && s.sweep_error === null && (stopped || s.overdue_wakes === 0) && signIn && email;
   return Response.json(
     {
       ok,
       mode: env.MODE === "live" ? "live" : "dry",
+      stopped,
       checked_at: new Date(now).toISOString(),
       sign_in_ready: signIn,
       email_ready: email,
@@ -207,6 +214,7 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
     if (url.pathname === "/admin") return adminHome(env, email, url);
     if (url.pathname === "/admin/activity") return adminActivity(env, email, url);
     if (url.pathname === "/admin/report") return adminReport(env, email, url);
+    if (url.pathname === "/admin/settings") return adminSettings(email, url.searchParams.get("notice"));
     if (url.pathname === "/admin/emails") return adminEmails(env, email, url);
     const sent = url.pathname.match(/^\/admin\/emails\/(\d+)$/);
     if (sent) return adminEmailPage(env, email, Number(sent[1]));
@@ -227,7 +235,7 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
     let notice: string;
     if (m[2] === "check") notice = await checkNow(env, repoId);
     else if (m[2] === "protect") notice = (await guardian(env, repoId).protect(true)) ? "Protection is on. No email was sent." : "Protection was already on.";
-    else if (m[2] === "push") notice = (await guardian(env, repoId).setPush(nextMorning(Date.now()))) ? "Back-to-back tries are on until about 7 AM Central." : "Repo not found.";
+    else if (m[2] === "push") notice = (await guardian(env, repoId).setPush(nextMorning(Date.now()))) ? `Back-to-back tries are on until about ${hourLabel(settings().nightEnd)} Central.` : "Repo not found.";
     else if (m[2] === "unpush") notice = (await guardian(env, repoId).setPush(null)) ? "Back-to-back tries are off." : "Repo not found.";
     else if (m[2] === "setup-on" || m[2] === "setup-off") notice = await guardian(env, repoId).setSetupHelp(m[2] === "setup-on");
     else if (m[2] === "email") {
@@ -238,6 +246,14 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
     else if (m[2] === "note") notice = await sendNote(env, repoId, await req.formData());
     else notice = await sendTestEmail(env, repoId);
     return back(`/admin/repos/${repoId}`, notice);
+  }
+  if (url.pathname === "/admin/settings") {
+    const next = fromForm(await req.formData());
+    if (typeof next === "string") return back("/admin/settings", next);
+    const changes = await saveSettings(env.DB, next);
+    // Logged as Guardian's own events (repo 0), so they show in Activity.
+    await addEvents(env.DB, 0, changes.map((c) => ({ kind: "setting_changed", detail: `${c}, by ${email}.` })), Date.now());
+    return back("/admin/settings", changes.length ? "Saved. Guardian uses the new settings within 5 minutes." : "Nothing changed.");
   }
   const c = url.pathname.match(/^\/admin\/candidates\/(\d+)\/(approve|deny)$/);
   if (c) {
@@ -503,7 +519,7 @@ const SIGNUP_COOKIE = "guardian_signup";
 const CHECK_COOKIE = "guardian_check";
 
 async function check(req: Request, env: Env, url: URL): Promise<Response> {
-  if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
+  if (!settings().signupOpen) return Response.redirect(`${url.origin}/`, 302);
   if (req.method === "GET") return checkStartPage();
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
@@ -511,7 +527,7 @@ async function check(req: Request, env: Env, url: URL): Promise<Response> {
 }
 
 async function start(req: Request, env: Env, url: URL): Promise<Response> {
-  if (env.SIGNUP_OPEN !== "true") return Response.redirect(`${url.origin}/`, 302);
+  if (!settings().signupOpen) return Response.redirect(`${url.origin}/`, 302);
   // Without self-service alerts there's nothing to ask for.
   if (!cfConfig(env) || !signInConfigured(env)) return Response.redirect(INSTALL_URL, 302);
   if (req.method === "GET") return startPage();
@@ -562,6 +578,7 @@ const catchUp = (env: Env) => async (ids: number[]) => {
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
+    await loadSettings(env.DB);
     if (url.pathname === "/github/webhook" && req.method === "POST") return webhook(req, env, ctx);
     if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return admin(req, env, url);
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
@@ -580,7 +597,7 @@ export default {
       const session = signInConfigured(env) ? await getSession(req, await sessionKey(env.GITHUB_APP_PRIVATE_KEY)) : null;
       const why = url.searchParams.get("signin");
       return homePage({
-        signupOpen: env.SIGNUP_OPEN === "true",
+        signupOpen: settings().signupOpen,
         signedIn: session?.login ?? null,
         notice: why ? "Sign-in didn't finish. Please try again." : null,
       });
@@ -589,6 +606,7 @@ export default {
   },
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    await loadSettings(env.DB);
     // The hourly sweep, plus a light check every 10 minutes for welcome emails that are due.
     if (event.cron === WELCOME_CRON) ctx.waitUntil(sendDueWelcomes(env.DB, env.EMAIL).catch((e) => console.log(JSON.stringify({ msg: "welcome send failed", error: String(e) }))));
     else ctx.waitUntil(sweep(env));

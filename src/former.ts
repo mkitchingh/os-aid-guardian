@@ -1,15 +1,15 @@
 // Former users: accounts that once had protected repos and now have none.
-// Their history stays; after LEAVE_DAYS their alert addresses are taken off
-// Cloudflare's list, which has a hard limit, unless someone still protected
-// uses the same address.
+// Their history stays. After a number of days (an admin setting, 65 by
+// default) their alert addresses are taken off Cloudflare's list, which has a
+// hard limit, unless someone still protected uses the same address.
 
 import { type CfConfig, deleteDestination, listDestinations, splitCc } from "./alerts";
 import { addEvents } from "./store";
 import { DAY } from "./time";
+import { settings } from "./settings";
 
-// Long enough to cover at least two monthly builds (the second Sunday of each
-// month), so someone who comes back in that time finds everything as it was.
-export const LEAVE_DAYS = 65;
+// The default 65 days covers at least two monthly builds (the second Sunday of
+// each month), so someone who comes back in that time finds everything as it was.
 const CLEAR_PER_SWEEP = 5;
 
 // Marks accounts that just left, and unmarks any that came back.
@@ -27,13 +27,14 @@ export async function markFormer(db: D1Database, now: number): Promise<void> {
 const addressesOf = (r: { notify_email: string | null; notify_cc: string | null; notify_pending: string | null }) =>
   [r.notify_email, r.notify_pending].filter((e): e is string => Boolean(e)).map((e) => e.toLowerCase()).concat(splitCc(r.notify_cc));
 
-// Takes the alert addresses of accounts gone LEAVE_DAYS off Cloudflare's list.
+// Takes the alert addresses of accounts gone that many days off Cloudflare's list.
 // keep: addresses never to delete (the operator's). Returns how many were deleted.
 export async function clearFormerAddresses(db: D1Database, cf: CfConfig, now: number, keep: string[], fetcher: typeof fetch = fetch): Promise<number> {
+  const days = settings().leaveDays;
   const due = (
     await db
       .prepare("SELECT installation_id FROM installations WHERE left_at < ?1 AND addresses_cleared_at IS NULL LIMIT ?2")
-      .bind(now - LEAVE_DAYS * DAY, CLEAR_PER_SWEEP)
+      .bind(now - days * DAY, CLEAR_PER_SWEEP)
       .all<{ installation_id: number }>()
   ).results;
   if (!due.length) return 0;
@@ -65,8 +66,8 @@ export async function clearFormerAddresses(db: D1Database, cf: CfConfig, now: nu
     await db.batch(stmts);
     if (repos[0]) {
       const detail = gone.length
-        ? `${LEAVE_DAYS} days after this account left Guardian, its alert address was taken off Cloudflare's list: ${gone.join(", ")}.`
-        : `${LEAVE_DAYS} days after this account left Guardian, its alert addresses were set aside. None were taken off Cloudflare's list: someone still protected uses them, or they weren't on it.`;
+        ? `${days} days after this account left Guardian, its alert address was taken off Cloudflare's list: ${gone.join(", ")}.`
+        : `${days} days after this account left Guardian, its alert addresses were set aside. None were taken off Cloudflare's list: someone still protected uses them, or they weren't on it.`;
       await addEvents(db, repos[0].repo_id, [{ kind: "addresses_cleared", detail }], now);
     }
   }

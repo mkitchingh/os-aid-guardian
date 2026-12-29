@@ -33,6 +33,7 @@ import {
 } from "./rules";
 import type { AddIdsResult, Client, Deps, GuardianEvent, OneShot, Phase, RepoState, SetupResult, TrackedRun } from "./state";
 import { DAY, FORK_RUN_GRACE, HOUR, inNight, inRegularNight, lastWeekly, MINUTE, nextNightStart, nextWeekly, nightEnd } from "./time";
+import { DEFAULTS } from "./settings";
 
 // The app's own explanation is often an error line far above the end of the log
 // (Trio 1.1.0 checks the App Group, then runs a certificate check that ends the log).
@@ -57,8 +58,6 @@ export const takenOffDetail = (what: "repo" | "install") =>
     ? "The OS-AID Guardian app was removed from this GitHub account, so Guardian stopped protecting this repo."
     : "This repo was taken off the OS-AID Guardian app on GitHub, so Guardian stopped protecting it.";
 
-// GitHub refusing the same repo this many wakes in a row stops the hourly retries.
-const REFUSALS_BEFORE_STOP = 3;
 const NEW_RUN_LAG = 30 * MINUTE; // how long a new run may be missing from GitHub's API before it counts as deleted
 // How far back, and how many successful runs, Guardian reads to find the last build that reached TestFlight.
 const UPLOAD_LOOKBACK = 100 * DAY;
@@ -242,15 +241,15 @@ export class Engine {
       if (canRead) {
         // Reading a public repo works even where Guardian may not change it, so a
         // readable repo doesn't mean the refusal will clear. Stop asking after a
-        // few in a row: retrying every hour only annoys GitHub. The next weekly
+        // few in a row (an admin setting): retrying every hour only annoys GitHub. The next weekly
         // check tries once more.
         s.refusals = (s.refusals ?? 0) + 1;
         const why = e.reason ? `: ${e.reason}` : "";
-        if (s.refusals >= REFUSALS_BEFORE_STOP) {
+        if (s.refusals >= (this.deps.refusalsBeforeStop ?? DEFAULTS.refusalsBeforeStop)) {
           s.run = undefined;
           s.asap = undefined;
           s.scheduled = undefined;
-          this.attention(s, "github_refused", `GitHub refused Guardian ${s.refusals} times in a row (${e.status} on ${e.path})${why}. Guardian stopped retrying and will try once more at the next weekly check.`);
+          this.attention(s, "github_refused", `GitHub refused Guardian ${s.refusals === 1 ? "once" : `${s.refusals} times in a row`} (${e.status} on ${e.path})${why}. Guardian stopped retrying and will try once more at the next weekly check.`);
           s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
           return;
         }

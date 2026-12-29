@@ -8,6 +8,7 @@ import { esc } from "./html";
 import { TESTFLIGHT_DAYS } from "./decide";
 import { SETUP_STEPS } from "./setup";
 import { DAY } from "./time";
+import { hourLabel, LABELS, LIMITS, NIGHT_ENDS, NIGHT_STARTS, settings, type Settings } from "./settings";
 
 // The operator's pages: totals, the approval queue, a searchable table of
 // everyone, a page per repo, and setup details. Built to stay usable with
@@ -116,7 +117,8 @@ const STYLE = `
 a{color:#1F5FBF}main{max-width:1180px;margin:0 auto;padding:24px}
 header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:baseline;justify-content:space-between;margin-bottom:8px}
 header nav a{margin-left:16px}h1{font-size:22px;margin:0}h2{font-size:18px;margin:28px 0 10px}
-.who{color:#4A5361;font-size:13px}.n{background:#F3F6FF;border:1px solid #C9D6FF;padding:10px 14px;border-radius:8px}
+.who{color:#4A5361;font-size:13px}.n{background:#F3F6FF;border:1px solid #C9D6FF;padding:10px 14px;border-radius:8px}.n.stop{background:#FFEBE9;border-color:#FF8182}
+.set td:first-child{width:38%}.set label{font-weight:600}.set .muted{font-size:13px;margin:4px 0 0}input[type=number]{padding:6px 8px;border:1px solid #C5CCD6;border-radius:8px;width:90px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0}
 .tile{background:#fff;border:1px solid #E2E6EC;border-radius:10px;padding:12px 14px}.tile .k{font-size:12px;color:#4A5361}.tile .v{font-size:24px;font-weight:700}
 .box{background:#fff;border:1px solid #E2E6EC;border-radius:10px;padding:16px;overflow-x:auto}
@@ -138,8 +140,9 @@ function shell(title: string, email: string, notice: string | null, body: string
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title>${ICON_LINKS}<style>${STYLE}</style></head><body><main>
 <header><h1><a href="/admin" style="color:inherit;text-decoration:none">OS-AID Guardian admin</a></h1>
-<nav><a href="/admin">Everyone</a><a href="/admin/activity">Activity</a><a href="/admin/report">Report</a><a href="/admin/emails">Sent emails</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
+<nav><a href="/admin">Everyone</a><a href="/admin/activity">Activity</a><a href="/admin/report">Report</a><a href="/admin/emails">Sent emails</a><a href="/admin/settings">Settings</a><a href="/admin/setup">Setup</a><a href="/">Site</a></nav></header>
 <p class="who">Signed in as ${esc(email)}</p>
+${settings().stopAll ? `<p class="n stop"><strong>Guardian is stopped.</strong> Nothing is being checked or built. <a href="/admin/settings">Turn it back on in Settings</a>.</p>` : ""}
 ${notice ? `<p class="n">${esc(notice)}</p>` : ""}
 ${body}
 </main><script>document.querySelectorAll("table.sortable").forEach(function(t){t.querySelectorAll("th").forEach(function(th,i){th.addEventListener("click",function(){var rows=[].slice.call(t.querySelectorAll("tr")).slice(1);var d=th.dataset.d==="desc"?"asc":"desc";t.querySelectorAll("th").forEach(function(x){delete x.dataset.d;x.textContent=x.textContent.replace(/ [\u25B2\u25BC]$/,"");});th.dataset.d=d;th.textContent+=d==="asc"?" \u25B2":" \u25BC";var val=function(c){return c.dataset.v!==undefined?Number(c.dataset.v):c.textContent.toLowerCase();};rows.sort(function(a,b){var x=val(a.cells[i]),y=val(b.cells[i]);return (x<y?-1:x>y?1:0)*(d==="asc"?1:-1);});rows.forEach(function(r){r.parentNode.appendChild(r);});});});});
@@ -420,6 +423,29 @@ ${failureBox(r)}${r.token_no_workflow ? `<p class="muted" style="margin:-8px 0 2
   return shell(`${r.full_name} · Guardian admin`, email, notice, body);
 }
 
+// Settings: switches and numbers that used to need a code change. Each change
+// is logged in Activity with the old and new value.
+export function adminSettings(email: string, notice: string | null): Response {
+  const s = settings();
+  const row = (k: keyof Settings, control: string, help: string) =>
+    `<tr><td><label for="${k}">${esc(LABELS[k])}</label></td><td>${control}<p class="muted">${help}</p></td></tr>`;
+  const box = (k: "signupOpen" | "stopAll" | "welcomeEmails") => `<input type="checkbox" id="${k}" name="${k}"${s[k] ? " checked" : ""}>`;
+  const hours = (k: "nightStart" | "nightEnd", list: number[]) =>
+    `<select id="${k}" name="${k}">${list.map((h) => `<option value="${h}"${h === s[k] ? " selected" : ""}>${hourLabel(h)}</option>`).join("")}</select>`;
+  const num = (k: keyof typeof LIMITS) => `<input type="number" id="${k}" name="${k}" min="${LIMITS[k][0]}" max="${LIMITS[k][1]}" step="1" required value="${s[k]}">`;
+  const body = `<h2 style="margin-top:12px">Settings</h2>
+<form method="post" action="/admin/settings" data-busy="Saving..."><div class="box"><table class="set">
+${row("signupOpen", box("signupOpen"), "Shows the Set up with GitHub button on the home page. When it's off, new repos wait for your approval on the Everyone page.")}
+${row("stopAll", box("stopAll"), "For emergencies, like GitHub complaining about Guardian. Guardian stops checking repos, starting builds and sending build alerts. Builds already running finish on their own. When you uncheck it, Guardian picks up where it left off within about an hour.")}
+${row("welcomeEmails", box("welcomeEmails"), "The one-time email new people get once their alert address is confirmed. While it's off, none are sent. Ones still waiting after 14 days are dropped.")}
+${row("nightStart", hours("nightStart", NIGHT_STARTS), "Builds waiting for a Mac are retried mostly at night, when GitHub's Macs are least busy. Central standard time: during daylight saving time it runs an hour later on the clock.")}
+${row("nightEnd", hours("nightEnd", NIGHT_ENDS), "When the night tries stop.")}
+${row("refusalsBeforeStop", num("refusalsBeforeStop"), `When GitHub keeps refusing Guardian in one repo, Guardian stops its hourly retries after this many and tries once more at the next weekly check. ${LIMITS.refusalsBeforeStop[0]} to ${LIMITS.refusalsBeforeStop[1]}.`)}
+${row("leaveDays", num("leaveDays"), `Counted from when an account's last protected repo leaves Guardian. ${LIMITS.leaveDays[0]} to ${LIMITS.leaveDays[1]}. 60 or more is recommended: it covers two monthly builds, so someone who comes back finds everything as it was.`)}
+</table></div><p><button>Save</button> <span class="muted">Changes are logged in <a href="/admin/activity?kind=setting_changed&amp;range=all">Activity</a>.</span></p></form>`;
+  return shell("Settings · Guardian admin", email, notice, body);
+}
+
 export async function adminSetup(env: Env, email: string, webhookSecret: string, origin: string): Promise<Response> {
   const cf = cfConfig(env);
   let alerts: string;
@@ -446,7 +472,7 @@ export async function adminSetup(env: Env, email: string, webhookSecret: string,
 <p class="muted">Also tick <strong>Redirect on update</strong>, so people who add a repo later come back too.</p></div>
 <h2>Alert addresses</h2><div class="box">${alerts}</div>
 <h2>Service</h2><div class="box"><table>
-<tr><td>Signup open</td><td>${env.SIGNUP_OPEN === "true" ? "yes" : "no: recognized forks wait for approval unless they are on the allowlist"}</td></tr>
+<tr><td>Signup open</td><td>${settings().signupOpen ? "yes" : "no: recognized forks wait for approval unless they are on the allowlist"} (<a href="/admin/settings">change</a>)</td></tr>
 <tr><td>Mode</td><td>${env.MODE === "live" ? "live" : "dry run"}</td></tr>
 <tr><td>Last hourly sweep</td><td>${meta.last_sweep_ok_at ? esc(fmt(Number(meta.last_sweep_ok_at))) : "never"}${meta.sweep_error ? ` (last error: ${esc(meta.sweep_error)})` : ""}</td></tr>
 <tr><td>Signup emails go to</td><td>${esc((env.ADMIN_EMAILS ?? "").split(/[\s,]+/)[0] ?? "")}</td></tr>
@@ -602,6 +628,7 @@ export const RANGES: Record<string, { label: string; ms: number | null }> = {
 
 // What each kind of event means, in a few words.
 const EVENT_LABEL: Record<string, string> = {
+  setting_changed: "Setting changed",
   enrolled: "Signed up",
   dispatched: "Started a build",
   rerun: "Retried a build",
@@ -764,7 +791,7 @@ ${tile("Emails to users", mail.n, "/admin/emails")}${mail.failed ? tile("Emails 
     ? `<div class="box"><table class="sortable"><tr><th>Repo</th>${BY_REPO.map((k) => `<th>${eventLabel(k)}</th>`).join("")}<th>Emails to user</th><th>All events</th></tr>
 ${perRepo
   .map(
-    (r) => `<tr><td><a href="${link({ repo: Number(r.repo_id), page: null })}">${esc(String(r.full_name ?? r.repo_id))}</a> <a class="muted" href="/admin/repos/${r.repo_id}" title="Admin page">&#8599;</a></td>${BY_REPO.map((_, i) => num(r[`k${i}`])).join("")}${num(r.mails)}${num(r.total)}</tr>`,
+    (r) => `<tr><td><a href="${link({ repo: Number(r.repo_id), page: null })}">${esc(String(r.full_name ?? (r.repo_id ? r.repo_id : "Guardian")))}</a>${r.repo_id ? ` <a class="muted" href="/admin/repos/${r.repo_id}" title="Admin page">&#8599;</a>` : ""}</td>${BY_REPO.map((_, i) => num(r[`k${i}`])).join("")}${num(r.mails)}${num(r.total)}</tr>`,
   )
   .join("")}</table></div>`
     : `<p class="muted">Nothing happened in this period.</p>`;
@@ -790,13 +817,13 @@ ${perRepo
       .bind(...binds)
       .all<{ at: number; kind: string; detail: string; run_url: string | null; repo_id: number; full_name: string | null }>()
   ).results;
-  const repoName = repoId === null ? null : events[0]?.full_name ?? perRepo.find((r) => Number(r.repo_id) === repoId)?.full_name ?? String(repoId);
+  const repoName = repoId === null ? null : repoId === 0 ? "Guardian" : events[0]?.full_name ?? perRepo.find((r) => Number(r.repo_id) === repoId)?.full_name ?? String(repoId);
   const pages = Math.max(1, Math.ceil(total / ACTIVITY_PAGE));
   const list = events.length
     ? `<div class="box"><table><tr><th>When</th><th>Repo</th><th>What</th><th>Detail</th></tr>
 ${events
   .map(
-    (e) => `<tr><td class="t">${esc(fmt(e.at))}</td><td><a href="/admin/repos/${e.repo_id}">${esc(e.full_name ?? String(e.repo_id))}</a></td><td style="white-space:nowrap">${esc(eventLabel(e.kind))}</td><td>${esc(e.detail)}${e.run_url ? ` <a href="${esc(e.run_url)}" target="_blank" rel="noopener">run</a>` : ""}</td></tr>`,
+    (e) => `<tr><td class="t">${esc(fmt(e.at))}</td><td>${e.repo_id ? `<a href="/admin/repos/${e.repo_id}">${esc(e.full_name ?? String(e.repo_id))}</a>` : "Guardian"}</td><td style="white-space:nowrap">${esc(eventLabel(e.kind))}</td><td>${esc(e.detail)}${e.run_url ? ` <a href="${esc(e.run_url)}" target="_blank" rel="noopener">run</a>` : ""}</td></tr>`,
   )
   .join("")}</table></div>`
     : `<p class="muted">No events match.</p>`;
