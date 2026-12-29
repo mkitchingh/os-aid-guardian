@@ -52,6 +52,8 @@ export const TOKEN_RULES = 2;
 const ASAP_FOLLOW_EVERY = 5 * MINUTE;
 const PUSH_FOLLOW_EVERY = 2 * MINUTE;
 export const FOLLOW_EVERY = 15 * MINUTE;
+// GitHub refusing the same repo this many wakes in a row stops the hourly retries.
+const REFUSALS_BEFORE_STOP = 3;
 const NEW_RUN_LAG = 30 * MINUTE; // how long a new run may be missing from GitHub's API before it counts as deleted
 // How far back, and how many successful runs, Guardian reads to find the last build that reached TestFlight.
 const UPLOAD_LOOKBACK = 100 * DAY;
@@ -154,6 +156,7 @@ export class Engine {
     try {
       const gh = await this.deps.client(s.installationId);
       await this.fillMissingCause(s, app, gh);
+      let acted = true;
       if (s.phase === "following" && s.run) {
         await this.follow(s, app, gh);
       } else if (s.phase === "retry_wait" && s.run) {
@@ -172,8 +175,10 @@ export class Engine {
       } else {
         // Woken early (for example by the sweep): keep the existing schedule,
         // but never past the next try of a build the person asked for.
+        acted = false;
         if (s.asap && s.phase !== "following" && s.phase !== "retry_wait") s.nextAt = Math.min(s.nextAt, Math.max(s.asap.nextAt, now));
       }
+      if (acted) s.refusals = undefined;
     } catch (e) {
       if (e instanceof GitHubError && e.status === 404 && s.run && new RegExp(`/actions/runs/${s.run.id}(/|$)`).test(e.path)) {
         await this.runGone(s, app).catch((err) => this.handleError(s, err));
@@ -229,7 +234,21 @@ export class Engine {
         .then(() => true)
         .catch(() => false);
       if (canRead) {
-        this.log("error", `GitHub refused one request (${e.status} on ${e.path}), but Guardian can still reach the repo. Trying again later.`);
+        // Reading a public repo works even where Guardian may not change it, so a
+        // readable repo doesn't mean the refusal will clear. Stop asking after a
+        // few in a row: retrying every hour only annoys GitHub. The next weekly
+        // check tries once more.
+        s.refusals = (s.refusals ?? 0) + 1;
+        const why = e.reason ? `: ${e.reason}` : "";
+        if (s.refusals >= REFUSALS_BEFORE_STOP) {
+          s.run = undefined;
+          s.asap = undefined;
+          s.scheduled = undefined;
+          this.attention(s, "github_refused", `GitHub refused Guardian ${s.refusals} times in a row (${e.status} on ${e.path})${why}. Guardian stopped retrying and will try once more at the next weekly check.`);
+          s.nextAt = nextWeekly(now, s.check, s.offsetMinutes);
+          return;
+        }
+        this.log("error", `GitHub refused one request (${e.status} on ${e.path})${why}. Trying again in an hour.`);
         s.nextAt = now + HOUR;
         return;
       }

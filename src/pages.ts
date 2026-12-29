@@ -255,6 +255,7 @@ export const PROBLEMS: Record<string, string> = {
   stuck: "A build has been running for more than 10 hours. It may need to be cancelled on GitHub.",
   dispatch_unconfirmed: "Guardian asked GitHub to start a build but could not confirm it began. Check the Actions tab on GitHub.",
   access_lost: "Guardian lost access to this repo. Make sure the GitHub App is still installed on it.",
+  github_refused: "GitHub isn't letting Guardian turn on or start your build in this repo. Guardian will try again at the next weekly check.",
   repo_changed: "The repo was renamed, archived or disabled.",
   expiry_warning: "Your TestFlight build expires soon and no new build has landed.",
   config: "Guardian does not recognize this app.",

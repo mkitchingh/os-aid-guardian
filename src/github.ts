@@ -12,8 +12,17 @@ export interface WorkflowEntry {
 }
 
 export class GitHubError extends Error {
+  // GitHub's own words for the refusal, such as "Resource not accessible by integration".
+  public reason: string;
   constructor(public status: number, public path: string, message: string) {
     super(`GitHub ${status} on ${path}: ${message}`);
+    let reason = message;
+    try {
+      reason = String(JSON.parse(message).message ?? message);
+    } catch {
+      // not JSON: keep the text as it came
+    }
+    this.reason = reason.trim().slice(0, 160);
   }
 }
 

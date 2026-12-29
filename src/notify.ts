@@ -5,7 +5,7 @@ import type { GuardianEvent, RepoState, SetupStep } from "./state";
 import { APP_GROUP_HELP, SETUP_STEPS } from "./setup";
 import { DAY } from "./time";
 import { daysLeft, expiryWords, TESTFLIGHT_DAYS } from "./decide";
-import { HEALTHY } from "./outcomes";
+import { HEALTHY, QUIET } from "./outcomes";
 import { esc } from "./html";
 
 // Alert emails. One email per problem, never a reminder for the same one,
@@ -62,6 +62,7 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
     if (key !== emailed) return { send: { key, kind: "heads_up" }, emailed: key };
   }
   if (next.phase === "attention" && next.lastOutcome === "build_failed" && sameFailure) return { send: null, emailed: "problem:build_failed" };
+  if (next.phase === "attention" && next.lastOutcome && QUIET.has(next.lastOutcome)) return { send: null, emailed };
   if (next.phase === "attention" && next.lastOutcome) {
     let key = `problem:${next.lastOutcome}`;
     if (next.lastOutcome === "expiry_warning") {

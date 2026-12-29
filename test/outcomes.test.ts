@@ -48,7 +48,7 @@ describe("every outcome is covered everywhere", () => {
       expect(page[k], `pages.ts PROBLEMS lacks ${k}`).toBeTruthy();
       expect(admin[k], `admin.ts PROBLEMS lacks ${k}`).toBeTruthy();
       // "config" (an app Guardian doesn't know) can't happen for a real repo: the generic email is enough.
-      if (k !== "config") expect(renderEmail(k, { ...s, phase: "attention", lastOutcome: k }, now).subject, `notify.ts has no email for ${k}`).not.toBe(fallback);
+      if (k !== "config" && !OUTCOMES[k]!.quiet) expect(renderEmail(k, { ...s, phase: "attention", lastOutcome: k }, now).subject, `notify.ts has no email for ${k}`).not.toBe(fallback);
     }
   });
 });
