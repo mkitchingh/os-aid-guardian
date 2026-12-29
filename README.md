@@ -145,6 +145,10 @@ Guardian is a free community project.
 
 For security and technical details, see [this page](docs/TECHNICAL.md).
 
+## Want to help?
+
+People often ask how they can give back. You can donate to the [Nightscout Foundation](https://donate.nightscoutfoundation.org/). Guardian and its developer aren't affiliated with the Nightscout Foundation.
+
 ## License
 
 [MIT](LICENSE)
