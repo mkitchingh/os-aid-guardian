@@ -22,7 +22,7 @@ const CSS = `
 *{box-sizing:border-box}body{margin:0;background:#F7F8FA;color:#14181F;font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:#1F5FBF}a:hover{color:#174A96}
 .wrap{max-width:1040px;margin:0 auto;padding:0 32px}
-header.top{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding:24px 0}
+header.top{display:flex;flex-wrap:wrap;gap:0 16px;align-items:center;justify-content:space-between;padding:12px 0}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:#14181F;text-decoration:none}
 .muted{color:#4A5361}
 .card{background:#fff;border:1px solid #E2E6EC;border-radius:16px;padding:24px 28px}
@@ -57,7 +57,7 @@ details.sched summary{cursor:pointer;font-weight:600;font-size:15px;color:#1F5FB
 .welcome{background:#EEF6F1;border:1px solid #B7DCC5;border-radius:14px;padding:18px 20px;margin:0 0 24px}
 .notice{background:#F3F6FF;border:1px solid #C9D6FF;padding:12px 16px;border-radius:10px;margin:0 0 20px}
 .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
-@media (max-width:600px){.wrap{padding:0 18px}.card{padding:20px}h1{font-size:30px!important}}
+@media (max-width:600px){.wrap{padding:0 18px}header.top{padding:8px 0}.card{padding:20px}h1{font-size:30px!important}}
 footer.bottom{border-top:1px solid #E2E6EC;padding:24px 32px;text-align:center;font-size:14px;color:#4A5361;margin-top:72px}
 `;
 
@@ -107,10 +107,10 @@ export function homePage(opts: { signupOpen: boolean; signedIn: string | null; n
   const cta = opts.signupOpen
     ? `<a class="cta go" href="/start" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Protect my app">Protect my app</a><a class="cta alt" href="/check" data-goatcounter-click="guardian-check-click" data-goatcounter-title="Clicked Check why my build failed">${GITHUB}Check why my build failed</a><span class="muted" style="font-size:15px;flex-basis:100%">Free. Nothing to type: pick your fork on GitHub and Guardian shows you what's wrong. Checking changes nothing. Already set up? <a href="/auth/login">Sign in</a>.</span>`
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
-  const body = `<main class="wrap" style="padding-top:40px">
+  const body = `<main class="wrap" style="padding-top:12px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
-<p role="note" style="margin:0 0 32px;padding:14px 18px;border:1px solid #E9C95B;border-radius:12px;background:#FFF6D6;font-size:17px"><strong>Guardian is a companion to OS-AID apps built with GitHub Browser Build.</strong> It doesn't work with apps you build with Xcode Cloud or Xcode. <a href="/help">Switching to Xcode Cloud?</a></p>
-<section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
+<p role="note" style="margin:0 0 24px;padding:12px 16px;border:1px solid #E9C95B;border-radius:12px;background:#FFF6D6;font-size:17px"><strong>Guardian is a companion to OS-AID apps built with GitHub Browser Build.</strong> It doesn't work with apps you build with Xcode Cloud or Xcode. <a href="/help">Switching to Xcode Cloud?</a></p>
+<section style="display:flex;flex-wrap:wrap;gap:32px 48px;align-items:flex-start">
   <div style="flex:1 1 460px;min-width:0">
     <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
     <p style="margin:0 0 12px;font-size:20px;font-weight:600">For Trio, Loop, LoopFollow and LoopCaregiver built with GitHub Browser Build.</p>
@@ -149,7 +149,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 // ---------- Words ----------
 
 export function wordsPage(signedIn: string | null): Response {
-  const body = `<main class="wrap" style="padding-top:40px;max-width:760px">
+  const body = `<main class="wrap" style="padding-top:16px;max-width:760px">
 <h1 style="margin:0 0 12px;font-size:36px">What these words mean</h1>
 <p class="muted" style="margin:0 0 28px;font-size:18px">Words you'll see in Guardian's emails and on your apps page.</p>
 <div class="card">${WORDS.map((w) => `<h2 style="margin:0 0 6px;font-size:18px">${esc(w.term)}</h2><p style="margin:0 0 20px;color:#3C4450">${esc(w.means)}</p>`).join("")}</div>
@@ -202,7 +202,7 @@ export function helpPage(signedIn: string | null, common: { cause: string; fix: 
 <div class="card">${common.map((c) => item(c.cause, `<ol>${c.fix.map((x) => `<li>${linkify(esc(x))}</li>`).join("")}</ol>`)).join("\n")}</div>`
     : "";
   const body = `<style>.help .card p{margin:0}.help .card ol,.help .card ul{margin:0;padding-left:22px}.help .card p+ul,.help .card ul+p,.help .card p+p{margin-top:8px}.help .shot{display:block;max-width:100%;height:auto;margin:12px 0;border:1px solid #E2E6EC;border-radius:10px}</style>
-<main class="wrap help" style="padding-top:40px;max-width:760px">
+<main class="wrap help" style="padding-top:16px;max-width:760px">
 <h1 style="margin:0 0 28px;font-size:36px">FAQ &amp; Troubleshooting</h1>
 <div class="card">${HELP.map((h) => item(h.q, h.a)).join("\n")}</div>
 ${errors}
@@ -633,7 +633,7 @@ export function appsPage(login: string, rows: RepoRow[], notice: string | null, 
       ? `<script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script><section class="welcome"><h2 style="margin:0 0 6px;font-size:20px">You're set up</h2><p style="margin:0">Guardian is now protecting ${rows.length === 1 ? "your app" : `your ${rows.length} apps`}. It checks once a week, and emails you if something needs you or it had to start a build.${o.selfService && !rows.some((r) => r.notify_email || r.notify_pending) ? " <strong>Next, add an alert email below.</strong> It's how Guardian tells you when a build fails or your app is about to expire." : ""}</p></section>`
       : "";
   const refresh = settingUp ? `<meta http-equiv="refresh" content="10;url=/auth/login?welcome=${(o.welcome ?? 0) + 1}">` : "";
-  const body = `${refresh}<main class="wrap" style="padding-top:24px">
+  const body = `${refresh}<main class="wrap" style="padding-top:16px">
 <h1 style="margin:0 0 8px;font-size:34px">Your apps</h1>
 ${welcome}
 ${allReposBlock(allRepos)}
@@ -658,7 +658,7 @@ function githubSteps(): string {
 
 // "Check why my build failed": the GitHub steps, then on to the install.
 export function checkStartPage(): Response {
-  const body = `<main class="wrap" style="padding-top:40px;max-width:640px">
+  const body = `<main class="wrap" style="padding-top:16px;max-width:640px">
 <h1 style="margin:0 0 12px;font-size:34px">Check why my build failed</h1>
 <p style="margin:0 0 20px">Guardian looks at your app's builds and tells you what's wrong. It doesn't change anything.</p>
 <section class="alerts">
@@ -672,7 +672,7 @@ ${githubSteps()}
 
 // Before the GitHub install: where alerts should go.
 export function startPage(error: string | null = null): Response {
-  const body = `<main class="wrap" style="padding-top:40px;max-width:640px">
+  const body = `<main class="wrap" style="padding-top:16px;max-width:640px">
 <h1 style="margin:0 0 12px;font-size:34px">Where should Guardian email you?</h1>
 <p style="margin:0 0 20px">${WHY_EMAIL}</p>
 ${error ? `<p class="notice">${esc(error)}</p>` : ""}
@@ -690,7 +690,7 @@ ${githubSteps()}
 // Right after the install, when their public GitHub email was set as the alert
 // address by default. They can use another address.
 export function alertsDefaultedPage(login: string, apps: number, email: string, verified = false): Response {
-  const body = `<main class="wrap" style="padding-top:24px;max-width:640px">
+  const body = `<main class="wrap" style="padding-top:16px;max-width:640px">
 <script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script>
 <h1 style="margin:0 0 12px;font-size:34px">You're set up</h1>
 <p style="margin:0 0 20px">Guardian is now protecting ${apps === 1 ? "your app" : `your ${apps} apps`}.</p>
@@ -711,7 +711,7 @@ ${emailHint()}
 
 // Right after the install, for someone who didn't give an address before it.
 export function emailStepPage(login: string, apps: number, prefill?: string): Response {
-  const body = `<main class="wrap" style="padding-top:24px;max-width:640px">
+  const body = `<main class="wrap" style="padding-top:16px;max-width:640px">
 <script>window.addEventListener("load",function(){if(window.goatcounter&&goatcounter.count)goatcounter.count({path:"guardian-installed",title:"Finished installing",event:true});});</script>
 <h1 style="margin:0 0 12px;font-size:34px">One last step</h1>
 <p style="margin:0 0 8px">Guardian is now protecting ${apps === 1 ? "your app" : `your ${apps} apps`}. Where should it email you?</p>
