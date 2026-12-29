@@ -16,7 +16,7 @@ import { TESTFLIGHT_DAYS } from "./decide";
 
 
 const SHIELD = `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#1F5FBF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path><path d="M9 12l2 2 4-4"></path></svg>`;
-const GITHUB = `<svg width="20" height="20" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true"><path d="M12 2a10 10 0 00-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.6.4-1.1.7-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 015 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0012 2z"></path></svg>`;
+const GITHUB = `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 00-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.6.4-1.1.7-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 015 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0012 2z"></path></svg>`;
 
 const CSS = `
 *{box-sizing:border-box}body{margin:0;background:#F7F8FA;color:#14181F;font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -45,6 +45,7 @@ button.link{display:inline;border:0;padding:0;min-height:0;background:none;color
 .cta:hover{color:#fff;background:#2A313C}
 .cta.off{background:#5B6470;cursor:default}
 .cta.alt{background:#fff;color:#14181F;border:1px solid #C5CCD6}.cta.alt:hover{background:#F3F5F8;color:#14181F}
+.cta.go{background:#1A7F37}.cta.go:hover{background:#116329}
 details.sched{margin-top:16px;border-top:1px solid #EDF0F4;padding-top:14px}.warn details.sched{border-color:#F3DDC2}
 details.sched summary{cursor:pointer;font-weight:600;font-size:15px;color:#1F5FBF;min-height:32px}
 .sched .f{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
@@ -104,7 +105,7 @@ export const INSTALL_URL = "https://github.com/apps/os-aid-guardian/installation
 
 export function homePage(opts: { signupOpen: boolean; signedIn: string | null; notice: string | null }): Response {
   const cta = opts.signupOpen
-    ? `<a class="cta" href="/check" data-goatcounter-click="guardian-check-click" data-goatcounter-title="Clicked Check why my build failed">${GITHUB}Check why my build failed</a><a class="cta alt" href="/start" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Protect my app">Protect my app</a><span class="muted" style="font-size:15px;flex-basis:100%">Free. Nothing to type: pick your fork on GitHub and Guardian shows you what's wrong. Checking changes nothing. Already set up? <a href="/auth/login">Sign in</a>.</span>`
+    ? `<a class="cta go" href="/start" data-goatcounter-click="guardian-setup-click" data-goatcounter-title="Clicked Protect my app">Protect my app</a><a class="cta alt" href="/check" data-goatcounter-click="guardian-check-click" data-goatcounter-title="Clicked Check why my build failed">${GITHUB}Check why my build failed</a><span class="muted" style="font-size:15px;flex-basis:100%">Free. Nothing to type: pick your fork on GitHub and Guardian shows you what's wrong. Checking changes nothing. Already set up? <a href="/auth/login">Sign in</a>.</span>`
     : `<span class="cta off">${GITHUB}Signup opening soon</span><span class="muted" style="font-size:15px">Free. Already set up? <a href="/auth/login">Sign in</a>.</span>`;
   const body = `<main class="wrap" style="padding-top:40px">
 ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
@@ -112,8 +113,8 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 <section style="display:flex;flex-wrap:wrap;gap:48px;align-items:center">
   <div style="flex:1 1 460px;min-width:0">
     <h1 style="margin:0 0 20px;font-size:48px;line-height:1.1">Keep your DIY diabetes app from expiring.</h1>
-    <p style="margin:0 0 12px;font-size:20px;font-weight:600">For Trio, Loop, LoopFollow and LoopCaregiver.</p>
-    <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian checks your fork every week and starts a build when one is due, so you get a new TestFlight build before the old one expires. As of Trio 1.1.0, automatic builds have been removed, and GitHub often turns off the automatic build in older versions and in Loop.</p>
+    <p style="margin:0 0 12px;font-size:20px;font-weight:600">For Trio, Loop, LoopFollow and LoopCaregiver built with GitHub Browser Build.</p>
+    <p class="muted" style="margin:0 0 28px;font-size:20px">Guardian checks your fork every week and starts a Browser Build when one is due, so you get a new TestFlight build before the old one expires. As of Trio 1.1.0, automatic builds have been removed, and GitHub often turns off the automatic build in older versions and in Loop.</p>
     <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center">${cta}</div>
     <p style="margin:20px 0 0;font-size:16px"><a href="https://youtu.be/HIBHQzwIcD8" target="_blank" rel="noopener" data-goatcounter-click="guardian-video-click" data-goatcounter-title="Clicked walkthrough video">Watch how it works in a 2 minute video</a></p>
     <p style="margin:10px 0 0;font-size:16px"><a href="/help" style="font-weight:600" data-goatcounter-click="guardian-faq-click" data-goatcounter-title="Clicked FAQ">FAQ &amp; Troubleshooting</a></p>
