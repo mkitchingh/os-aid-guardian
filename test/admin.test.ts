@@ -198,11 +198,14 @@ describe("GH_PAT warning on the admin page", () => {
 });
 
 describe("report", () => {
-  it("finds midnight Eastern time in winter and summer", async () => {
-    const { easternMidnight } = await import("../src/admin");
-    expect(easternMidnight("2026-12-27")).toBe(Date.parse("2026-12-27T05:00:00Z"));
-    expect(easternMidnight("2026-07-04")).toBe(Date.parse("2026-07-04T04:00:00Z"));
-    expect(easternMidnight("not a date")).toBeNull();
+  it("reads an Eastern date or date and time in winter and summer", async () => {
+    const { easternTime } = await import("../src/admin");
+    expect(easternTime("2026-12-27")).toBe(Date.parse("2026-12-27T05:00:00Z"));
+    expect(easternTime("2026-07-04")).toBe(Date.parse("2026-07-04T04:00:00Z"));
+    expect(easternTime("2026-12-27T14:30")).toBe(Date.parse("2026-12-27T19:30:00Z"));
+    expect(easternTime("2026-07-04T23:59")).toBe(Date.parse("2026-07-05T03:59:00Z"));
+    expect(easternTime("2026-12-27T25:00")).toBeNull();
+    expect(easternTime("not a date")).toBeNull();
   });
 
   it("counts what Guardian did between two dates and groups builds by why they started", async () => {
@@ -245,7 +248,17 @@ describe("report", () => {
     expect(html).toContain("<span>LoopFollow</span><b>1</b>");
     // Today's standing ignores the dates.
     expect(html).toContain("<span>Paused by the user</span><b>1</b>");
-    expect(html).toContain('value="2026-12-20"');
+    expect(html).toContain('value="2026-12-20T00:00"');
+    expect(html).toContain('value="2026-12-21T23:59"');
+    expect(html).toContain("Dec 20, 26, 12:00 AM to Dec 21, 26, 11:59 PM. Times are Eastern.");
+
+    // A time narrows it: Dec 20 from 11 AM to 12:59 PM Eastern (16:00 to 17:59 UTC)
+    // has the first two builds Guardian started and not the ASAP press at 10:30 AM.
+    const narrow = await (await adminReport(env, "me@example.com", new URL("https://x/admin/report?from=2026-12-20T11:00&to=2026-12-20T12:59"))).text();
+    expect(tileOf(narrow, "Builds Guardian started for people")).toBe("2");
+    expect(tileOf(narrow, "Build ASAP requests")).toBe("0");
+    expect(tileOf(narrow, "Builds that reached TestFlight")).toBe("0");
+    expect(narrow).toContain('value="2026-12-20T12:59"');
 
     const all = await (await adminReport(env, "me@example.com", new URL("https://x/admin/report"))).text();
     expect(tileOf(all, "People who joined")).toBe("2");

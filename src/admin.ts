@@ -856,14 +856,25 @@ const REPORT_REASONS: [string, string[]][] = [
   ["Overnight retry after no Mac", ["no_mac_overnight"]],
 ];
 
-// Midnight Eastern time at the start of a YYYY-MM-DD day, like every date in the admin.
-export function easternMidnight(ymd: string): number | null {
-  const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+// "YYYY-MM-DDTHH:MM" in Eastern time, the form a datetime box uses.
+const easternStamp = (t: number) => {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(t)
+      .map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+};
+
+// An Eastern date ("2026-12-28", meaning midnight) or date and time
+// ("2026-12-28T14:30") as a timestamp, like every time in the admin.
+export function easternTime(v: string): number | null {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/);
   if (!m) return null;
-  const hour = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23" });
+  const [y, mo, d, h = "00", mi = "00"] = m.slice(1);
   for (const offset of [5, 4]) {
-    const t = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), offset);
-    if (hour.format(t) === "00") return t;
+    const t = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h) + offset, Number(mi));
+    if (easternStamp(t) === `${y}-${mo}-${d}T${h}:${mi}`) return t;
   }
   return null;
 }
@@ -873,7 +884,9 @@ const nextDay = (ymd: string) => {
   const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1)).toISOString().slice(0, 10) : "";
 };
-const ymdEastern = (t: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(t);
+const when = (t: number) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "2-digit", hour: "numeric", minute: "2-digit" }).format(t);
+const MINUTE = 60_000;
 
 export async function adminReport(env: Env, email: string, url: URL): Promise<Response> {
   const now = Date.now();
@@ -884,11 +897,13 @@ export async function adminReport(env: Env, email: string, url: URL): Promise<Re
   let to = now;
   if (preset === "7d" || preset === "30d") from = now - (preset === "7d" ? 7 : 30) * DAY;
   else if (!preset) {
-    from = easternMidnight(fromParam) ?? 0;
-    const end = easternMidnight(nextDay(toParam));
-    if (end !== null) to = Math.min(now, end);
+    from = easternTime(fromParam) ?? 0;
+    // A To time counts its whole minute. A To date alone (older links) counts the whole day.
+    const end = toParam.includes("T") ? (easternTime(toParam) ?? NaN) + MINUTE : easternTime(nextDay(toParam));
+    if (end !== null && !Number.isNaN(end)) to = Math.min(now, end);
   }
   if (to < from) [from, to] = [to, from];
+  const last = to === now ? now : to - MINUTE; // the last minute counted, as shown
 
   const kinds = Object.fromEntries(
     (
@@ -934,9 +949,9 @@ export async function adminReport(env: Env, email: string, url: URL): Promise<Re
   const appName = (k: string) => appByKey(k)?.name ?? k;
 
   const pick = (k: string, label: string) => `<a href="/admin/report${k ? `?range=${k}` : ""}"${preset === k && !(k === "" && (fromParam || toParam)) ? ' class="on"' : ""}>${label}</a>`;
-  const shown = `${from ? day(from) : "The start"} to ${day(to - 1)}`;
+  const shown = `${from ? when(from) : "The start"} to ${when(last)}`;
   const body = `<style>
-.rp-form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 4px}.rp-form input[type=date]{padding:6px 8px;border:1px solid #C5CCD6;border-radius:8px}
+.rp-form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0 4px}.rp-form input[type=datetime-local]{padding:6px 8px;border:1px solid #C5CCD6;border-radius:8px}
 .rp-pick a{margin-right:12px}.rp-pick a.on{font-weight:700;color:#14181F;text-decoration:none}
 .rg{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:16px 0}
 .rt{background:#fff;border:1px solid #E2E6EC;border-radius:12px;padding:18px 18px 16px 22px;position:relative;overflow:hidden}
@@ -949,9 +964,9 @@ export async function adminReport(env: Env, email: string, url: URL): Promise<Re
 </style>
 <h2>Report</h2>
 <p class="rp-pick">${pick("", "All time")}${pick("30d", "Last 30 days")}${pick("7d", "Last 7 days")}</p>
-<form class="rp-form" method="get" action="/admin/report"><label>From <input type="date" name="from" value="${esc(from ? ymdEastern(from) : "")}"></label>
-<label>To <input type="date" name="to" value="${esc(ymdEastern(to - 1))}"></label><button>Show</button></form>
-<p class="muted">${esc(shown)}. Dates are Eastern time.</p>
+<form class="rp-form" method="get" action="/admin/report"><label>From <input type="datetime-local" name="from" value="${esc(from ? easternStamp(from) : "")}"></label>
+<label>To <input type="datetime-local" name="to" value="${esc(easternStamp(last))}"></label><button>Show</button></form>
+<p class="muted">${esc(shown)}. Times are Eastern.</p>
 <div class="rg">${tile("People who joined", people, "#1F9D74")}${tile("Apps protected", apps, "#1F9D74")}${tile("Builds that reached TestFlight", kinds.built ?? 0, "#1F9D74")}${tile("Builds Guardian started for people", kinds.dispatched ?? 0, "#1F9D74")}${tile("Build ASAP requests", kinds.asap ?? 0, "#D9822B")}</div>
 <div class="rcs">
 ${bars("Apps protected, by app", byApp.map((r) => [appName(r.app), r.n] as [string, number]), (i) => palette[i % palette.length]!)}
