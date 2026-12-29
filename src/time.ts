@@ -63,9 +63,16 @@ export function inMonthlyWindow(at: number): boolean {
 // The overnight window for builds a person asked for: GitHub's Macs are
 // least busy overnight US time. The core is about 1 to 5 AM Central; Guardian
 // starts 3 hours before and keeps going 2 hours after. Fixed in UTC, so it
-// moves an hour against US clocks with daylight saving time.
-export const NIGHT_START_UTC = 4; // about 10 PM Central
-export const NIGHT_END_UTC = 13; // about 7 AM Central
+// moves an hour against US clocks with daylight saving time. The hours are an
+// admin setting (settings.ts), which sets them here when it's read. The window
+// can cross midnight UTC.
+let nightStartUtc = 4; // about 10 PM Central
+let nightEndUtc = 13; // about 7 AM Central
+
+export function setNightHours(startUtc: number, endUtc: number): void {
+  nightStartUtc = startUtc;
+  nightEndUtc = endUtc;
+}
 
 // Days when GitHub is likely quiet all day, so the overnight pace runs around
 // the clock: from the end of one night to the end of the last night, in UTC.
@@ -87,20 +94,20 @@ export function inNight(t: number): boolean {
 // The usual overnight hours only, without the all-day holiday windows.
 export function inRegularNight(t: number): boolean {
   const h = new Date(t).getUTCHours();
-  return h >= NIGHT_START_UTC && h < NIGHT_END_UTC;
+  return nightStartUtc < nightEndUtc ? h >= nightStartUtc && h < nightEndUtc : h >= nightStartUtc || h < nightEndUtc;
 }
 
-// The next end of the usual overnight hours (about 7 AM Central) after t.
+// The next end of the usual overnight hours (7 AM Central by default) after t.
 export function nextMorning(t: number): number {
   const d = new Date(t);
-  d.setUTCHours(NIGHT_END_UTC, 0, 0, 0);
+  d.setUTCHours(nightEndUtc, 0, 0, 0);
   return d.getTime() > t ? d.getTime() : d.getTime() + DAY;
 }
 
 // When tonight's window starts, or the next one if it's already running or over.
 export function nextNightStart(t: number): number {
   const d = new Date(t);
-  d.setUTCHours(NIGHT_START_UTC, 0, 0, 0);
+  d.setUTCHours(nightStartUtc, 0, 0, 0);
   let s = d.getTime();
   while (s <= t) s += DAY;
   // An all-day window that opens sooner counts as the next night.
@@ -112,9 +119,7 @@ export function nextNightStart(t: number): number {
 export function nightEnd(t: number): number {
   const day = allDay(t);
   if (day) return day[1];
-  const d = new Date(t);
-  d.setUTCHours(NIGHT_END_UTC, 0, 0, 0);
-  const end = d.getTime();
+  const end = nextMorning(t);
   // A night that runs straight into an all-day window ends when that window does.
   return ALL_DAY_WINDOWS.find(([a]) => a === end)?.[1] ?? end;
 }

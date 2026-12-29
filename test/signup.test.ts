@@ -6,6 +6,7 @@ import { seal, sessionKey, SESSION_COOKIE } from "../src/session";
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 const { default: worker } = await import("../src/index");
 const { INSTALL_URL } = await import("../src/pages");
+const { DEFAULTS, saveSettings } = await import("../src/settings");
 
 const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
 const ORIGIN = "https://g.example";
@@ -21,7 +22,7 @@ describe("email at signup", () => {
     db = makeD1();
     caughtUp = [];
     const REPO_GUARDIAN = { idFromName: (n: string) => n, get: (n: string) => ({ catchUpEmail: async () => void caughtUp.push(n) }) };
-    env = { DB: db, REPO_GUARDIAN, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", SIGNUP_OPEN: "true", CF_EMAIL_TOKEN: "tok", CF_ACCOUNT_ID: "acct" };
+    env = { DB: db, REPO_GUARDIAN, GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", CF_EMAIL_TOKEN: "tok", CF_ACCOUNT_ID: "acct" };
     cfPosts = [];
     // Cloudflare's address API: nothing verified yet, every add accepted.
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -59,9 +60,9 @@ describe("email at signup", () => {
   });
 
   it("sends people straight to GitHub when signup is closed or alerts aren't set up", async () => {
-    env.SIGNUP_OPEN = "false";
+    await saveSettings(db as unknown as D1Database, { ...DEFAULTS, signupOpen: false });
     expect((await call("/start")).headers.get("location")).toBe(`${ORIGIN}/`);
-    env.SIGNUP_OPEN = "true";
+    await saveSettings(db as unknown as D1Database, DEFAULTS);
     delete env.CF_EMAIL_TOKEN;
     expect((await call("/start")).headers.get("location")).toBe(INSTALL_URL);
   });
@@ -140,7 +141,7 @@ describe("one alert address per person", () => {
     const db = makeD1();
     const caughtUp: string[] = [];
     const REPO_GUARDIAN = { idFromName: (n: string) => n, get: (n: string) => ({ catchUpEmail: async () => void caughtUp.push(n) }) };
-    const env = { DB: db, REPO_GUARDIAN, GITHUB_APP_PRIVATE_KEY: pem2, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", SIGNUP_OPEN: "true", CF_EMAIL_TOKEN: "tok", CF_ACCOUNT_ID: "acct" };
+    const env = { DB: db, REPO_GUARDIAN, GITHUB_APP_PRIVATE_KEY: pem2, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", CF_EMAIL_TOKEN: "tok", CF_ACCOUNT_ID: "acct" };
     await db.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at, notify_email) VALUES (5, 'me/Trio', 1, 'trio', 'protected', 'live', 0, 'me@example.com'), (6, 'my-org/LoopFollow', 2, 'loopfollow', 'protected', 'live', 0, NULL)").run();
     const cookie = `${SESSION_COOKIE}=${await seal(await sessionKey(pem2), { uid: 1, login: "me", repos: [5, 6], exp: Date.now() + 3600_000 })}`;
     const html = await (await worker.fetch(new Request(ORIGIN + "/apps", { headers: { cookie } }), env as never, {} as never)).text();

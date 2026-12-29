@@ -64,7 +64,7 @@ describe("the person's page, through the Worker", () => {
 
 describe("the GitHub steps, right before the install", () => {
   const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
-  const env = { DB: makeD1(), GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", SIGNUP_OPEN: "true", CF_EMAIL_TOKEN: "t", CF_ACCOUNT_ID: "a" };
+  const env = { DB: makeD1(), GITHUB_APP_PRIVATE_KEY: pem, GITHUB_CLIENT_ID: "id", GITHUB_CLIENT_SECRET: "s", CF_EMAIL_TOKEN: "t", CF_ACCOUNT_ID: "a" };
   const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request("https://g.example" + path, init), env as never, {} as never);
 
   it("are on the check page, which goes on to GitHub only when they press Continue", async () => {

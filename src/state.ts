@@ -177,6 +177,7 @@ export interface Deps {
   sleep(ms: number): Promise<void>;
   random?(): number; // for the random wait between restarts; tests fix it
   macOdds?(): Promise<MacOdds | null>; // how often each hour gets a Mac, learned across all repos
+  refusalsBeforeStop?: number; // an admin setting; the default is in settings.ts
 }
 
 export function initialState(opts: {

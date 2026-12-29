@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CfConfig } from "../src/alerts";
-import { clearFormerAddresses, LEAVE_DAYS, markFormer } from "../src/former";
+import { clearFormerAddresses, markFormer } from "../src/former";
+import { DEFAULTS } from "../src/settings";
+
+const LEAVE_DAYS = DEFAULTS.leaveDays;
 import { DAY } from "../src/time";
 import { makeD1 } from "./d1-shim";
 

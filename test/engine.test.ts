@@ -568,6 +568,15 @@ describe("safety", () => {
       expect(r.s.nextAt).toBe(nextWeekly(now, r.s.check, r.s.offsetMinutes));
     });
 
+    it("stops after the number of refusals set on the admin page", async () => {
+      now = utc("2026-12-20T08:43:00");
+      refuse();
+      const e = new Engine({ now: () => now, client: async () => gh, sleep: async () => {}, random: () => 0.5, refusalsBeforeStop: 1 });
+      const s = await e.wake(state("live", { lastUploadAt: utc("2026-11-01T20:00:00"), nextAt: now }), "alarm");
+      expect(s.lastOutcome).toBe("github_refused");
+      expect(e.events.find((x) => x.kind === "github_refused")?.detail).toContain("GitHub refused Guardian once (403");
+    });
+
     it("starts counting again after a wake that works", async () => {
       now = utc("2026-12-20T08:43:00");
       refuse();
