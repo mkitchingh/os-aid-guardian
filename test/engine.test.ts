@@ -5,7 +5,7 @@ import { ONE_SHOT_TRIES, Engine, TOKEN_RULES, UPLOAD_RULES } from "../src/engine
 import { adoptForAsap, addIdsAt, wantsAddIds, capWait, holdForCheck, holidayRetry, noMacGap, startExpiringTries, migrateScheduled, nextTryAt, nextWake, requestAsap, retryDelays, publicStatus, progressOf, refreshSchedule } from "../src/rules";
 import { initialState, type Client, type RepoState } from "../src/state";
 import { GitHubError, type Job, type Repo, type Run, type Workflow } from "../src/github";
-import { DAY, HOUR, inNight, MINUTE, nextNightStart, nightEnd } from "../src/time";
+import { DAY, HOUR, inNight, MINUTE, nextNightStart, nextWeekly, nightEnd } from "../src/time";
 import { job, run } from "./decide.test";
 import { MANUAL_RETRY_DELAYS_MIN, RETRY_DELAYS_MIN } from "../src/decide";
 import { RULES_VERSION, RUN_ADD_IDS } from "../src/failure";
@@ -532,6 +532,58 @@ describe("safety", () => {
     const s = await e.wake(state("live", { lastUploadAt: utc("2026-12-13T20:00:00"), nextAt: now }), "alarm");
     expect(s.run?.id).toBe(501);
     expect(s.phase).toBe("following");
+  });
+
+  describe("when GitHub keeps refusing a change to a readable repo", () => {
+    const refuse = () => {
+      gh.enableWorkflow = async () => {
+        throw new GitHubError(403, "/repos/x/actions/workflows/9/enable", '{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com"}');
+      };
+    };
+    const wakeAt = async (s: RepoState) => {
+      now = s.nextAt;
+      const e = engine();
+      return { s: await e.wake(s, "alarm"), e };
+    };
+
+    it("keeps GitHub's reason, retries an hour later, and stops after three in a row", async () => {
+      now = utc("2026-12-20T08:43:00");
+      refuse();
+      let r = await wakeAt(state("live", { lastUploadAt: utc("2026-11-01T20:00:00"), nextAt: now }));
+      expect(r.e.events.find((x) => x.kind === "error")?.detail).toBe("GitHub refused one request (403 on /repos/x/actions/workflows/9/enable): Resource not accessible by integration. Trying again in an hour.");
+      expect(r.s.nextAt).toBe(now + HOUR);
+      expect(r.s.refusals).toBe(1);
+      r = await wakeAt(r.s);
+      expect(r.s.refusals).toBe(2);
+      expect(r.s.phase).not.toBe("attention");
+      r = await wakeAt({ ...r.s, asap: { setAt: now, nextAt: now + HOUR, tries: 0 } as RepoState["asap"] });
+      expect(kinds(r.e)).toEqual(expect.arrayContaining(["github_refused"]));
+      expect(r.s.phase).toBe("attention");
+      expect(r.s.lastOutcome).toBe("github_refused");
+      expect(r.e.events.find((x) => x.kind === "github_refused")?.detail).toContain(": Resource not accessible by integration. Guardian stopped retrying");
+      // No more hourly tries: nothing pending, and the next wake is the weekly check.
+      expect(r.s.asap).toBeUndefined();
+      expect(r.s.scheduled).toBeUndefined();
+      expect(r.s.nextAt).toBe(nextWeekly(now, r.s.check, r.s.offsetMinutes));
+    });
+
+    it("starts counting again after a wake that works", async () => {
+      now = utc("2026-12-20T08:43:00");
+      refuse();
+      let r = await wakeAt(state("live", { lastUploadAt: utc("2026-11-01T20:00:00"), nextAt: now }));
+      r = await wakeAt(r.s);
+      expect(r.s.refusals).toBe(2);
+      gh = new FakeGitHub();
+      gh.clock = () => now;
+      r = await wakeAt(r.s);
+      expect(r.s.refusals).toBeUndefined();
+      expect(kinds(r.e)).not.toContain("github_refused");
+    });
+
+    it("doesn't email the person about it", async () => {
+      const s = state("live", { phase: "attention", lastOutcome: "github_refused" });
+      expect(planEmail(s, null, now).send).toBeNull();
+    });
   });
 
   it("reports lost access instead of crashing", async () => {

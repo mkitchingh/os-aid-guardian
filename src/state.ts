@@ -46,6 +46,7 @@ export interface JustBuilt {
 
 export interface RepoState {
   notFork?: boolean; // a copy, not a fork: GitHub can't compare it with upstream
+  refusals?: number; // wakes in a row where GitHub refused Guardian's change (403/404) though the repo can still be read
   restarts?: number[]; // when Guardian restarted or started a no-Mac build in the last 24 hours (for the daily cap)
   capUntil?: number; // the daily cap is holding restarts back until then (so it is logged once)
   repoId: number;
