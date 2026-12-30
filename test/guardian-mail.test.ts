@@ -170,6 +170,31 @@ describe("sending an alert email", () => {
     expect(sent).toEqual([ADDR]); // not again
   });
 
+  it("sends the Sunday note once, not again when the person signs in later in the week", async () => {
+    // What happened on Dec 30: the note went out Sunday, its flag stayed set
+    // until the next weekly check, and a sign-in look on Wednesday sent it again.
+    const st = failedState();
+    st.phase = "idle";
+    st.lastOutcome = "not_due";
+    st.failure = undefined;
+    st.weeklyNote = true;
+    st.weeklyNoteDue = true;
+    await storage.put("state", st);
+    const quietGitHub = {
+      getRepo: async () => ({ id: 7, full_name: "v/Trio", default_branch: "main", fork: true }),
+      getWorkflow: async () => ({ id: 9, path: ".github/workflows/build_trio.yml", state: "active" }),
+      listRuns: async () => [],
+      workflowSource: async () => "on:\n  workflow_dispatch:\n",
+    };
+    (g as unknown as { app: unknown }).app = { forInstallation: async () => quietGitHub };
+    await g.lookNow();
+    expect(sent).toEqual([ADDR]);
+    expect(((await storage.get("state")) as RepoState).weeklyNoteDue).toBeUndefined();
+    vi.setSystemTime(T0 + 3 * 86400_000); // a later day, so the day-based key alone wouldn't stop it
+    await g.lookNow();
+    expect(sent).toEqual([ADDR]); // not again
+  });
+
   it("a failure re-read with the Add Identifiers rule wakes the repo now, not at its weekly check", async () => {
     const st = failedState();
     st.failure = { job: "Build", step: "Check certificates", cause: "The Apple Watch identifiers that LoopFollow 8 needs aren't set up.", fix: ["Add the App Group."], excerpt: "x", runUrl: "https://gh/runs/703", reread: 8 }; // read before the Add Identifiers rule
