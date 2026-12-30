@@ -170,7 +170,7 @@ describe("sending an alert email", () => {
     expect(sent).toEqual([ADDR]); // not again
   });
 
-  it("sends the Sunday note once, not again when the person signs in later in the week", async () => {
+  it("never sends the Sunday note from a sign-in, even with the flag left from Sunday", async () => {
     // What happened on Dec 30: the note went out Sunday, its flag stayed set
     // until the next weekly check, and a sign-in look on Wednesday sent it again.
     const st = failedState();
@@ -188,11 +188,26 @@ describe("sending an alert email", () => {
     };
     (g as unknown as { app: unknown }).app = { forInstallation: async () => quietGitHub };
     await g.lookNow();
+    expect(sent).toEqual([]);
+    const after = (await storage.get("state")) as RepoState;
+    expect(after.weeklyNoteDue).toBeUndefined();
+    expect(after.weeklyNote).toBe(true); // still on for next Sunday
+  });
+
+  it("clears the Sunday note once it's sent, so nothing can send it twice", async () => {
+    const st = failedState();
+    st.phase = "idle";
+    st.lastOutcome = "not_due";
+    st.failure = undefined;
+    st.weeklyNote = true;
+    st.weeklyNoteDue = true;
+    await storage.put("state", st);
+    // Any email decision outside a look, like the one after an address is added.
+    const inner = g as unknown as { notify: (s: RepoState, e: unknown[]) => Promise<void> };
+    const s = (await storage.get("state")) as RepoState;
+    await inner.notify(s, []);
     expect(sent).toEqual([ADDR]);
-    expect(((await storage.get("state")) as RepoState).weeklyNoteDue).toBeUndefined();
-    vi.setSystemTime(T0 + 3 * 86400_000); // a later day, so the day-based key alone wouldn't stop it
-    await g.lookNow();
-    expect(sent).toEqual([ADDR]); // not again
+    expect(s.weeklyNoteDue).toBeUndefined();
   });
 
   it("a failure re-read with the Add Identifiers rule wakes the repo now, not at its weekly check", async () => {

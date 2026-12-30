@@ -1179,6 +1179,8 @@ export class Engine {
     const now = this.deps.now();
     const knownUpload = input.lastUploadAt;
     s.lookedAt = now;
+    // Only the weekly check sends the Sunday note, never a look in between.
+    s.weeklyNoteDue = undefined;
     const app = appByKey(s.appKey);
     // Reading logs again changes nothing on GitHub, so paused repos get it too:
     // their page still shows what was found.
