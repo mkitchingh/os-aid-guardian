@@ -405,7 +405,7 @@ export async function adminRepo(env: Env, email: string, repoId: number, notice:
 <input id="c${r.repo_id}" name="cc" type="text" value="${esc(splitCc(r.notify_cc).join(", "))}" placeholder="none (only you can see this)" style="min-width:260px"><button>Save</button></form>
 <div style="display:flex;flex-wrap:wrap;gap:8px">
 <form method="post" action="/admin/repos/${r.repo_id}/test-email" class="inline" data-busy="Sending..."><button${r.notify_email || r.notify_cc ? "" : " disabled"}>Send test email</button></form>
-<form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button>Check now</button></form>${pushButton(r)}${setupButton(r)}${r.check_only ? `<form method="post" action="/admin/repos/${r.repo_id}/protect" class="inline" data-busy="Turning on..."><button>Turn on protection</button></form>` : ""}
+<form method="post" action="/admin/repos/${r.repo_id}/refresh" class="inline" data-busy="Refreshing..."><button title="Reads GitHub again and updates this page. Never starts a build.">Refresh</button></form><form method="post" action="/admin/repos/${r.repo_id}/check" class="inline" data-busy="Checking..."><button title="Runs Guardian's check. If the repo needs a look or a build is due, this starts a build, like the person's I fixed it, try again.">Check now</button></form>${pushButton(r)}${setupButton(r)}${r.check_only ? `<form method="post" action="/admin/repos/${r.repo_id}/protect" class="inline" data-busy="Turning on..."><button>Turn on protection</button></form>` : ""}
 <a href="/admin/emails?repo=${r.repo_id}" style="align-self:center">Sent emails</a>
 <a href="https://github.com/${esc(r.full_name)}/actions" target="_blank" rel="noopener" style="align-self:center">Actions on GitHub</a></div>
 </div>
@@ -478,6 +478,17 @@ export async function adminSetup(env: Env, email: string, webhookSecret: string,
 <tr><td>Signup emails go to</td><td>${esc((env.ADMIN_EMAILS ?? "").split(/[\s,]+/)[0] ?? "")}</td></tr>
 </table></div>`;
   return shell("Setup · Guardian admin", email, null, body);
+}
+
+// Refresh: reads GitHub again and updates this page. Never starts a build.
+export async function refreshRepo(env: Env, repoId: number): Promise<string> {
+  const exists = await env.DB.prepare("SELECT 1 FROM repos WHERE repo_id = ?1 AND status != 'removed'").bind(repoId).first();
+  if (!exists) return "That repo is not enrolled.";
+  const s = await env.REPO_GUARDIAN.get(env.REPO_GUARDIAN.idFromName(String(repoId))).lookNow(true);
+  if (!s) return "Nothing to refresh.";
+  if (s.paused) return "Protection is paused, so Guardian didn't look.";
+  if (s.phase === "following") return "A build is running. Guardian is already following it, so there was nothing to refresh.";
+  return "Refreshed from GitHub. Nothing was started.";
 }
 
 export async function checkNow(env: Env, repoId: number): Promise<string> {

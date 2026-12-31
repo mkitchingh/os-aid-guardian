@@ -1498,6 +1498,11 @@ describe("the look when someone signs in", () => {
     expect(s.lastOutcome).toBe("access_lost");
     const again = await engine().lookNow(s);
     expect(again).toBe(s);
+    // The admin's Refresh skips the wait, and still starts nothing.
+    const forced = await engine().lookNow(s, true);
+    expect(forced).not.toBe(s);
+    expect(forced.lastOutcome).toBe("access_lost");
+    expect(gh.mutations()).toEqual([]);
   });
 });
 

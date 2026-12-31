@@ -133,6 +133,20 @@ describe("check why my build failed", () => {
     expect(mutations).toEqual([]); // the failure needs a fix; nothing to start
   });
 
+  it("the admin's Refresh looks again right away and never starts a build", async () => {
+    await g.enroll({ repoId: 7, fullName: "v/Trio", installationId: 1, appKey: "trio" });
+    vi.setSystemTime(NOW + 10 * 60_000);
+    await g.alarm();
+    expect(sent).toEqual(["Trio needs you: the build failed"]);
+    // Twice in a row: no 10-minute wait, nothing started, no second email.
+    const first = await g.lookNow(true);
+    const again = await g.lookNow(true);
+    expect(again?.lookedAt).toBeGreaterThanOrEqual(first!.lookedAt!);
+    expect(mutations).toEqual([]);
+    expect(sent).toEqual(["Trio needs you: the build failed"]);
+    expect(await state()).toMatchObject({ phase: "attention", lastOutcome: "build_failed" });
+  });
+
   it("no email during the 10 minutes, even through the catch-up a shared address triggers", async () => {
     await g.enroll({ repoId: 7, fullName: "v/Trio", installationId: 1, appKey: "trio" });
     await g.catchUpEmail(); // what sharing a sibling's address does right after signup
