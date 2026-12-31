@@ -601,11 +601,12 @@ export async function adminEmails(env: Env, email: string, url: URL): Promise<Re
 }
 
 // One email, shown as the person received it. The HTML is shown in a sandboxed frame so nothing in it can run.
+// Its links open in a new tab, as they would from the person's mail app.
 export async function adminEmail(env: Env, email: string, id: number): Promise<Response> {
   const r = await getSent(env.DB, id);
   if (!r) return shell("Not found · Guardian admin", email, "That email isn't on file. Emails are kept for 90 days.", "");
   const view = r.html
-    ? `<iframe sandbox title="The email" srcdoc="${esc(r.html)}" style="width:100%;height:720px;border:1px solid #E2E6EC;border-radius:10px;background:#EEF0F3"></iframe>`
+    ? `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox" title="The email" srcdoc="${esc(`<base target="_blank">${r.html}`)}" style="width:100%;height:720px;border:1px solid #E2E6EC;border-radius:10px;background:#EEF0F3"></iframe>`
     : `<div class="box"><pre style="white-space:pre-wrap;margin:0;font:14px/1.6 ui-monospace,Menlo,Consolas,monospace">${esc(r.text)}</pre></div>`;
   const body = `<p><a href="/admin/emails${r.repo_id ? `?repo=${r.repo_id}` : ""}">Sent emails</a></p>
 <div class="box"><h2 style="margin-top:0">${esc(r.subject)}</h2>

@@ -56,7 +56,7 @@ const GH_PAT_REPLACE = [
 ];
 
 // Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 11;
+export const RULES_VERSION = 12;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -101,6 +101,16 @@ const RULES: Rule[] = [
     match: /gh_pat secret is lacking at least the 'repo' permission/i,
     cause: "Your GH_PAT token doesn't have the repo permission it needs.",
     fix: ["On GitHub, open the token's settings at https://github.com/settings/tokens, tick the workflow scope (it includes repo), and press Update token.", RUN_AGAIN],
+  },
+  // fastlane, when Apple doesn't link the API key to the TEAMID team
+  {
+    match: /unable to find a team with the given team id/i,
+    cause: "Apple doesn't see an active Apple Developer membership for the Team ID in your TEAMID secret. Usually the membership has expired, or the TEAMID secret is wrong.",
+    fix: [
+      "Sign in at developer.apple.com/account and check that your membership is active. If it has expired, renew it.",
+      "If it's active, check that your TEAMID secret matches the Team ID shown there under Membership details.",
+      RUN_AGAIN,
+    ],
   },
   // Trio, Loop and LoopFollow's Validate Secrets step, from fastlane's own message
   {
@@ -250,6 +260,13 @@ function clean(line: string): string {
 
 const shorten = (s: string, n = 240) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 
+// The log line at i. A line that only introduces the reason, such as fastlane's
+// "The request could not be completed because:", gets the next line with it.
+function quote(lines: string[], i: number): string {
+  const l = lines[i]!;
+  return shorten(l.endsWith(":") && lines[i + 1] ? `${l} ${lines[i + 1]}` : l);
+}
+
 // The failed job and step. Prefers the build job; ignores jobs that never ran.
 export function failedStep(jobs: Job[], buildJob: string): { job: Job; step: string | null } | null {
   const failed = jobs.filter((j) => ["failure", "timed_out", "cancelled"].includes(j.conclusion ?? "") && !isHelperJob(j));
@@ -275,13 +292,13 @@ export function explainFailure(job: string, step: string | null, log: string | n
   const secret = namedSecret(lines);
   // Every rule that matches, most specific first. The first is the main cause;
   // up to two more are reported as also found.
-  const found = RULES.map((rule) => ({ rule, line: lines.find((l) => rule.match.test(l)) })).filter((h) => h.line);
+  const found = RULES.map((rule) => ({ rule, at: lines.findIndex((l) => rule.match.test(l)) })).filter((h) => h.at >= 0);
   const specific = found.filter((h) => !h.rule.fallback);
   const hits = specific.length ? specific : found;
   if (hits.length) {
     const [main, ...rest] = hits;
     const also = rest.filter((h) => h.rule.cause !== main!.rule.cause).slice(0, 2).map((h) => ({ cause: h.rule.cause, fix: h.rule.fix }));
-    return { job, step, cause: main!.rule.cause, fix: main!.rule.fix, excerpt: shorten(main!.line!), secret, ...(also.length ? { also } : {}), ...(main!.rule.addIds ? { addIds: true } : {}) };
+    return { job, step, cause: main!.rule.cause, fix: main!.rule.fix, excerpt: quote(lines, main!.at), secret, ...(also.length ? { also } : {}), ...(main!.rule.addIds ? { addIds: true } : {}) };
   }
   // The Access job's token check gets a 401 from GitHub: the token was refused.
   const accessStep = [job, step].some((x) => /(^|\/ ?)(access|validate access token)$/i.test((x ?? "").trim()));
@@ -294,7 +311,7 @@ export function explainFailure(job: string, step: string | null, log: string | n
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]!;
     if (ERROR_LINE.test(l) && !/process completed with exit code/i.test(l)) {
-      excerpt = shorten(l);
+      excerpt = quote(lines, i);
       break;
     }
   }

@@ -129,6 +129,22 @@ describe("why a build failed", () => {
     expect(failureSummary(f)).toBe('The build failed at "Fastlane Build & Archive". Log: [!] Something brand new went wrong');
   });
 
+  it("quotes the reason on the line after fastlane's lead-in", () => {
+    const f = explainFailure("build", "x", log("[!] The request could not be completed because:", "\tSomething Apple has never said before.", "##[error]Process completed with exit code 1."));
+    expect(f.cause).toBeNull();
+    expect(f.excerpt).toBe("[!] The request could not be completed because: Something Apple has never said before.");
+  });
+
+  it("explains a Team ID Apple doesn't recognize", () => {
+    const f = explainFailure(
+      "build",
+      "Check certificates after a failed build",
+      log("[!] The request could not be completed because:", "\tThis request is forbidden for security reasons - Unable to find a team with the given Team ID '***' to which you belong.  Please contact Apple Developer Program Support. https://developer.apple.com/support"),
+    );
+    expect(f.cause).toContain("active Apple Developer membership");
+    expect(f.excerpt).toContain("Unable to find a team with the given Team ID");
+  });
+
   it("explains a build GitHub stopped for running too long", () => {
     const f = explainFailure("build", "Fastlane Build & Archive", log("Compiling..."), "timed_out");
     expect(f.cause).toContain("time limit");
