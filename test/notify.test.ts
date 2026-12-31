@@ -223,3 +223,34 @@ describe("the expiry email when Guardian is already building", () => {
     expect(m.text).toContain("press Build now");
   });
 });
+
+describe("no-Mac emails after a build that did get a Mac and failed", () => {
+  const failure = {
+    job: "Build",
+    step: "Check certificates after a failed build",
+    cause: "Apple doesn't see an active Apple Developer membership for the Team ID in your TEAMID secret.",
+    fix: ["Sign in at developer.apple.com/account and check that your membership is active.", "Run the build action again."],
+    excerpt: "[!] The request could not be completed because: Unable to find a team with the given Team ID",
+    runUrl: "https://gh/runs/118",
+  };
+  it("still trying: names the earlier failure instead of calling it a GitHub problem", () => {
+    const m = renderEmail("expiring_retrying", attention("expiring_retrying", { lastUploadAt: now - 81 * DAY, failure }), now);
+    expect(m.subject).toBe("Trio needs you: fix this while Guardian keeps trying");
+    expect(m.text).toContain("Your last build that did get a Mac failed. Most likely: Apple doesn't see an active Apple Developer membership");
+    expect(m.text).toContain("Sign in at developer.apple.com/account");
+    expect(m.text).not.toContain("not a problem with your setup");
+    expect(m.text).not.toContain("Run the build action again.");
+    expect(m.text + m.html).not.toMatch(/\u2014/);
+  });
+  it("gave up for the week: the same", () => {
+    const m = renderEmail("runner_retries_exhausted", attention("runner_retries_exhausted", { lastUploadAt: now - 40 * DAY, failure }), now);
+    expect(m.subject).toBe("Trio needs you: the last build failed");
+    expect(m.text).toContain("Most likely: Apple doesn't see an active Apple Developer membership");
+    expect(m.text).not.toContain("not a problem with your setup");
+    expect(m.text).toContain("I fixed it, try again");
+  });
+  it("without a known earlier failure, the no-Mac emails are unchanged", () => {
+    expect(renderEmail("runner_retries_exhausted", attention("runner_retries_exhausted"), now).text).toContain("not a problem with your setup");
+    expect(renderEmail("expiring_retrying", attention("expiring_retrying", { lastUploadAt: now - 81 * DAY }), now).text).toContain("not a problem with your setup");
+  });
+});
