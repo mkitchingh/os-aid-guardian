@@ -75,7 +75,9 @@ describe("sent emails", () => {
     expect(list).toContain("Trio build failed");
     expect(list).toContain("Old one");
     const one = await (await adminEmail(env, "me@example.com", 1)).text();
-    expect(one).toContain('<iframe sandbox title="The email" srcdoc="&lt;p&gt;hi&lt;script&gt;');
+    // Scripts stay off (no allow-scripts); links open in a new tab.
+    expect(one).toContain('<iframe sandbox="allow-popups allow-popups-to-escape-sandbox" title="The email" srcdoc="&lt;base target=&quot;_blank&quot;&gt;&lt;p&gt;hi&lt;script&gt;');
+    expect(one).not.toContain("allow-scripts");
     await pruneSent(db, now);
     list = await (await adminEmails(env, "me@example.com", new URL("https://x/admin/emails?repo=9"))).text();
     expect(list).toContain("Trio build failed");
