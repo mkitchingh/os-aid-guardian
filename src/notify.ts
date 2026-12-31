@@ -1,6 +1,6 @@
 import { wordsIn } from "./words";
 import { appByKey } from "./apps";
-import { ERRORS_PAGE, RUN_ADD_IDS, RUN_AGAIN } from "./failure";
+import { ERRORS_PAGE, RUN_ADD_IDS, RUN_AGAIN, type Failure } from "./failure";
 import type { GuardianEvent, RepoState, SetupStep } from "./state";
 import { APP_GROUP_HELP, SETUP_STEPS } from "./setup";
 import { DAY } from "./time";
@@ -139,6 +139,15 @@ function identifierSteps(s: RepoState | undefined): string[] | null {
   }
 }
 
+// A build that got no Mac says nothing about the person's setup. When the last
+// build that did get a Mac failed for a known reason and nothing has reached
+// TestFlight since, the no-Mac emails say that instead of "not your setup".
+function earlierFailure(s: RepoState | undefined): (Failure & { runUrl: string }) | null {
+  const f = s?.failure;
+  return f?.cause ? f : null;
+}
+const IF_FIXED = "If you've already fixed this, you don't need to do anything else. Guardian keeps trying, and you'll get an email when a build reaches TestFlight.";
+
 function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
   const expiryLine = !expires
     ? ""
@@ -253,6 +262,17 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
     }
     case "expiring_retrying": {
       const gone = days !== null && days < 0;
+      const f = earlierFailure(s);
+      if (f) {
+        return {
+          subject: `${app} needs you: fix this while Guardian keeps trying`,
+          headline: `Guardian is still trying to build ${app}`,
+          what: `${gone ? `Your ${app} TestFlight build expired around ${expires ?? "a few days ago"}` : `Your ${app} TestFlight build expires around ${expires ?? "soon"}`}, and GitHub hasn't given the build a Mac after several tries. Guardian will keep starting new tries, a round every few hours at most.\n\nYour last build that did get a Mac failed. Most likely: ${f.cause}`,
+          todo: [...f.fix.filter((t) => t !== RUN_AGAIN), IF_FIXED],
+          log: f.excerpt ?? undefined,
+          runUrl: f.runUrl,
+        };
+      }
       return {
         subject: gone ? `${app} has expired and GitHub has no Mac free` : `${app} expires soon and GitHub has no Mac free`,
         headline: `Guardian is still trying to build ${app}`,
@@ -334,13 +354,25 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
         what: `Guardian tried the ${app} build you asked for every night for two weeks, and GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup.${expiryLine}`,
         todo: ["To keep going, press Build as soon as possible on your Guardian page.", "If you'd like help, ask in your app's support group."],
       };
-    case "runner_retries_exhausted":
+    case "runner_retries_exhausted": {
+      const f = earlierFailure(s);
+      if (f) {
+        return {
+          subject: `${app} needs you: the last build failed`,
+          headline: `Your ${app} build needs a fix`,
+          what: `Guardian tried your ${app} build several times and GitHub never gave it a Mac. Guardian will try again at the next weekly check.\n\nYour last build that did get a Mac failed. Most likely: ${f.cause}${expiryLine}`,
+          todo: [...f.fix.filter((t) => t !== RUN_AGAIN), TRY_AGAIN],
+          log: f.excerpt ?? undefined,
+          runUrl: f.runUrl,
+        };
+      }
       return {
         subject: `${app}: GitHub couldn't find a Mac to build on`,
         headline: `GitHub couldn't find a Mac for your ${app} build`,
         what: `Guardian tried your ${app} build several times and GitHub never gave it a Mac. This is a GitHub problem, not a problem with your setup. Guardian will try again at the next weekly check.${expiryLine}`,
         todo: ["Nothing, unless you need a build sooner.", "If you do, press Build as soon as possible on your Guardian page. Guardian will keep trying overnight, US time, until it lands."],
       };
+    }
     case "stuck":
       return {
         subject: `${app}: a build has been running for over 10 hours`,
