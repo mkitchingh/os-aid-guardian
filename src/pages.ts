@@ -134,7 +134,7 @@ ${opts.notice ? `<p class="notice">${esc(opts.notice)}</p>` : ""}
 </section>
 <section style="margin-top:72px"><h2 style="margin:0 0 24px;font-size:28px">How it works</h2>
 <div class="grid3">
-  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your apps. You can pick more than one. Don't choose All repositories.</p></div>
+  <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">1</div><h3 style="margin:8px 0;font-size:19px">Install on GitHub</h3><p class="muted" style="margin:0">On GitHub's first screen, pick the account your fork is in. If your fork's address is github.com/my-org/Trio, pick my-org, not your own name. Then choose <strong>Only select repositories</strong> and pick your apps. You can pick more than one. Don't choose All repositories.</p><img src="/img/faq-github-only-select.webp" alt="GitHub's repository choice with Only select repositories picked" width="590" height="270" loading="lazy" style="display:block;max-width:100%;height:auto;margin:12px 0 0;border:1px solid #E2E6EC;border-radius:10px"></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">2</div><h3 style="margin:8px 0;font-size:19px">Guardian checks once a week</h3><p class="muted" style="margin:0">Every Sunday morning it checks your fork. If there's an update, it's the monthly build week, or your last build is getting old, it starts a build.</p></div>
   <div class="card"><div style="font-size:14px;font-weight:700;color:#1F5FBF">3</div><h3 style="margin:8px 0;font-size:19px">Email when it matters</h3><p class="muted" style="margin:0">You get an email if a build needs fixing, your app is about to expire, or Guardian had to start a build for you.</p></div>
 </div></section>
@@ -161,10 +161,11 @@ export function wordsPage(signedIn: string | null): Response {
 
 // Each answer is a sentence or two, or a few steps. Plain HTML, written here.
 const HELP: { q: string; a: string }[] = [
-  { q: 'My page says "waiting for a Mac." Is something wrong?', a: "<p>No. GitHub is busy and hasn't given your build a Mac yet. Guardian keeps trying, mostly overnight US time when Macs are free. You don't need to do anything.</p>" },
+  { q: "I just signed up. Is Guardian doing anything?", a: "<p>Open your Guardian page. It shows if a build is running, waiting for a Mac, or not due yet.</p><p>If your app expires in about 10 days or less, Guardian starts a build right away. Otherwise it waits until a build is due. See <strong>When does Guardian start a build?</strong> below.</p>" },
+  { q: 'My page says "waiting for a Mac." Is something wrong?', a: `<p>No. GitHub is busy and hasn't given your build a Mac yet. Guardian keeps trying, mostly overnight US time when Macs are free. You don't need to do anything.</p><p>On GitHub, a build that never got a Mac looks like this:</p><img src="/img/faq-github-too-busy.webp" alt="GitHub saying it was too busy to run the build" width="714" height="239" loading="lazy" class="shot">` },
   {
     q: "Does Guardian work with Xcode Cloud or Xcode?",
-    a: '<p>No. Guardian is a companion to OS-AID apps built with GitHub Browser Build. It doesn\'t work with apps you build with Xcode Cloud or Xcode.</p><p>Switching an app to Xcode Cloud? Press <strong>Pause</strong> on your Guardian page for that app first. Guardian then leaves it alone: it won\'t start builds or turn the GitHub build back on.</p><p>Not using Guardian for that app anymore? You can <a href="https://github.com/settings/installations">remove it from Guardian on GitHub</a> instead.</p><p>If you leave Guardian on, it turns the GitHub build back on and the two builds clash.</p>',
+    a: '<p>No. Guardian is a companion to OS-AID apps built with GitHub Browser Build. It doesn\'t work with apps you build with Xcode Cloud or Xcode.</p><p>Switching an app to Xcode Cloud? Press <strong>Pause</strong> on your Guardian page for that app first. Guardian then leaves it alone: it won\'t start builds or turn the GitHub build back on.</p><p>Not using Guardian for that app anymore? You can <a href="https://github.com/settings/installations">remove it from Guardian on GitHub</a> instead.</p><p>If you leave Guardian on, it turns the GitHub build back on and the two builds clash.</p><p>Going back to browser build later? Press <strong>Resume</strong> on your Guardian page.</p>',
   },
   {
     q: "GitHub says my build workflow is disabled.",
@@ -174,13 +175,14 @@ const HELP: { q: string; a: string }[] = [
     q: "Where do I see what's happening?",
     a: `<p>Your Guardian page shows the latest: if a build is running or waiting for a Mac, when Guardian tries next, and when your app stops working.</p><img src="/img/faq-guardian-page.webp" alt="A sample Guardian page for an app waiting for a Mac" width="656" height="633" loading="lazy" class="shot"><p>You can still see your builds on GitHub, in your fork's Actions tab. When GitHub has no Mac, Guardian restarts the same build instead of starting a new one, so GitHub lists it once. Open it to see every try.</p>`,
   },
-  { q: "Can I still start builds on GitHub?", a: "<p>Yes. You can still run any workflow on GitHub yourself, the same as before.</p>" },
+  { q: "Can I still start builds on GitHub?", a: "<p>Yes. You can still run any workflow on GitHub yourself, the same as before.</p><p>If your page says Guardian is already trying a build, let it. Starting another one doesn't get you a Mac sooner. It just puts a second build in line.</p>" },
+  { q: "I'm building for the first time. Can Guardian help?", a: '<p>Guardian keeps an app that already builds running. If you\'re stuck on first-time setup steps like Add Identifiers because GitHub has no Mac, tag <a href="https://www.facebook.com/matthewkitchin">Matthew Kitchin</a> and he can turn on setup help for your app.</p>' },
   { q: "When does Guardian start a build?", a: "<p>Every Sunday morning Guardian checks your fork. It starts a build if:</p><ul><li>there's a new version of your app, or</li><li>it's the monthly build week (the Sunday between the 8th and the 14th), or</li><li>your last TestFlight build is more than about a month old.</li></ul><p>If your app expires in about 10 days or less, Guardian doesn't wait for Sunday. It starts a build right away.</p>" },
   { q: 'How does "Build as soon as possible" work?', a: "<ol><li>Press <strong>Build as soon as possible</strong> on your app.</li><li>Guardian starts trying tonight, overnight US time, when GitHub has the most Macs free. It keeps restarting the build until it gets one.</li><li>No Mac all night? Guardian emails you in the morning and tries again the next night, for up to two weeks.</li><li>When the build lands in TestFlight, or fails and needs a fix, Guardian stops and emails you.</li></ol>" },
   { q: "What is holiday mode?", a: "<p>On days GitHub is usually quiet, like major holidays, Guardian turns on holiday mode. It tries builds all day instead of only overnight, so builds can land sooner. It turns off on its own afterward.</p>" },
   { q: "My build failed. What do I do?", a: "<ol><li>Open your Guardian page or the email Guardian sent. It says why the build failed and how to fix it.</li><li>Fix it.</li><li>Press <strong>I fixed it, try again</strong>.</li></ol>" },
   { q: "I didn't get an email from Guardian.", a: "<ol><li>Check your spam folder.</li><li>Make sure you clicked the link in Cloudflare's email. It confirms your address.</li><li>On your Guardian page, check the address. Press <strong>Use a different email</strong> to change it.</li></ol>" },
-  { q: 'My page says "Guardian can\'t protect your app yet."', a: "<p>You picked \"All repositories\" on GitHub. Press <strong>Fix this on GitHub</strong>, choose <strong>Only select repositories</strong>, pick your apps, and press Save.</p>" },
+  { q: 'My page says "Guardian can\'t protect your app yet."', a: `<p>You picked "All repositories" on GitHub. Press <strong>Fix this on GitHub</strong>, choose <strong>Only select repositories</strong>, pick your apps, and press Save.</p><img src="/img/faq-github-only-select.webp" alt="GitHub's repository choice with Only select repositories picked" width="590" height="270" loading="lazy" class="shot">` },
   { q: "Can Guardian protect more than one app?", a: "<p>Yes. On GitHub, pick every app you want protected, like Trio, LoopWorkspace and LoopFollow.</p><p>To add one later:</p><ol><li>Press <strong>Add it on GitHub</strong> at the bottom of your page.</li><li>Pick the account your app is in.</li><li>Add the app and press Save.</li></ol>" },
   { q: "My page says protection is paused.", a: "<p>If there's a <strong>Resume</strong> button, press it. If not, Guardian paused it because there's no alert email. Add one at the top of the page, and protection starts again right away.</p>" },
   { q: "My app isn't on my page.", a: "<p>You probably picked a different account on GitHub. If your app is at github.com/my-org/Trio, Guardian has to be installed on my-org. Press <strong>Add it on GitHub</strong> at the bottom of your page and pick that account.</p>" },
@@ -281,6 +283,18 @@ function worksUntil(expires: number | null, now: number, unknown: string): strin
   return `<div><div class="k">App works until about</div><div class="v">${t(expires, "date")} (${days === 1 ? "1 day" : `${days} days`})</div></div>`;
 }
 
+// A build that got no Mac says nothing about the setup. "Not a problem with your
+// setup" is only true when the last build that did get a Mac didn't fail.
+const NO_MAC_OUTCOMES = new Set(["runner_retries_exhausted", "expiring_retrying", "asap_gave_up"]);
+function busyWhy(r: RepoRow): string {
+  return r.failure_cause
+    ? `That's GitHub being busy. Your last build that did get a Mac failed, though. Most likely: ${esc(r.failure_cause)}`
+    : "That's GitHub being busy, not a problem with your setup.";
+}
+function earlierFailed(r: RepoRow): string {
+  return r.failure_cause ? ` Your last build that did get a Mac failed, though. Most likely: ${esc(r.failure_cause)}` : "";
+}
+
 export function cardModel(r: RepoRow, now: number) {
   const app = appByKey(r.app)?.name ?? r.app;
   const expires = r.last_upload_at ? r.last_upload_at + TESTFLIGHT_DAYS * DAY : null;
@@ -299,7 +313,7 @@ export function cardModel(r: RepoRow, now: number) {
     if (p?.state === "waiting_retry" && p.retryAt) {
       headline = `${app} is waiting for a Mac`;
       sentence =
-        `Attempt ${p.attempt} didn't get a Mac from GitHub. That's GitHub being busy, not a problem with your setup. ` +
+        `Attempt ${p.attempt} didn't get a Mac from GitHub. ${busyWhy(r)} ` +
         `Guardian tries again at ${t(p.retryAt, "time")} (attempt ${p.attempt + 1} of ${p.attempts})` +
         (p.giveUpBy ? ` and keeps trying until about ${t(p.giveUpBy, "time")}.` : ".") +
         (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See the last attempt</a>` : "");
@@ -307,8 +321,8 @@ export function cardModel(r: RepoRow, now: number) {
       headline = `${app} is waiting for a Mac`;
       const watch = r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : "";
       sentence = r.asap_since
-        ? `Guardian is working on the build you asked for, but GitHub hasn't given it a Mac yet. That's GitHub being busy, not a problem with your setup. When a try doesn't get one, Guardian starts the next a few minutes later and keeps going until one does.${watch}`
-        : `${p && p.attempt > 1 ? `Attempt ${p.attempt} of ${p.attempts}` : "Your build"} is waiting for GitHub to give it a Mac. That's GitHub being busy, not a problem with your setup. Once it gets one, a full build takes about 30 to 40 minutes.${watch}`;
+        ? `Guardian is working on the build you asked for, but GitHub hasn't given it a Mac yet. ${busyWhy(r)} When a try doesn't get one, Guardian starts the next a few minutes later and keeps going until one does.${watch}`
+        : `${p && p.attempt > 1 ? `Attempt ${p.attempt} of ${p.attempts}` : "Your build"} is waiting for GitHub to give it a Mac. ${busyWhy(r)} Once it gets one, a full build takes about 30 to 40 minutes.${watch}`;
     } else if (r.asap_since) {
       headline = `${app} is building now`;
       sentence = `Guardian is working on the build you asked for. Each try waits for GitHub to free up a Mac. When one doesn't get a Mac, Guardian starts the next a few minutes later, through the night.${r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">Watch it on GitHub</a>` : ""}`;
@@ -322,6 +336,7 @@ export function cardModel(r: RepoRow, now: number) {
     headline = `${app} needs a look`;
     const cause = r.last_outcome === "build_failed" && r.failure_cause ? `The last build failed. Most likely: ${r.failure_cause} The alert email has the steps to fix it.` : null;
     sentence = esc(cause ?? PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.") +
+      (NO_MAC_OUTCOMES.has(r.last_outcome ?? "") ? earlierFailed(r) : "") +
       (r.run_url ? ` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">See it on GitHub</a>` : "") +
       ` <a href="/words">What do these words mean?</a>`;
   } else if (r.status === "protected" && !r.last_upload_at) {
@@ -392,11 +407,14 @@ export function checkCard(r: RepoRow, now: number): string {
       : "Your last build failed, but Guardian couldn't tell why from the build log. Open the run on GitHub to see the error.";
   } else if (r.status === "attention") {
     headline = `${app} needs a look`;
-    text = esc(PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.");
+    text = esc(PROBLEMS[r.last_outcome ?? ""] ?? "Something needs checking. See the latest run on GitHub.") + (NO_MAC_OUTCOMES.has(r.last_outcome ?? "") ? earlierFailed(r) : "");
     fix = [];
   } else if (!r.last_upload_at) {
     headline = `${app} hasn't been built yet`;
     text = `Guardian didn't find a build of this fork on TestFlight. If you're still setting it up, finish the four steps in your fork's Actions tab: 1. Validate Secrets, 2. Add Identifiers, 3. Create Certificates, then 4. Build ${esc(app)}.`;
+  } else if (r.failure_cause) {
+    headline = `Your last ${app} build that got a Mac failed`;
+    text = `${r.last_no_mac ? "Your latest build didn't get a Mac from GitHub. The one before it did, and it failed. " : ""}Most likely: ${esc(r.failure_cause)}`;
   } else if (r.last_no_mac) {
     headline = "Your setup looks fine";
     text = `Your last ${esc(app)} build didn't run because GitHub had no Mac free for it. That's GitHub being busy, not a problem with your setup. GitHub has the most Macs free overnight US time.`;

@@ -95,6 +95,11 @@ describe("app cards", () => {
     const asap = cardModel({ ...base, status: "building", waiting_mac: 1, asap_since: now - 3_600_000 }, now);
     expect(asap.headline).toBe("Trio is waiting for a Mac");
     expect(asap.sentence).toContain("the build you asked for, but GitHub hasn't given it a Mac yet");
+    // After a build that got a Mac and failed, waiting for a Mac isn't "not a problem with your setup".
+    const failedBefore = cardModel({ ...base, status: "building", waiting_mac: 1, failure_cause: "Your Apple membership has expired." }, now);
+    expect(failedBefore.sentence).toContain("Your last build that did get a Mac failed, though. Most likely: Your Apple membership has expired.");
+    expect(failedBefore.sentence).not.toContain("not a problem with your setup");
+    expect(cardModel({ ...base, status: "attention", last_outcome: "runner_retries_exhausted", failure_cause: "Your Apple membership has expired." }, now).sentence).toContain("Your last build that did get a Mac failed, though.");
     // Between tries the retry wording still wins.
     const between = cardModel({ ...base, status: "building", waiting_mac: 1, progress: JSON.stringify({ state: "waiting_retry", attempt: 1, attempts: 9, retryAt: now + 600_000 }) }, now);
     expect(between.sentence).toContain("Attempt 1 didn't get a Mac from GitHub");

@@ -865,7 +865,7 @@ describe("builds the person asked for as soon as possible", () => {
     const mail = renderEmail("asap_morning", s, now);
     expect(mail.subject).toBe("Trio: no Mac last night, trying again tonight");
     expect(mail.text).toContain("tried your Trio build 21 times overnight");
-    expect(mail.text).toContain("Guardian will try again tonight, and every night after, until your build lands.");
+    expect(mail.text).toContain("That's GitHub being busy, not a problem with your setup. Guardian tries again tonight, or sooner on a day GitHub is usually quiet, like a holiday. It keeps trying each night for up to two weeks.");
     expect(mail.text).not.toMatch(/\d+ (AM|PM)|Central/);
     expect(mail.text).not.toMatch(/\u2014/);
     // The flag lasts one wake only.

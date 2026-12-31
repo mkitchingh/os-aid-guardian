@@ -146,6 +146,11 @@ function earlierFailure(s: RepoState | undefined): (Failure & { runUrl: string }
   const f = s?.failure;
   return f?.cause ? f : null;
 }
+// "Not a problem with your setup" is only true when there's no earlier failure.
+function busyLine(s: RepoState | undefined): string {
+  const f = earlierFailure(s);
+  return f ? `That's GitHub being busy. Your last build that did get a Mac failed, though. Most likely: ${f.cause}` : "That's GitHub being busy, not a problem with your setup.";
+}
 const IF_FIXED = "If you've already fixed this, you don't need to do anything else. Guardian keeps trying, and you'll get an email when a build reaches TestFlight.";
 
 function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
@@ -342,8 +347,10 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       return {
         subject: `${app}: no Mac last night, trying again tonight`,
         headline: `GitHub didn't have a Mac for your ${app} build last night`,
-        what: `Guardian tried your ${app} build ${tries} overnight, and GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup. Guardian will try again tonight, and every night after, until your build lands.${expiryLine}`,
-        todo: ["Nothing. You'll get an email as soon as your build is on TestFlight."],
+        what: `Guardian tried your ${app} build ${tries} overnight, and GitHub never gave it a Mac. ${busyLine(s)} Guardian tries again tonight, or sooner on a day GitHub is usually quiet, like a holiday. It keeps trying each night for up to two weeks.${expiryLine}`,
+        todo: earlierFailure(s)
+          ? [...earlierFailure(s)!.fix.filter((t) => t !== RUN_AGAIN), "If you've already fixed this, you don't need to do anything else. You'll get an email as soon as your build is on TestFlight."]
+          : ["Nothing. You'll get an email as soon as your build is on TestFlight."],
         footer: "You get one of these each morning Guardian is still trying. To stop, press Stop trying on your Guardian page.",
       };
     }
@@ -351,7 +358,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
       return {
         subject: `${app}: still no Mac after two weeks of tries`,
         headline: `Guardian stopped trying your ${app} build`,
-        what: `Guardian tried the ${app} build you asked for every night for two weeks, and GitHub never gave it a Mac. That's GitHub being busy, not a problem with your setup.${expiryLine}`,
+        what: `Guardian tried the ${app} build you asked for every night for two weeks, and GitHub never gave it a Mac. ${busyLine(s)}${expiryLine}`,
         todo: ["To keep going, press Build as soon as possible on your Guardian page.", "If you'd like help, ask in your app's support group."],
       };
     case "runner_retries_exhausted": {
@@ -515,7 +522,9 @@ export function welcomeEmail(apps: string[] = []) {
     list: { heading: apps.length === 1 ? "Your app" : "Your apps", items: apps },
     todoLabel: "What to expect",
     todo: [
-      "Every Sunday morning Guardian checks your app and starts a build when one is due.",
+      "If your app expires in about 10 days or less, Guardian starts a build right away. Otherwise it checks every Sunday morning and builds when one is due.",
+      "Your Guardian page shows what's happening now.",
+      "You don't need to start builds yourself.",
       "You only get an email when something needs you, when a build lands in TestFlight, or when your app is close to expiring.",
       "If a build fails, the email tells you why and how to fix it.",
     ],
