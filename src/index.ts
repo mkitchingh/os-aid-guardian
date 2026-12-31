@@ -3,7 +3,7 @@ import type { SetupStep } from "./state";
 import { pruneSent, recordSent } from "./sent";
 import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
-import { adminActivity, adminReport, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSettings, adminSetup, checkNow, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
+import { adminActivity, adminReport, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSettings, adminSetup, checkNow, refreshRepo, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
 import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, helpPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
@@ -229,11 +229,12 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
   const back = (path: string, notice: string) => Response.redirect(`${url.origin}${path}?notice=${encodeURIComponent(notice)}`, 303);
 
-  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|email|cc|test-email|note|protect|push|unpush|setup-on|setup-off)$/);
+  const m = url.pathname.match(/^\/admin\/repos\/(\d+)\/(check|refresh|email|cc|test-email|note|protect|push|unpush|setup-on|setup-off)$/);
   if (m) {
     const repoId = Number(m[1]);
     let notice: string;
     if (m[2] === "check") notice = await checkNow(env, repoId);
+    else if (m[2] === "refresh") notice = await refreshRepo(env, repoId);
     else if (m[2] === "protect") notice = (await guardian(env, repoId).protect(true)) ? "Protection is on. No email was sent." : "Protection was already on.";
     else if (m[2] === "push") notice = (await guardian(env, repoId).setPush(nextMorning(Date.now()))) ? `Back-to-back tries are on until about ${hourLabel(settings().nightEnd)} Central.` : "Repo not found.";
     else if (m[2] === "unpush") notice = (await guardian(env, repoId).setPush(null)) ? "Back-to-back tries are off." : "Repo not found.";

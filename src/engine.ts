@@ -1160,9 +1160,10 @@ export class Engine {
   // When the person signs in: the same read-only look, so their page matches
   // GitHub. A problem that a later build has already fixed is cleared. Problems
   // only the person can fix (access to the repo) are left alone.
-  async lookNow(input: RepoState): Promise<RepoState> {
+  // force: the admin's Refresh, which skips the 10-minute wait between looks.
+  async lookNow(input: RepoState, force = false): Promise<RepoState> {
     const now = this.deps.now();
-    if (input.paused || (input.lookedAt && now - input.lookedAt < 10 * MINUTE)) return input;
+    if (input.paused || (!force && input.lookedAt && now - input.lookedAt < 10 * MINUTE)) return input;
     if (input.phase === "following") return input;
     if (input.phase === "retry_wait" && input.run) {
       const s: RepoState = structuredClone(input);

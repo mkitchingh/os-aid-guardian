@@ -378,16 +378,19 @@ export class RepoGuardian extends DurableObject<Env> {
   }
 
   // A read-only look when the person signs in, so their page matches GitHub.
-  async lookNow(): Promise<void> {
-    await this.serial(async () => {
+  // The admin's Refresh is the same look, without the 10-minute wait. It never
+  // starts or retries a build. Returns the state afterward.
+  async lookNow(force = false): Promise<RepoState | undefined> {
+    return this.serial(async () => {
       const s = await this.load();
-      if (!s) return;
+      if (!s) return undefined;
       s.mode = this.mode();
       const engine = this.engine();
-      const next = await this.safely(engine, () => engine.lookNow(s), s);
-      if (next === s) return;
+      const next = await this.safely(engine, () => engine.lookNow(s, force), s);
+      if (next === s) return s;
       await this.notify(next, engine.events);
       await this.persist(next, engine.events);
+      return next;
     });
   }
 
