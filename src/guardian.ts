@@ -53,7 +53,10 @@ function sent(s: RepoState, kind: string) {
   if (kind === "asap_morning") s.asapMorning = undefined;
   if (kind.startsWith("add_ids_")) s.addIdsNote = undefined;
   if (kind === "heads_up") s.headsUp = undefined;
-  if (kind === "weekly_note") s.weeklyNoteDue = undefined;
+  if (kind === "weekly_note") {
+    s.weeklyNoteDue = undefined;
+    s.weeklyNoteAt = Date.now();
+  }
   // One email per failed run, however many times the same failure is found again.
   if ((kind === "build_failed" || kind === "heads_up") && s.failure?.runUrl) s.failEmailed = s.failure.runUrl;
 }

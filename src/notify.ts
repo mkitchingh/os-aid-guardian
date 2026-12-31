@@ -8,6 +8,9 @@ import { daysLeft, expiryWords, TESTFLIGHT_DAYS } from "./decide";
 import { HEALTHY, QUIET } from "./outcomes";
 import { esc } from "./html";
 
+// The Sunday note never goes out twice within this long.
+export const WEEKLY_NOTE_GAP = 6 * DAY;
+
 // Alert emails. One email per problem, never a reminder for the same one,
 // except that an expiring app gets a second note when it gets closer.
 // When Guardian started a build itself and it reached TestFlight, the owner
@@ -72,8 +75,10 @@ export function planEmail(next: RepoState, emailed: string | null, now: number):
     if (key === emailed) return { send: null, emailed };
     return { send: { key, kind: next.lastOutcome }, emailed: key };
   }
-  // The opt-in Sunday note, only when nothing else needs saying.
-  if (next.weeklyNoteDue && next.weeklyNote && next.phase === "idle") {
+  // The opt-in Sunday note, only when nothing else needs saying, and once a
+  // week: a check that looks again a few hours later doesn't send it twice.
+  const noteThisWeek = next.weeklyNoteAt !== undefined && now - next.weeklyNoteAt < WEEKLY_NOTE_GAP;
+  if (next.weeklyNoteDue && next.weeklyNote && next.phase === "idle" && !noteThisWeek) {
     const day = new Date(now).toISOString().slice(0, 10);
     return { send: { key: `weekly:${day}`, kind: "weekly_note" }, emailed: next.lastOutcome && HEALTHY.has(next.lastOutcome) ? null : emailed };
   }
