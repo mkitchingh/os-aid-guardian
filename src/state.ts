@@ -103,6 +103,7 @@ export interface RepoState {
   lookedAt?: number; // the last read-only look, to limit how often sign-ins trigger one
   weeklyNote?: boolean; // the person asked for a short note every Sunday, even when nothing's wrong
   weeklyNoteDue?: boolean; // this wake was the weekly check, so the note goes out if nothing else did
+  weeklyNoteAt?: number; // when the last Sunday note went out: one a week, however many checks run that day
 }
 
 export type AddIdsResult = "done" | "failed" | "no_mac";

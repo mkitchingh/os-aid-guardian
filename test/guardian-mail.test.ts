@@ -198,6 +198,44 @@ describe("sending an alert email", () => {
     expect(sent).toEqual([ADDR]); // still once
   });
 
+  it("a check that looks again a couple of hours later doesn't send the Sunday note twice", async () => {
+    // What happened on Dec 27: the first check waited on the fork's own run and
+    // looked again about two hours later. That second look sent the note again.
+    const st = failedState();
+    st.phase = "idle";
+    st.lastOutcome = "not_due";
+    st.failure = undefined;
+    st.weeklyNote = true;
+    st.lastUploadAt = T0 - 5 * 86400_000;
+    st.nextAt = T0;
+    await storage.put("state", st);
+    const quietGitHub = {
+      getRepo: async () => ({ id: 7, full_name: "v/Trio", default_branch: "main", fork: true, parent: { full_name: "nightscout/Trio" } }),
+      getWorkflow: async () => ({ id: 9, path: ".github/workflows/build_trio.yml", state: "active" }),
+      listRuns: async () => [],
+      workflowSource: async () => "on:\n  workflow_dispatch:\n",
+      upstreamAhead: async () => 0,
+      getVariable: async () => null,
+    };
+    (g as unknown as { app: unknown }).app = { forInstallation: async () => quietGitHub };
+    await g.alarm();
+    expect(sent).toEqual([ADDR]);
+    // The look again, two hours later, is another weekly check on the timer.
+    const later = T0 + 2 * 3600_000;
+    const after = (await storage.get("state")) as RepoState;
+    await storage.put("state", { ...after, nextAt: later });
+    vi.setSystemTime(later);
+    await g.alarm();
+    expect(sent).toEqual([ADDR]); // still once
+    // Next Sunday it goes out again.
+    const nextWeek = T0 + 7 * 86400_000;
+    const again = (await storage.get("state")) as RepoState;
+    await storage.put("state", { ...again, nextAt: nextWeek });
+    vi.setSystemTime(nextWeek);
+    await g.alarm();
+    expect(sent).toEqual([ADDR, ADDR]);
+  });
+
   it("never sends the Sunday note from a sign-in, even with the flag left from Sunday", async () => {
     // What happened on Dec 30: the note went out Sunday, its flag stayed set
     // until the next weekly check, and a sign-in look on Wednesday sent it again.
