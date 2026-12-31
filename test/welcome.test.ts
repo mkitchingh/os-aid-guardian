@@ -124,7 +124,7 @@ describe("the welcome email", () => {
 
   it("says what to expect and links to the FAQ and the person's page", () => {
     const m = welcomeEmail(["Trio (someone/Trio)"]);
-    expect(m.text).toContain("What to expect:\n1. Every Sunday morning Guardian checks your app and starts a build when one is due.");
+    expect(m.text).toContain("What to expect:\n1. If your app expires in about 10 days or less, Guardian starts a build right away. Otherwise it checks every Sunday morning and builds when one is due.\n2. Your Guardian page shows what's happening now.\n3. You don't need to start builds yourself.");
     expect(m.text).toContain("Questions? See https://guardian.mkitchin.com/help");
     expect(m.text).toContain("Your Guardian page: https://guardian.mkitchin.com/apps");
     expect(m.html).toContain('<a href="https://guardian.mkitchin.com/help"');

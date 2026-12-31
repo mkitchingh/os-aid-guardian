@@ -283,7 +283,7 @@ describe("help page", () => {
     expect(html).toContain("Can I still start builds on GitHub?");
     expect(html).toContain("Does Guardian change my repo or see my keys?");
     const imgs = [...html.matchAll(/<img src="(\/img\/[^"]+)"/g)].map((m) => m[1]!);
-    expect(imgs).toHaveLength(2);
+    expect(imgs).toHaveLength(4);
     for (const src of imgs) expect(existsSync(`public${src}`)).toBe(true);
   });
 });

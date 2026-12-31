@@ -249,6 +249,12 @@ describe("no-Mac emails after a build that did get a Mac and failed", () => {
     expect(m.text).not.toContain("not a problem with your setup");
     expect(m.text).toContain("I fixed it, try again");
   });
+  it("the morning email after a night of Build as soon as possible: the same", () => {
+    const m = renderEmail("asap_morning", { ...base, phase: "idle", lastOutcome: "asap_waiting", asapMorning: { at: now, tries: 9, nextAt: now + DAY / 2 }, failure }, now);
+    expect(m.text).toContain("Your last build that did get a Mac failed, though. Most likely: Apple doesn't see an active Apple Developer membership");
+    expect(m.text).not.toContain("not a problem with your setup");
+    expect(m.text).toContain("If you've already fixed this, you don't need to do anything else.");
+  });
   it("without a known earlier failure, the no-Mac emails are unchanged", () => {
     expect(renderEmail("runner_retries_exhausted", attention("runner_retries_exhausted"), now).text).toContain("not a problem with your setup");
     expect(renderEmail("expiring_retrying", attention("expiring_retrying", { lastUploadAt: now - 81 * DAY }), now).text).toContain("not a problem with your setup");

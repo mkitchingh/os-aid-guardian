@@ -28,3 +28,14 @@ describe("waiting_mac", () => {
     expect(await saved({ ...base, phase: "idle" })).toEqual({ status: "protected", waiting_mac: 0 });
   });
 });
+
+describe("failure_cause", () => {
+  const failure = { job: "Build", step: "x", cause: "Apple doesn't see an active membership.", fix: ["Renew it."], excerpt: null, runUrl: "https://gh/run/4" };
+  it("stays on the row while a retry waits for a Mac, until a build lands", async () => {
+    const db = makeD1();
+    await saveRepo(db, { ...base, phase: "following", run: { ...run, mac: false }, failure }, NOW);
+    expect((await db.prepare("SELECT failure_cause FROM repos WHERE repo_id = 7").first<{ failure_cause: string | null }>())?.failure_cause).toBe("Apple doesn't see an active membership.");
+    await saveRepo(db, { ...base, phase: "idle", failure: undefined }, NOW);
+    expect((await db.prepare("SELECT failure_cause FROM repos WHERE repo_id = 7").first<{ failure_cause: string | null }>())?.failure_cause).toBeNull();
+  });
+});
