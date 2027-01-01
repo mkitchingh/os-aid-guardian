@@ -159,6 +159,17 @@ describe("word explanations and the new warnings", () => {
     expect(m.text).toContain("https://guardian.mkitchin.com/words");
   });
 
+  it("explains only words about the problem: not the expiry note or a quoted step name", () => {
+    const failure = { job: "Check certificates / Validate / Fastlane", step: "Validate Fastlane Secrets", cause: "Apple has a new Developer Program License Agreement that hasn't been accepted yet.", fix: ["Sign in at developer.apple.com/account and accept the agreement.", "Run the build action again."], excerpt: null, secret: null };
+    const m = renderEmail("build_failed", attention("build_failed", { failure, lastUploadAt: now - 80 * DAY } as any), now);
+    expect(m.text).toContain('at the step "Validate Fastlane Secrets"');
+    expect(m.text).toContain("Your current TestFlight build works until about");
+    expect(m.text).not.toContain("What do these words mean?");
+    expect(m.text).not.toMatch(/secrets are fine/i);
+    // An expiry email is about TestFlight, so it still explains it.
+    expect(renderEmail("expiry_warning", { ...attention("expiry_warning"), lastUploadAt: now - 80 * DAY }, now).text).toContain("- TestFlight:");
+  });
+
   it("lists other causes found in the same build", () => {
     const s = attention("build_failed", { failure: { job: "Build", step: "Build Trio", cause: "Main cause.", fix: ["Fix it."], excerpt: null, also: [{ cause: "A second problem.", fix: ["Fix that too."] }] } as any });
     const m = renderEmail("build_failed", s, now);

@@ -55,8 +55,8 @@ const GH_PAT_REPLACE = [
   RUN_AGAIN,
 ];
 
-// Bump when RULES change, so failures recorded without a cause are read again.
-export const RULES_VERSION = 12;
+// Bump when RULES change, so failures on file are read again with the new rules.
+export const RULES_VERSION = 13;
 
 // Most specific first. The first rule that matches any line wins.
 const RULES: Rule[] = [
@@ -114,10 +114,23 @@ const RULES: Rule[] = [
   },
   // Trio, Loop and LoopFollow's Validate Secrets step, from fastlane's own message
   {
-    match: /license agreement has been accepted|required agreement|accept any updated agreement|PLA Update available|must agree to the latest Program License Agreement/i,
-    cause: "Apple has a new Developer Program License Agreement that hasn't been accepted yet. Your secrets are fine.",
+    match: /license agreement has been accepted|accept any updated agreement|PLA Update available|must agree to the latest Program License Agreement/i,
+    cause: "Apple has a new Developer Program License Agreement that hasn't been accepted yet.",
     fix: [
       "Sign in at developer.apple.com/account with the account that owns your Apple Developer membership, and accept the agreement shown at the top of the page.",
+      "Wait a few minutes for Apple to catch up.",
+      RUN_AGAIN,
+    ],
+  },
+  // App Store Connect, when it doesn't say which agreement. Only when nothing
+  // more specific, such as the license agreement above, explains the failure.
+  {
+    fallback: true,
+    match: /required agreement/i,
+    cause: "Apple says an agreement on your Apple Developer account hasn't been accepted, or your membership has expired.",
+    fix: [
+      "Sign in at developer.apple.com/account with the account that owns your Apple Developer membership.",
+      "Accept any agreement shown at the top of the page, and check that your membership is active.",
       "Wait a few minutes for Apple to catch up.",
       RUN_AGAIN,
     ],

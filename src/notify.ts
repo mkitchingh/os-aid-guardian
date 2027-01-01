@@ -153,14 +153,19 @@ function busyLine(s: RepoState | undefined): string {
 }
 const IF_FIXED = "If you've already fixed this, you don't need to do anything else. Guardian keeps trying, and you'll get an email when a build reaches TestFlight.";
 
-function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
-  const expiryLine = !expires
+// The sentence many emails end with, saying how long the current build lasts.
+function expiryLineOf(days: number | null, expires: string | null): string {
+  return !expires
     ? ""
     : days !== null && days <= 0
       ? ` Your current TestFlight build expired around ${expires}, so the app may no longer open until a new build lands.`
       : days !== null && days <= 10
         ? ` Your current TestFlight build works until about ${expires}, so this needs fixing soon.`
         : ` Your current TestFlight build works until about ${expires}. That gives you some time, but it won't fix itself.`;
+}
+
+function copyFor(kind: string, app: string, repo: string, days: number | null, expires: string | null, s?: RepoState): Copy {
+  const expiryLine = expiryLineOf(days, expires);
   switch (kind) {
     case "heads_up": {
       const f = s?.failure;
@@ -184,7 +189,7 @@ function copyFor(kind: string, app: string, repo: string, days: number | null, e
           subject: `${app} needs you: the build failed`,
           headline: `Your ${app} build failed`,
           what: f.cause
-            ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${f.secret && !f.cause.includes(f.secret) && !/license agreement/i.test(f.cause) ? ` The log names your ${f.secret} secret.` : ""}${expiryLine}`
+            ? `Guardian checked ${repo} and the latest build failed${where}. Most likely: ${f.cause}${f.secret && !f.cause.includes(f.secret) && !/agreement/i.test(f.cause) ? ` The log names your ${f.secret} secret.` : ""}${expiryLine}`
             : `Guardian checked ${repo} and the latest build failed${where}. Guardian couldn't tell why from the log.${expiryLine}`,
           todo: f.cause
             ? (identifierSteps(s) ?? [...f.fix.filter((t) => t !== RUN_AGAIN), TRY_AGAIN])
@@ -443,12 +448,16 @@ export function renderEmail(kind: string, s: RepoState, now: number) {
   const days = daysLeftOf(s, now);
   const expires = s.lastUploadAt ? fmtDate(s.lastUploadAt + TESTFLIGHT_DAYS * DAY) : null;
   const c = copyFor(kind, app, s.fullName, days, expires, s);
-  return layout(c);
+  return layout(c, expiryLineOf(days, expires));
 }
 
-function layout(c: Copy) {
-  // Explain only the words this email uses, with a link to the full list.
-  const used = wordsIn([c.what, ...c.todo, ...(c.also ?? []).flatMap((a) => [a.cause, ...a.fix]), ...(c.extra ? [c.extra.text, ...c.extra.steps] : [])].join("\n")).slice(0, 6);
+// aside: a side note in the text, such as the expiry sentence, whose words aren't explained.
+function layout(c: Copy, aside = "") {
+  // Explain only the words about this email's problem and what to do, with a
+  // link to the full list. Side notes and quoted labels, such as a step name,
+  // don't count.
+  const about = [aside ? c.what.replace(aside, "") : c.what, ...c.todo, ...(c.also ?? []).flatMap((a) => [a.cause, ...a.fix]), ...(c.extra ? [c.extra.text, ...c.extra.steps] : [])];
+  const used = wordsIn(about.join("\n").replace(/"[^"]*"/g, "")).slice(0, 6);
   const footer = c.footer ?? "You get this only when a build needs you or your app is close to expiring. One email per problem.";
   const runLabel = c.runLabel ?? "Open the failed run on GitHub";
 
