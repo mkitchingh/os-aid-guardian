@@ -19,7 +19,7 @@ describe("why a build failed", () => {
     ["::error::The GH_PAT secret is lacking at least the 'repo' permission scope required to access the Match-Secrets repository.", "repo permission"],
     // Validate Secrets, unsigned Apple agreement
     ["::error::\u2757\ufe0f Verify that the latest developer program license agreement has been accepted at https://developer.apple.com/account (review and accept any updated agreement), then wait a few minutes for changes to take effect and try again.", "License Agreement"],
-    ["[!] A required agreement is missing or has expired. This request requires an in-effect agreement that has not been signed or has expired.", "License Agreement"],
+    ["[!] A required agreement is missing or has expired. This request requires an in-effect agreement that has not been signed or has expired.", "an agreement on your Apple Developer account hasn't been accepted, or your membership has expired"],
     ["Unable to process request - PLA Update available - You currently don't have access to this membership resource. To resolve this issue, your team's Account Holder, Jane Doe, must agree to the latest Program License Agreement.", "License Agreement"],
     // LoopFollow docs
     ["The Apple Watch app identifiers are not set up yet", "Apple Watch identifiers"],
@@ -378,6 +378,13 @@ describe("a real Validate Fastlane Secrets log with an unsigned Apple agreement"
     const f = explainFailure("Check certificates / Certificates", "Check Distribution certificate and launch Nuke certificates if needed", lines.join("\n"));
     expect(f.cause).toMatch(/License Agreement/);
     expect(f.excerpt).toContain("PLA Update available");
+  });
+
+  it("an agreement message that doesn't say which one: an agreement or the membership, not the license agreement", () => {
+    const f = explainFailure("Build", "Fastlane Build & Archive", ["[!] The request could not be completed because:", "\tA required agreement is missing or has expired. - This request requires an in-effect agreement that has not been signed or has expired.", "##[error]Process completed with exit code 1."].join("\n"));
+    expect(f.cause).toBe("Apple says an agreement on your Apple Developer account hasn't been accepted, or your membership has expired.");
+    expect(f.fix.join(" ")).toContain("check that your membership is active");
+    expect(f.also).toBeUndefined();
   });
 
   it("says the agreement and nothing else: no secret blamed, no script line quoted", () => {
