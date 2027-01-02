@@ -2,7 +2,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeD1 } from "./d1-shim";
 import { promoteVerified, requestAlertAddress } from "../src/alerts";
-import { addressBook, confirmLink, copyFromCloudflare, mailer, markConfirmed, readConfirmLink, readSuppressed, RESEND_MS, sesBook } from "../src/book";
+import { addressBook, cloudflareBook, confirmLink, copyFromCloudflare, forgetCopy, mailer, markConfirmed, readConfirmLink, readSuppressed, RESEND_MS, sesBook } from "../src/book";
+import { setAlertEmail } from "../src/admin";
 import { DEFAULTS, forgetSettings, saveSettings } from "../src/settings";
 import { FROM } from "../src/notify";
 
@@ -176,10 +177,68 @@ describe("email through Amazon SES", () => {
     expect(db.raw.prepare("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 1 });
   });
 
+  it("copies again after a trip back to Cloudflare, keeping what was already confirmed", async () => {
+    aws.cfList.push({ tag: "t1", email: "done@example.com", verified: "2026-12-01T00:00:00Z" });
+    await copyFromCloudflare(env, aws.fetcher);
+    aws.cfList.push({ tag: "t2", email: "later@example.com", verified: "2027-01-05T00:00:00Z" });
+    expect(await copyFromCloudflare(env, aws.fetcher)).toBeNull();
+    await forgetCopy(db);
+    expect(await copyFromCloudflare(env, aws.fetcher)).toBe(2);
+    expect((await sesBook(env, aws.fetcher).list()).map((e) => e.email).sort()).toEqual(["done@example.com", "later@example.com"]);
+  });
+
   it("takes a former user's address off Guardian's list", async () => {
     const book = sesBook(env, aws.fetcher);
     db.raw.prepare("INSERT INTO email_addresses (email, confirmed_at, asked_at) VALUES ('gone@example.com', 1, 1)").run();
     expect(await book.remove("gone@example.com")).toBe(true);
     expect(await book.remove("gone@example.com")).toBe(false);
+  });
+});
+
+describe("with email on Cloudflare, nothing changes", () => {
+  let db: ReturnType<typeof makeD1>;
+  const realFetch = globalThis.fetch;
+  let calls: string[];
+  beforeEach(() => {
+    forgetSettings();
+    db = makeD1();
+    calls = [];
+    globalThis.fetch = (async (i: RequestInfo | URL) => {
+      calls.push(String(i));
+      return new Response(JSON.stringify({ success: true, result: [] }));
+    }) as typeof fetch;
+    db.raw.prepare("INSERT INTO repos (repo_id, full_name, installation_id, app, status, mode, updated_at) VALUES (1, 'u/r1', 1, 'trio', 'protected', 'live', 0)").run();
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    forgetSettings();
+  });
+  // SES keys set, setting left on Cloudflare.
+  const env = () => ({ DB: db, GITHUB_APP_PRIVATE_KEY: pem, CF_ACCOUNT_ID: "acct", CF_EMAIL_TOKEN: "tok", ...KEYS, EMAIL: { send: async () => ({ messageId: "x" }) } });
+
+  it("uses Cloudflare's list and sender even with SES keys set", () => {
+    const e = env();
+    expect(addressBook(e)?.kind).toBe("cloudflare");
+    expect(mailer(e)).toBe(e.EMAIL);
+  });
+
+  it("counts a Cloudflare verified time that doesn't parse as verified, as before", async () => {
+    const f = (async () => new Response(JSON.stringify({ success: true, result: [{ tag: "t", email: "a@example.com", verified: "soon" }] }))) as unknown as typeof fetch;
+    expect(await cloudflareBook({ accountId: "a", token: "t" }, f).list()).toEqual([{ email: "a@example.com", verified: 1 }]);
+  });
+
+  it("sets an admin-entered address without asking Cloudflare, with the same message", async () => {
+    expect(await setAlertEmail(env() as never, 1, "Mom@Example.com")).toBe("Alerts will go to mom@example.com. It must be a verified destination address in Cloudflare, or sending fails.");
+    expect(calls).toEqual([]);
+  });
+
+  it("never confirms anything from a Guardian link", async () => {
+    const e = env();
+    db.raw.prepare("INSERT INTO email_addresses (email, confirmed_at, asked_at) VALUES ('a@example.com', NULL, 1)").run();
+    const link = (await confirmLink(e, "a@example.com")).replace("https://guardian.mkitchin.com", "https://g.example");
+    const REPO_GUARDIAN = { idFromName: (n: string) => n, get: () => ({ catchUpEmail: async () => undefined }) };
+    const r = await worker.fetch(new Request(link, { method: "POST", headers: { origin: "https://g.example" } }), { ...e, REPO_GUARDIAN } as never, {} as never);
+    expect(await r.text()).toContain("This link has expired");
+    expect(db.raw.prepare("SELECT confirmed_at FROM email_addresses").get()).toEqual({ confirmed_at: null });
   });
 });

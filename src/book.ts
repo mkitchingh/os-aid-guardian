@@ -78,12 +78,16 @@ export function addressBook(env: MailEnv, fetcher: Fetcher = fetch): AddressBook
   return cf ? cloudflareBook(cf, fetcher) : null;
 }
 
+// Cloudflare gives the verified time as text. One that doesn't parse still
+// counts as verified (1 = long settled).
+const cfTime = (v: string | null) => (v ? Date.parse(v) || 1 : null);
+
 export function cloudflareBook(cf: CfConfig, fetcher: Fetcher): AddressBook {
   let tags = new Map<string, string>();
   const list = async () => {
     const d = await listDestinations(cf, fetcher);
     tags = new Map(d.map((x) => [x.email, x.tag]));
-    return d.map((x) => ({ email: x.email, verified: x.verified ? Date.parse(x.verified) : null }));
+    return d.map((x) => ({ email: x.email, verified: cfTime(x.verified) }));
   };
   return {
     kind: "cloudflare",
@@ -92,7 +96,7 @@ export function cloudflareBook(cf: CfConfig, fetcher: Fetcher): AddressBook {
     list,
     async add(email) {
       const d = await ensureDestination(cf, email, fetcher);
-      return { email: d.email, verified: d.verified ? Date.parse(d.verified) : null };
+      return { email: d.email, verified: cfTime(d.verified) };
     },
     async remove(email) {
       if (!tags.has(email)) await list();
@@ -178,16 +182,18 @@ export async function markConfirmed(db: D1Database, email: string, now = Date.no
 
 // ---------- Switching to SES ----------
 
-// Once, after switching to SES: addresses already verified in Cloudflare
-// count as confirmed, and anyone still waiting on Cloudflare's link gets
-// Guardian's instead. Returns how many were copied, or null if already done.
+// Once per switch to SES: addresses already verified in Cloudflare count as
+// confirmed, and anyone still waiting on Cloudflare's link gets Guardian's
+// instead. Switching back to Cloudflare clears the mark (see index.ts), so a
+// later switch copies what Cloudflare verified in between. Returns how many
+// were copied, or null if already done.
 export async function copyFromCloudflare(env: MailEnv, fetcher: Fetcher = fetch): Promise<number | null> {
   const db = env.DB;
   if (await db.prepare("SELECT 1 FROM meta WHERE key = 'ses_copied_at'").first()) return null;
   const cf = cfConfig(env);
   const verified = cf ? (await listDestinations(cf, fetcher)).filter((d) => d.verified) : [];
   const stmts = verified.map((d) =>
-    db.prepare("INSERT INTO email_addresses (email, confirmed_at, asked_at) VALUES (?1, ?2, ?2) ON CONFLICT (email) DO NOTHING").bind(d.email, Date.parse(d.verified!)),
+    db.prepare("INSERT INTO email_addresses (email, confirmed_at, asked_at) VALUES (?1, ?2, ?2) ON CONFLICT (email) DO NOTHING").bind(d.email, cfTime(d.verified)),
   );
   stmts.push(db.prepare("INSERT INTO meta (key, value) VALUES ('ses_copied_at', ?1) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(Date.now())));
   await db.batch(stmts);
@@ -195,6 +201,11 @@ export async function copyFromCloudflare(env: MailEnv, fetcher: Fetcher = fetch)
   const waiting = (await db.prepare("SELECT DISTINCT notify_pending AS email FROM repos WHERE notify_pending IS NOT NULL AND status != 'removed'").all<{ email: string }>()).results;
   for (const { email } of waiting) await book.add(email).catch(() => undefined);
   return verified.length;
+}
+
+// Called when email goes back to Cloudflare, so the next switch copies again.
+export async function forgetCopy(db: D1Database): Promise<void> {
+  await db.prepare("DELETE FROM meta WHERE key = 'ses_copied_at'").run();
 }
 
 // ---------- Bounces and spam reports ----------

@@ -12,7 +12,7 @@ import type { Env } from "./guardian";
 import { addEvents, overdueRepoIds, setMeta, summary } from "./store";
 import { normalizeEmail, promoteVerified, requestAlertAddress, type AlertResult } from "./alerts";
 import { sesConfig } from "./ses";
-import { addressBook, copyFromCloudflare, mailer, markConfirmed, readConfirmLink, readSuppressed, type AddressBook } from "./book";
+import { addressBook, copyFromCloudflare, forgetCopy, mailer, markConfirmed, readConfirmLink, readSuppressed, type AddressBook } from "./book";
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
@@ -260,6 +260,8 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
     if (typeof next === "string") return back("/admin/settings", next);
     if (next.emailProvider === "ses" && !sesConfig(env)) return back("/admin/settings", "Add the Amazon SES keys first. The Setup page says how.");
     const changes = await saveSettings(env.DB, next);
+    // Next time SES is picked, copy what Cloudflare verified in the meantime.
+    if (next.emailProvider === "cloudflare") await forgetCopy(env.DB);
     // Logged as Guardian's own events (repo 0), so they show in Activity.
     await addEvents(env.DB, 0, changes.map((c) => ({ kind: "setting_changed", detail: `${c}, by ${email}.` })), Date.now());
     return back("/admin/settings", changes.length ? "Saved. Guardian uses the new settings within 5 minutes." : "Nothing changed.");
@@ -585,9 +587,10 @@ async function confirm(req: Request, env: Env, url: URL): Promise<Response> {
   if (req.method === "GET") return confirmPage("ask");
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
-  if (!(await markConfirmed(env.DB, email))) return confirmPage("expired");
+  // Back on Cloudflare, only Cloudflare's link turns alerts on.
   const book = addressBook(env);
-  if (book) await promoteVerified(env.DB, book, [], catchUp(env)).catch(() => 0);
+  if (book?.kind !== "ses" || !(await markConfirmed(env.DB, email))) return confirmPage("expired");
+  await promoteVerified(env.DB, book, [], catchUp(env)).catch(() => 0);
   return confirmPage("done");
 }
 

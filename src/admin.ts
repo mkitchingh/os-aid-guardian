@@ -529,6 +529,7 @@ export async function setAlertEmail(env: Env, repoId: number, email: string): Pr
   if (clean && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return "That doesn't look like an email address.";
   await env.DB.prepare("UPDATE repos SET notify_email = ?2 WHERE repo_id = ?1").bind(repoId, clean || null).run();
   if (!clean) return "Alert address removed.";
+  if (!usingSes(env)) return `Alerts will go to ${clean}. It must be a verified destination address in Cloudflare, or sending fails.`;
   const unconfirmed = await askToConfirm(env, [clean]);
   return unconfirmed.length ? `Alerts will go to ${clean} once it's confirmed. ${confirmNote(env, unconfirmed)}` : `Alerts will go to ${clean}.`;
 }

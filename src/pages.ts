@@ -186,7 +186,7 @@ const HELP: { q: string; a: string }[] = [
   { q: 'How does "Build as soon as possible" work?', a: "<ol><li>Press <strong>Build as soon as possible</strong> on your app.</li><li>Guardian starts trying tonight, overnight US time, when GitHub has the most Macs free. It keeps restarting the build until it gets one.</li><li>No Mac all night? Guardian emails you in the morning and tries again the next night, for up to two weeks.</li><li>When the build lands in TestFlight, or fails and needs a fix, Guardian stops and emails you.</li></ol>" },
   { q: "What is holiday mode?", a: "<p>On days GitHub is usually quiet, like major holidays, Guardian turns on holiday mode. It tries builds all day instead of only overnight, so builds can land sooner. It turns off on its own afterward.</p>" },
   { q: "My build failed. What do I do?", a: "<ol><li>Open your Guardian page or the email Guardian sent. It says why the build failed and how to fix it.</li><li>Fix it.</li><li>Press <strong>I fixed it, try again</strong>.</li></ol>" },
-  { q: "I didn't get an email from Guardian.", a: "<ol><li>Check your spam folder.</li><li>Make sure you clicked the link in the email that confirms your address.</li><li>On your Guardian page, check the address. Press <strong>Use a different email</strong> to change it.</li></ol>" },
+  { q: "I didn't get an email from Guardian.", a: "<ol><li>Check your spam folder.</li><li>Make sure you clicked the link in {CONFIRMER}'s email. It confirms your address.</li><li>On your Guardian page, check the address. Press <strong>Use a different email</strong> to change it.</li></ol>" },
   { q: 'My page says "Guardian can\'t protect your app yet."', a: `<p>You picked "All repositories" on GitHub. Press <strong>Fix this on GitHub</strong>, choose <strong>Only select repositories</strong>, pick your apps, and press Save.</p><img src="/img/faq-github-only-select.webp" alt="GitHub's repository choice with Only select repositories picked" width="590" height="270" loading="lazy" class="shot">` },
   { q: "Can Guardian protect more than one app?", a: "<p>Yes. On GitHub, pick every app you want protected, like Trio, LoopWorkspace and LoopFollow.</p><p>To add one later:</p><ol><li>Press <strong>Add it on GitHub</strong> at the bottom of your page.</li><li>Pick the account your app is in.</li><li>Add the app and press Save.</li></ol>" },
   { q: "My page says protection is paused.", a: "<p>If there's a <strong>Resume</strong> button, press it. If not, Guardian paused it because there's no alert email. Add one at the top of the page, and protection starts again right away.</p>" },
@@ -211,7 +211,7 @@ export function helpPage(signedIn: string | null, common: { cause: string; fix: 
   const body = `<style>.help .card p{margin:0}.help .card ol,.help .card ul{margin:0;padding-left:22px}.help .card p+ul,.help .card ul+p,.help .card p+p{margin-top:8px}.help .shot{display:block;max-width:100%;height:auto;margin:12px 0;border:1px solid #E2E6EC;border-radius:10px}</style>
 <main class="wrap help" style="padding-top:16px;max-width:760px">
 <h1 style="margin:0 0 28px;font-size:36px">FAQ &amp; Troubleshooting</h1>
-<div class="card">${HELP.map((h) => item(h.q, h.a)).join("\n")}</div>
+<div class="card">${HELP.map((h) => item(h.q, h.a.replace("{CONFIRMER}", ses() ? "Guardian" : "Cloudflare"))).join("\n")}</div>
 ${errors}
 </main>`;
   return layout("FAQ & Troubleshooting · OS-AID Guardian", body, signedIn);
@@ -693,7 +693,7 @@ export function confirmPage(step: "ask" | "done" | "expired"): Response {
 <p style="margin:0 0 20px">Guardian will email you about your apps at this address.</p>
 <p style="margin:0"><a class="btn primary" href="/apps">Open my Guardian page</a></p>`
         : `<h1 style="margin:0 0 12px;font-size:34px">This link has expired</h1>
-<p style="margin:0 0 20px">Open your Guardian page and enter your email again. Guardian will send a new link.</p>
+<p style="margin:0 0 20px">Open your Guardian page and enter your email again to get a new link.</p>
 <p style="margin:0"><a class="btn primary" href="/apps">Open my Guardian page</a></p>`;
   return layout("Confirm your email · OS-AID Guardian", `<main class="wrap" style="padding-top:16px;max-width:640px">\n${inner}\n</main>`, null);
 }
