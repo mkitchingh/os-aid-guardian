@@ -1,5 +1,6 @@
 import { recordSent } from "./sent";
-import { cfConfig, listDestinations, splitCc } from "./alerts";
+import { splitCc } from "./alerts";
+import { addressBook, mailer } from "./book";
 import { gate, REFUSED, updateBlocked, type Blocked } from "./mailgate";
 import { DurableObject } from "cloudflare:workers";
 import { appByKey } from "./apps";
@@ -29,6 +30,20 @@ export interface Env {
   EMAIL?: SendEmail;
   CF_ACCOUNT_ID?: string;
   CF_EMAIL_TOKEN?: string;
+  SES_ACCESS_KEY_ID?: string;
+  SES_SECRET_ACCESS_KEY?: string;
+  SES_REGION?: string;
+}
+
+// When each alert address was confirmed (null = waiting, missing = not on
+// the list), or null if the list can't be read.
+async function verifiedAt(book: ReturnType<typeof addressBook>): Promise<Map<string, number | null> | null> {
+  if (!book) return null;
+  try {
+    return new Map((await book.list()).map((d) => [d.email, d.verified]));
+  } catch {
+    return null;
+  }
 }
 
 export interface Enrollment {
@@ -189,7 +204,8 @@ export class RepoGuardian extends DurableObject<Env> {
       events.push({ kind: "no_alert_address", detail: `Would email about ${plan.send.kind}, but no alert address is set yet. It will be sent once one is.` });
       return;
     }
-    if (next.mode !== "live" || !this.env.EMAIL) {
+    const mail = mailer(this.env);
+    if (next.mode !== "live" || !mail) {
       if (plan.emailed !== emailed) await this.ctx.storage.put("emailed", plan.emailed);
       for (const addr of all) events.push(emailEvent(plan.send, addr, true));
       sent(next, plan.send.kind);
@@ -199,11 +215,12 @@ export class RepoGuardian extends DurableObject<Env> {
     // not an address the mail service just refused. Held-back addresses get a
     // wake-up at the time they can be tried.
     const blocked = (await this.ctx.storage.get<Record<string, Blocked>>("mailBlocked")) ?? {};
-    const g = gate(all, await this.verifiedAt(), blocked, plan.emailed, now);
+    const book = addressBook(this.env);
+    const g = gate(all, await verifiedAt(book), blocked, plan.emailed, now, book?.settleMs);
     if (g.retryAt !== null) this.mailRetryAt = g.retryAt;
     const unverifiedKey = g.unverified.join(",");
     if (unverifiedKey && unverifiedKey !== (await this.ctx.storage.get<string>("unverifiedLogged"))) {
-      events.push({ kind: "address_unverified", detail: `Not emailing ${g.unverified.join(", ")} until the address is verified in Cloudflare.` });
+      events.push({ kind: "address_unverified", detail: `Not emailing ${g.unverified.join(", ")} until the address is ${book?.kind === "ses" ? "confirmed" : "verified in Cloudflare"}.` });
       await this.ctx.storage.put("unverifiedLogged", unverifiedKey);
     }
     if (!g.ready.length) return; // not marked sent, so it goes out later
@@ -212,7 +229,7 @@ export class RepoGuardian extends DurableObject<Env> {
     const refused: string[] = [];
     for (const addr of g.ready) {
       try {
-        await this.env.EMAIL.send({ from: FROM, to: addr, subject: msg.subject, text: msg.text, html: msg.html });
+        await mail.send({ from: FROM, to: addr, subject: msg.subject, text: msg.text, html: msg.html });
         events.push(emailEvent(plan.send, addr, false));
         anySent = true;
         await recordSent(this.env.DB, { repoId: next.repoId, to: addr, kind: plan.send.kind, ...msg });
@@ -241,17 +258,6 @@ export class RepoGuardian extends DurableObject<Env> {
     const at = this.mailRetryAt ?? Infinity;
     this.mailRetryAt = undefined;
     return at;
-  }
-
-  // When Cloudflare verified each destination address, or null if it can't be asked.
-  private async verifiedAt(): Promise<Map<string, number | null> | null> {
-    const cf = cfConfig(this.env);
-    if (!cf) return null;
-    try {
-      return new Map((await listDestinations(cf)).map((d) => [d.email, d.verified ? Date.parse(d.verified) : null]));
-    } catch {
-      return null;
-    }
   }
 
   async alarm(): Promise<void> {

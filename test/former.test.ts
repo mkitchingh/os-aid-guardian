@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CfConfig } from "../src/alerts";
 import { clearFormerAddresses, markFormer } from "../src/former";
+import { cloudflareBook } from "../src/book";
 import { DEFAULTS } from "../src/settings";
 
 const LEAVE_DAYS = DEFAULTS.leaveDays;
@@ -68,7 +69,7 @@ describe("former users", () => {
   it("leaves Cloudflare alone until the waiting period is over", async () => {
     await markFormer(db, now - LEAVE_DAYS * DAY + DAY);
     const cf = fakeCf(["gone@example.com", "shared@example.com", "partial@example.com"]);
-    expect(await clearFormerAddresses(db, c, now, [], cf.fetcher)).toBe(0);
+    expect(await clearFormerAddresses(db, cloudflareBook(c, cf.fetcher), now, [])).toBe(0);
     expect(cf.deleted).toEqual([]);
     expect(repo(10).notify_email).toBe("gone@example.com");
   });
@@ -76,7 +77,7 @@ describe("former users", () => {
   it("after the waiting period, frees their slot but never one someone protected still uses", async () => {
     await markFormer(db, now - LEAVE_DAYS * DAY - DAY);
     const cf = fakeCf(["gone@example.com", "shared@example.com", "partial@example.com", "boss@example.com"]);
-    expect(await clearFormerAddresses(db, c, now, [], cf.fetcher)).toBe(1);
+    expect(await clearFormerAddresses(db, cloudflareBook(c, cf.fetcher), now, [])).toBe(1);
     expect(cf.deleted).toEqual(["gone@example.com"]);
     // Kept for the record, no longer an alert address.
     expect(repo(10)).toEqual({ notify_email: null, notify_cc: null, past_alerts: "gone@example.com,shared@example.com" });
@@ -87,14 +88,14 @@ describe("former users", () => {
     expect(ev.kind).toBe("addresses_cleared");
     expect(ev.detail).toContain("gone@example.com");
     // Done once: a second pass changes nothing.
-    expect(await clearFormerAddresses(db, c, now + DAY, [], cf.fetcher)).toBe(0);
+    expect(await clearFormerAddresses(db, cloudflareBook(c, cf.fetcher), now + DAY, [])).toBe(0);
   });
 
   it("never deletes the operator's address", async () => {
     db.raw.prepare("UPDATE repos SET notify_email = 'boss@example.com' WHERE repo_id = 11").run();
     await markFormer(db, now - LEAVE_DAYS * DAY - DAY);
     const cf = fakeCf(["gone@example.com", "boss@example.com"]);
-    await clearFormerAddresses(db, c, now, ["Boss@example.com"], cf.fetcher);
+    await clearFormerAddresses(db, cloudflareBook(c, cf.fetcher), now, ["Boss@example.com"]);
     expect(cf.deleted).toEqual(["gone@example.com"]);
   });
 });

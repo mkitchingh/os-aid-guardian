@@ -1,6 +1,8 @@
 import { getSent, KEEP_SENT_DAYS, listSent, recordSent } from "./sent";
 import { ICON_LINKS } from "./icons";
-import { cfConfig, DESTINATION_LIMIT, ensureDestination, listDestinations, splitCc } from "./alerts";
+import { cfConfig, DESTINATION_LIMIT, listDestinations, splitCc } from "./alerts";
+import { addressBook, mailer, usingSes } from "./book";
+import { sesConfig } from "./ses";
 import { appByKey, APPS } from "./apps";
 import type { Env } from "./guardian";
 import { FROM, noteEmail, testEmail } from "./notify";
@@ -8,7 +10,7 @@ import { esc } from "./html";
 import { TESTFLIGHT_DAYS } from "./decide";
 import { SETUP_STEPS } from "./setup";
 import { DAY } from "./time";
-import { hourLabel, LABELS, LIMITS, NIGHT_ENDS, NIGHT_STARTS, settings, type Settings } from "./settings";
+import { hourLabel, LABELS, LIMITS, NIGHT_ENDS, NIGHT_STARTS, PROVIDER_LABELS, PROVIDERS, settings, type Settings } from "./settings";
 
 // The operator's pages: totals, the approval queue, a searchable table of
 // everyone, a page per repo, and setup details. Built to stay usable with
@@ -441,9 +443,21 @@ ${row("welcomeEmails", box("welcomeEmails"), "The one-time email new people get 
 ${row("nightStart", hours("nightStart", NIGHT_STARTS), "Builds waiting for a Mac are retried mostly at night, when GitHub's Macs are least busy. Central standard time: during daylight saving time it runs an hour later on the clock.")}
 ${row("nightEnd", hours("nightEnd", NIGHT_ENDS), "When the night tries stop.")}
 ${row("refusalsBeforeStop", num("refusalsBeforeStop"), `When GitHub keeps refusing Guardian in one repo, Guardian stops its hourly retries after this many and tries once more at the next weekly check. ${LIMITS.refusalsBeforeStop[0]} to ${LIMITS.refusalsBeforeStop[1]}.`)}
+${row("emailProvider", `<select id="emailProvider" name="emailProvider">${PROVIDERS.map((p) => `<option value="${p}"${p === s.emailProvider ? " selected" : ""}>${PROVIDER_LABELS[p]}</option>`).join("")}</select>`, "Cloudflare can only email addresses verified in its account, 200 at most. Amazon SES can email anyone, and Guardian confirms each address with its own email. Switching to SES keeps every confirmed address. It needs the SES keys on the Setup page first.")}
 ${row("leaveDays", num("leaveDays"), `Counted from when an account's last protected repo leaves Guardian. ${LIMITS.leaveDays[0]} to ${LIMITS.leaveDays[1]}. 60 or more is recommended: it covers two monthly builds, so someone who comes back finds everything as it was.`)}
 </table></div><p><button>Save</button> <span class="muted">Changes are logged in <a href="/admin/activity?kind=setting_changed&amp;range=all">Activity</a>.</span></p></form>`;
   return shell("Settings · Guardian admin", email, notice, body);
+}
+
+// How Amazon SES is set up, for the Setup page.
+async function sesStatus(env: Env): Promise<string> {
+  if (!sesConfig(env))
+    return `<p>Amazon SES: not set up. To send through it, add two Worker secrets for the IAM user <code>guardian-ses</code>: <code>SES_ACCESS_KEY_ID</code> and <code>SES_SECRET_ACCESS_KEY</code>. Then pick Amazon SES in <a href="/admin/settings">Settings</a>.</p>`;
+  if (!usingSes(env)) return `<p>Amazon SES: the keys are set. Email still goes through Cloudflare until you pick Amazon SES in <a href="/admin/settings">Settings</a>.</p>`;
+  const n = await env.DB.prepare("SELECT COUNT(confirmed_at) AS ok, COUNT(*) - COUNT(confirmed_at) AS waiting FROM email_addresses").first<{ ok: number; waiting: number }>();
+  const stopped = (await env.DB.prepare("SELECT email, reason, at FROM email_suppressed ORDER BY at DESC LIMIT 50").all<{ email: string; reason: string; at: number }>()).results;
+  return `<p>Email goes through Amazon SES. ${n?.ok ?? 0} confirmed addresses, ${n?.waiting ?? 0} waiting for the person to confirm.</p>
+${stopped.length ? `<p>SES stopped email to these, so Guardian doesn't email them:</p><ul>${stopped.map((x) => `<li>${esc(x.email)}: ${x.reason === "COMPLAINT" ? "marked as spam" : "bounced"}, ${esc(new Date(x.at).toISOString().slice(0, 10))}</li>`).join("")}</ul><p class="muted">To email one again, remove it from the suppression list in the SES console and from the <code>email_suppressed</code> table in D1.</p>` : ""}`;
 }
 
 export async function adminSetup(env: Env, email: string, webhookSecret: string, origin: string): Promise<Response> {
@@ -460,6 +474,7 @@ export async function adminSetup(env: Env, email: string, webhookSecret: string,
         ? `<p>Self-service is on, but Guardian couldn't reach Cloudflare's address list just now. If this keeps happening, check the token's permission.</p>`
         : `<p>Self-service is on. ${used} of ${DESTINATION_LIMIT} verified addresses used in the Cloudflare account. That limit is Cloudflare's for the Workers free plan.</p>`;
   }
+  alerts += await sesStatus(env);
   const meta = Object.fromEntries((await env.DB.prepare("SELECT key, value FROM meta").all<{ key: string; value: string }>()).results.map((r) => [r.key, r.value]));
   const body = `<h2>GitHub webhook</h2><div class="box">
 <p>Guardian learns about new installs and repo changes instantly through the GitHub App's webhook. In the App's settings, under <strong>Webhook</strong>: tick <strong>Active</strong>, and use these two values.</p>
@@ -513,34 +528,39 @@ export async function setAlertEmail(env: Env, repoId: number, email: string): Pr
   const clean = email.trim().toLowerCase();
   if (clean && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return "That doesn't look like an email address.";
   await env.DB.prepare("UPDATE repos SET notify_email = ?2 WHERE repo_id = ?1").bind(repoId, clean || null).run();
-  return clean
-    ? `Alerts will go to ${clean}. It must be a verified destination address in Cloudflare, or sending fails.`
-    : "Alert address removed.";
+  if (!clean) return "Alert address removed.";
+  const unconfirmed = await askToConfirm(env, [clean]);
+  return unconfirmed.length ? `Alerts will go to ${clean} once it's confirmed. ${confirmNote(env, unconfirmed)}` : `Alerts will go to ${clean}.`;
 }
 
-// Extra alert addresses for one repo, admin only. Each new one gets
-// Cloudflare's verification email, and alerts reach it once it's verified.
+// Adds addresses to the address list. Returns the ones not confirmed yet,
+// which have just been sent a link (or couldn't be added).
+async function askToConfirm(env: Env, list: string[]): Promise<string[]> {
+  const book = addressBook(env);
+  if (!book) return [];
+  const out: string[] = [];
+  for (const e of list) {
+    const d = await book.add(e).catch(() => null);
+    if (!d?.verified) out.push(e);
+  }
+  return out;
+}
+
+const confirmNote = (env: Env, list: string[]) =>
+  usingSes(env)
+    ? `Guardian has emailed ${list.join(", ")} a link to confirm it.`
+    : `Cloudflare has sent a verification email to ${list.join(", ")}. Alerts reach that address once the link in it is clicked.`;
+
+// Extra alert addresses for one repo, admin only. Each new one gets a
+// confirmation email, and alerts reach it once it's confirmed.
 export async function setAlertCc(env: Env, repoId: number, raw: string): Promise<string> {
   const list = [...new Set(splitCc(raw))];
   const bad = list.filter((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
   if (bad.length) return `That doesn't look like an email address: ${bad.join(", ")}.`;
   await env.DB.prepare("UPDATE repos SET notify_cc = ?2 WHERE repo_id = ?1").bind(repoId, list.length ? list.join(",") : null).run();
   if (!list.length) return "Extra alert addresses removed.";
-  const cf = cfConfig(env);
-  const unverified: string[] = [];
-  if (cf) {
-    for (const e of list) {
-      try {
-        const d = await ensureDestination(cf, e);
-        if (!d.verified) unverified.push(e);
-      } catch {
-        unverified.push(e);
-      }
-    }
-  }
-  return unverified.length
-    ? `Saved. Cloudflare has sent a verification email to ${unverified.join(", ")}. Alerts reach that address once the link in it is clicked.`
-    : `Saved. Alerts also go to ${list.join(", ")}.`;
+  const unverified = await askToConfirm(env, list);
+  return unverified.length ? `Saved. ${confirmNote(env, unverified)}` : `Saved. Alerts also go to ${list.join(", ")}.`;
 }
 
 export async function sendNote(env: Env, repoId: number, form: FormData): Promise<string> {
@@ -565,11 +585,12 @@ async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: 
     .first<{ notify_email: string | null; notify_cc: string | null }>();
   const all = [...new Set([...(row?.notify_email ? [row.notify_email] : []), ...splitCc(row?.notify_cc)])];
   if (!all.length) return "Set an alert address first.";
-  if (!env.EMAIL) return "Email sending is not set up on this Worker.";
+  const mail = mailer(env);
+  if (!mail) return "Email sending is not set up on this Worker.";
   const out: string[] = [];
   for (const to of all) {
     try {
-      await env.EMAIL.send({ from: FROM, to, subject: m.subject, text: m.text, html: m.html });
+      await mail.send({ from: FROM, to, subject: m.subject, text: m.text, html: m.html });
       out.push(`sent to ${to}`);
       await recordSent(env.DB, { repoId, to, kind: label === "Message" ? "message" : "test", ...m });
     } catch (e) {
@@ -578,6 +599,8 @@ async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: 
       out.push(
         code === "E_RECIPIENT_PLAN_RESTRICTED" || code === "E_RECIPIENT_NOT_ALLOWED"
           ? `not sent to ${to} (not a verified address in Cloudflare yet)`
+          : code === "E_RECIPIENT_SUPPRESSED"
+            ? `not sent to ${to} (Amazon SES stopped email to it after a bounce or spam report)`
           : `not sent to ${to} (${code})`,
       );
     }
@@ -586,7 +609,7 @@ async function sendToRepo(env: Env, repoId: number, m: { subject: string; text: 
 }
 
 const SENT_PAGE = 50;
-const KIND_LABEL: Record<string, string> = { message: "Message", test: "Test", welcome: "Welcome", operator: "Notice to you, not to the user", heads_up: "Heads-up about an earlier failure" };
+const KIND_LABEL: Record<string, string> = { confirm: "Confirm address", message: "Message", test: "Test", welcome: "Welcome", operator: "Notice to you, not to the user", heads_up: "Heads-up about an earlier failure" };
 
 // Every email Guardian sent in the last 90 days, newest first. ?repo= narrows it to one repo.
 export async function adminEmails(env: Env, email: string, url: URL): Promise<Response> {

@@ -1,12 +1,12 @@
-// Self-service alert addresses. On the Workers free plan Guardian can only
-// email verified destination addresses in its Cloudflare account, so adding
-// an address means asking Cloudflare to verify it: Cloudflare emails the
-// person a link, and once they click it Guardian can send to them.
+// Self-service alert addresses. Guardian only emails an address once the
+// person has confirmed it: through Cloudflare's verification email, or
+// Guardian's own when email goes through Amazon SES (see book.ts).
 //
-// An address waits in repos.notify_pending until Cloudflare says it is
-// verified, then moves to repos.notify_email. Checks happen when the person
-// presses "I've verified it", when they load their page, and in the hourly
-// sweep.
+// An address waits in repos.notify_pending until it is confirmed, then moves
+// to repos.notify_email. Checks happen when the person presses "I've verified
+// it", when they load their page, in the hourly sweep, and, with SES, the
+// moment they press the button in Guardian's email.
+import type { AddressBook } from "./book";
 
 const CF_API = "https://api.cloudflare.com/client/v4";
 export const DESTINATION_LIMIT = 200; // per Cloudflare account
@@ -100,19 +100,13 @@ export interface AlertResult {
 }
 
 // Set where alerts go for all of a person's repos.
-export async function requestAlertAddress(
-  db: D1Database,
-  c: CfConfig,
-  repoIds: number[],
-  raw: string,
-  fetcher: Fetcher = fetch,
-): Promise<AlertResult> {
+export async function requestAlertAddress(db: D1Database, book: AddressBook, repoIds: number[], raw: string): Promise<AlertResult> {
   const email = normalizeEmail(raw);
   if (!email) return { ok: false, notice: "That doesn't look like an email address." };
   if (!repoIds.length) return { ok: false, notice: "Guardian isn't protecting any of your repos yet." };
-  let d: Destination;
+  let d: { verified: number | null };
   try {
-    d = await ensureDestination(c, email, fetcher);
+    d = await book.add(email);
   } catch (e) {
     console.log(JSON.stringify({ msg: "alert address add failed", error: e instanceof CfError ? e.codes : String(e) }));
     const full = e instanceof CfError && /limit|maximum/i.test(e.message);
@@ -153,19 +147,16 @@ export async function requestAlertAddress(
   return {
     ok: true,
     repoIds,
-    notice: `Cloudflare is emailing ${email} a verification link (it comes from Cloudflare, not Guardian). Click it, then press "I've verified it" here.`,
+    notice:
+      book.kind === "ses"
+        ? `Guardian is emailing ${email} a link to confirm it. Click it to turn on alerts.`
+        : `Cloudflare is emailing ${email} a verification link (it comes from Cloudflare, not Guardian). Click it, then press "I've verified it" here.`,
   };
 }
 
-// Move any pending address that Cloudflare has now verified, for the given
-// repos or for all of them. Returns how many addresses were confirmed.
-export async function promoteVerified(
-  db: D1Database,
-  c: CfConfig,
-  repoIds: number[] = [],
-  fetcher: Fetcher = fetch,
-  onPromoted?: (repoIds: number[]) => Promise<void>,
-): Promise<number> {
+// Move any pending address that is now confirmed, for the given repos or
+// for all of them. Returns how many addresses were confirmed.
+export async function promoteVerified(db: D1Database, book: AddressBook, repoIds: number[] = [], onPromoted?: (repoIds: number[]) => Promise<void>): Promise<number> {
   const scope = (from: number) => (repoIds.length ? `AND repo_id IN (${repoIds.map((_, i) => `?${i + from}`).join(",")})` : "");
   const pending = (
     await db
@@ -174,7 +165,7 @@ export async function promoteVerified(
       .all<{ email: string }>()
   ).results;
   if (!pending.length) return 0;
-  const verified = new Set((await listDestinations(c, fetcher)).filter((d) => d.verified).map((d) => d.email));
+  const verified = new Set((await book.list()).filter((d) => d.verified).map((d) => d.email));
   let changed = 0;
   for (const { email } of pending) {
     if (!verified.has(email)) continue;

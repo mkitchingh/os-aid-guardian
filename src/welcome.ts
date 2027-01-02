@@ -9,6 +9,7 @@ import { FROM, welcomeEmail } from "./notify";
 import { recordSent } from "./sent";
 import { appByKey } from "./apps";
 import { settings } from "./settings";
+import type { Sender } from "./book";
 
 export const WELCOME_WINDOW = 14 * DAY;
 export const WELCOME_DELAY = 20 * MINUTE;
@@ -33,7 +34,7 @@ export async function queueWelcome(db: D1Database, repoIds: number[], now = Date
 
 // Send every queued welcome that is due.
 // Welcomes queued too long ago, say while welcome emails were off, aren't sent late.
-export async function sendDueWelcomes(db: D1Database, mail: SendEmail | undefined, now = Date.now()): Promise<void> {
+export async function sendDueWelcomes(db: D1Database, mail: Sender | undefined, now = Date.now()): Promise<void> {
   if (!mail || !settings().welcomeEmails) return;
   const due = (
     await db

@@ -106,6 +106,7 @@ interface Copy {
   list?: { heading: string; items: string[] }; // a short bulleted list after the opening paragraphs
   extra?: { heading: string; text: string; steps: string[] }; // a second, smaller issue after the main one
   also?: { cause: string; fix: string[] }[]; // other problems found in the same failed build
+  button?: { label: string; url: string }; // in place of the link to their Guardian page
 }
 
 const TOKEN_NOTE = (app: string) => ({
@@ -474,7 +475,7 @@ function layout(c: Copy, aside = "") {
     ...(c.extra ? ["", `${c.extra.heading}:`, c.extra.text, ...c.extra.steps.map((t, i) => `${i + 1}. ${t}`)] : []),
     ...(used.length ? ["", "What do these words mean?", ...used.map((w) => `- ${w.term}: ${w.means}`), `More words: ${SITE}/words`] : []),
     "",
-    `Your Guardian page: ${SITE}/apps`,
+    c.button ? `${c.button.label}: ${c.button.url}` : `Your Guardian page: ${SITE}/apps`,
     "",
     footer,
   ].join("\n");
@@ -501,7 +502,7 @@ ${used.length ? `<div style="margin:0 0 24px;padding:14px 18px;background:#F5F6F
 <p style="margin:0 0 8px;font-size:15px;font-weight:600">What do these words mean?</p>
 ${used.map((w) => `<p style="margin:0 0 8px;font-size:14px;line-height:1.55;color:#3C4450"><strong>${esc(w.term)}</strong>: ${esc(w.means)}</p>`).join("")}
 <p style="margin:0;font-size:14px"><a href="${SITE}/words" style="color:#1F5FBF">More words</a></p></div>` : ""}
-<a href="${SITE}/apps" style="display:inline-block;background:#14181F;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:10px">Open my Guardian page</a>
+<a href="${esc(c.button?.url ?? `${SITE}/apps`)}" style="display:inline-block;background:#14181F;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:10px">${esc(c.button?.label ?? "Open my Guardian page")}</a>
 <p style="margin:28px 0 0;font-size:13px;line-height:1.6;color:#4A5361">${esc(footer)}</p>
 </div></div></body></html>`;
 
@@ -539,6 +540,18 @@ export function welcomeEmail(apps: string[] = []) {
     ],
     help: true,
     footer: "You get this once, when your alert address is confirmed.",
+  });
+}
+
+// Sent when someone adds an alert address, while email goes through Amazon SES.
+export function confirmEmail(link: string) {
+  return layout({
+    subject: "Confirm your email for OS-AID Guardian",
+    headline: "Confirm your email address",
+    what: "Press the button to get Guardian's emails about your apps at this address.",
+    todo: [],
+    button: { label: "Confirm my address", url: link },
+    footer: "If you didn't ask for this, you can ignore this email. The link works for 7 days.",
   });
 }
 

@@ -12,7 +12,11 @@ export interface Settings {
   nightEnd: number;
   refusalsBeforeStop: number;
   leaveDays: number;
+  emailProvider: EmailProvider;
 }
+
+export type EmailProvider = "cloudflare" | "ses";
+export const PROVIDERS: EmailProvider[] = ["cloudflare", "ses"];
 
 export const DEFAULTS: Settings = {
   signupOpen: true,
@@ -22,6 +26,7 @@ export const DEFAULTS: Settings = {
   nightEnd: 7,
   refusalsBeforeStop: 3,
   leaveDays: 65,
+  emailProvider: "cloudflare",
 };
 
 // The only values the admin page accepts. Night hours are picked from a list,
@@ -79,7 +84,9 @@ export function fromForm(f: FormData): Settings | string {
     nightEnd: n("nightEnd"),
     refusalsBeforeStop: n("refusalsBeforeStop"),
     leaveDays: n("leaveDays"),
+    emailProvider: f.get("emailProvider") as EmailProvider,
   };
+  if (!PROVIDERS.includes(s.emailProvider)) return "Pick how email goes out.";
   if (!NIGHT_STARTS.includes(s.nightStart) || !NIGHT_ENDS.includes(s.nightEnd)) return "Pick night hours from the lists.";
   for (const [k, [lo, hi]] of Object.entries(LIMITS)) {
     const v = s[k as keyof typeof LIMITS];
@@ -96,7 +103,10 @@ export const LABELS: Record<keyof Settings, string> = {
   nightEnd: "Night ends",
   refusalsBeforeStop: "Refusals in a row before Guardian stops retrying a repo",
   leaveDays: "Days before a former user's alert address comes off Cloudflare's list",
+  emailProvider: "Email goes through",
 };
+
+export const PROVIDER_LABELS: Record<EmailProvider, string> = { cloudflare: "Cloudflare", ses: "Amazon SES" };
 
 export function hourLabel(h: number): string {
   return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
@@ -104,7 +114,8 @@ export function hourLabel(h: number): string {
 
 function show(k: keyof Settings, v: Settings[keyof Settings]): string {
   if (typeof v === "boolean") return v ? "on" : "off";
-  return k === "nightStart" || k === "nightEnd" ? hourLabel(v) : String(v);
+  if (k === "emailProvider") return PROVIDER_LABELS[v as EmailProvider];
+  return k === "nightStart" || k === "nightEnd" ? hourLabel(v as number) : String(v);
 }
 
 // A stored value that's missing or no longer allowed falls back to its default.
@@ -123,6 +134,7 @@ function clean(raw: Partial<Record<keyof Settings, unknown>>): Settings {
     nightEnd: pick("nightEnd", NIGHT_ENDS),
     refusalsBeforeStop: num("refusalsBeforeStop"),
     leaveDays: num("leaveDays"),
+    emailProvider: PROVIDERS.includes(raw.emailProvider as EmailProvider) ? (raw.emailProvider as EmailProvider) : DEFAULTS.emailProvider,
   };
 }
 

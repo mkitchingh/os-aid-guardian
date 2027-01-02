@@ -16,6 +16,7 @@ vi.mock("cloudflare:workers", () => ({
 }));
 const { RepoGuardian } = await import("../src/guardian");
 const { default: worker, requireEmail, WELCOME_CRON } = await import("../src/index");
+const { cloudflareBook } = await import("../src/book");
 
 const DAY = 86400_000;
 const NOW = Date.parse("2026-12-23T15:00:00Z");
@@ -195,13 +196,13 @@ describe("the hourly sweep", () => {
   });
 
   it("resumes repos that got an address and pauses those past the deadline", async () => {
-    await requireEmail(env() as never, { accountId: "a", token: "t" }, NOW);
+    await requireEmail(env() as never, cloudflareBook({ accountId: "a", token: "t" }, (i, o) => fetch(i, o)), NOW);
     expect(calls).toEqual(["8 resume", "1 pause"]);
   });
 
   it("pauses nobody while Cloudflare's address list is full, since they couldn't add one", async () => {
     destinations = 200; // four full pages of 50
-    await requireEmail(env() as never, { accountId: "a", token: "t" }, NOW);
+    await requireEmail(env() as never, cloudflareBook({ accountId: "a", token: "t" }, (i, o) => fetch(i, o)), NOW);
     expect(calls).toEqual(["8 resume"]);
   });
 });

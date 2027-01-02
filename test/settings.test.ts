@@ -21,7 +21,7 @@ const form = (o: Record<string, string>) => {
   for (const [k, v] of Object.entries(o)) f.set(k, v);
   return f;
 };
-const good = { signupOpen: "on", welcomeEmails: "on", nightStart: "22", nightEnd: "7", refusalsBeforeStop: "3", leaveDays: "65" };
+const good = { signupOpen: "on", welcomeEmails: "on", nightStart: "22", nightEnd: "7", refusalsBeforeStop: "3", leaveDays: "65", emailProvider: "cloudflare" };
 
 describe("admin settings", () => {
   let db: D1Database;
@@ -63,6 +63,8 @@ describe("admin settings", () => {
     expect(fromForm(form({ ...good, leaveDays: "0" }))).toMatch(/from 1 to 365/);
     expect(fromForm(form({ ...good, leaveDays: "30" }))).toMatchObject({ leaveDays: 30 });
     expect(fromForm(form({ ...good, leaveDays: "70.5" }))).toMatch(/whole number/);
+    expect(fromForm(form({ ...good, emailProvider: "ses" }))).toMatchObject({ emailProvider: "ses" });
+    expect(fromForm(form({ ...good, emailProvider: "postmark" }))).toBe("Pick how email goes out.");
   });
 
   it("moves the night window, even when it starts before midnight UTC", async () => {
