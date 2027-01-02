@@ -5,12 +5,14 @@ import { iconResponse } from "./icons";
 import { accessConfig, verifyAdmin } from "./access";
 import { adminActivity, adminReport, adminEmail as adminEmailPage, adminEmails, adminHome, adminRepo, adminSettings, adminSetup, checkNow, refreshRepo, sendNote, sendTestEmail, setAlertCc, setAlertEmail } from "./admin";
 import { finishSignIn, signInConfigured, signOut, startSignIn } from "./auth";
-import { alertsDefaultedPage, appsPage, checkStartPage, emailStepPage, helpPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
+import { alertsDefaultedPage, appsPage, checkStartPage, confirmPage, emailStepPage, helpPage, homePage, INSTALL_URL, startPage, wordsPage, type RepoRow, type WaitingRow } from "./pages";
 import { type AllReposInstall, cookie, derivedSecretHex, getSession, hmacSha256Hex, readCookie, safeEqual, seal, sessionKey, unseal } from "./session";
 import { GitHubApp } from "./github";
 import type { Env } from "./guardian";
 import { addEvents, overdueRepoIds, setMeta, summary } from "./store";
-import { cfConfig, DESTINATION_LIMIT, listDestinations, normalizeEmail, promoteVerified, requestAlertAddress, type AlertResult, type CfConfig } from "./alerts";
+import { normalizeEmail, promoteVerified, requestAlertAddress, type AlertResult } from "./alerts";
+import { sesConfig } from "./ses";
+import { addressBook, copyFromCloudflare, forgetCopy, mailer, markConfirmed, readConfirmLink, readSuppressed, type AddressBook } from "./book";
 import { CHECK_FRESH, freshForCheck } from "./check";
 import { approve, deny, handleWebhook, processNew, reconcile, shareAlertAddresses, PROCESS_PER_SWEEP, type EnrollDeps } from "./enroll";
 import { FROM } from "./notify";
@@ -53,9 +55,10 @@ export function adminEmail(env: Env): string | null {
 // An email to the operator: new signups and repos waiting for approval.
 async function notifyAdmin(env: Env, subject: string, text: string): Promise<void> {
   const to = adminEmail(env);
-  if (!to || !env.EMAIL) return;
+  const mail = mailer(env);
+  if (!to || !mail) return;
   try {
-    await env.EMAIL.send({ from: FROM, to, subject, text: `${text}\n` });
+    await mail.send({ from: FROM, to, subject, text: `${text}\n` });
     await recordSent(env.DB, { repoId: null, to, kind: "operator", subject, text: `${text}\n` });
   } catch (e) {
     console.log(JSON.stringify({ msg: "admin email failed", error: (e as { code?: string }).code ?? String(e) }));
@@ -101,15 +104,19 @@ async function sweep(env: Env): Promise<void> {
       await setMeta(env.DB, { reconcile_cursor: JSON.stringify(next) });
       await processNew(d, PROCESS_PER_SWEEP);
     }
-    const cf = cfConfig(env);
-    if (cf) await promoteVerified(env.DB, cf, [], fetch, catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
+    const book = addressBook(env);
+    if (book?.kind === "ses") {
+      await copyFromCloudflare(env).catch((e) => console.log(JSON.stringify({ msg: "address copy failed", error: String(e) })));
+      await readSuppressed(env, now).catch((e) => console.log(JSON.stringify({ msg: "suppression list read failed", error: String(e) })));
+    }
+    if (book) await promoteVerified(env.DB, book, [], catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "alert verify check failed", error: String(e) })));
     // A repo that signed up before its sibling's address was verified.
     await shareAlertAddresses(env.DB).then(catchUp(env)).catch((e) => console.log(JSON.stringify({ msg: "address share failed", error: String(e) })));
-    if (cf) await requireEmail(env, cf, now).catch((e) => console.log(JSON.stringify({ msg: "email deadline check failed", error: String(e) })));
+    if (book) await requireEmail(env, book, now).catch((e) => console.log(JSON.stringify({ msg: "email deadline check failed", error: String(e) })));
     if (!stopped) await refreshSchedules(env);
     await pruneSent(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "sent email cleanup failed", error: String(e) })));
     await markFormer(env.DB, now).catch((e) => console.log(JSON.stringify({ msg: "former user check failed", error: String(e) })));
-    if (cf) await clearFormerAddresses(env.DB, cf, now, operatorEmails(env)).catch((e) => console.log(JSON.stringify({ msg: "former address cleanup failed", error: String(e) })));
+    if (book) await clearFormerAddresses(env.DB, book, now, operatorEmails(env)).catch((e) => console.log(JSON.stringify({ msg: "former address cleanup failed", error: String(e) })));
     if (!stopped) for (const id of await overdueRepoIds(env.DB, now - 5 * 60_000)) await guardian(env, id).poke();
     await setMeta(env.DB, { last_sweep_ok_at: String(Date.now()), sweep_error: null });
   } catch (err) {
@@ -120,15 +127,15 @@ async function sweep(env: Env): Promise<void> {
 
 // A newly protected repo needs an alert address within a week. Resumes repos
 // that got one some other way (say, from the admin page), then pauses those
-// past the deadline. Nobody is paused while Cloudflare's address list is full,
-// since they couldn't have added one.
-export async function requireEmail(env: Env, cf: CfConfig, now: number): Promise<void> {
+// past the deadline. Nobody is paused while the address list is full (only
+// Cloudflare's has a limit), since they couldn't have added one.
+export async function requireEmail(env: Env, book: AddressBook, now: number): Promise<void> {
   const ids = async (q: D1PreparedStatement) => (await q.all<{ repo_id: number }>()).results.map((r) => r.repo_id);
   await catchUp(env)(await ids(env.DB.prepare("SELECT repo_id FROM repos WHERE email_paused = 1 AND (notify_email IS NOT NULL OR notify_pending IS NOT NULL) LIMIT 50")));
   const due = await ids(
     env.DB.prepare("SELECT repo_id FROM repos WHERE email_due_at < ?1 AND status NOT IN ('removed', 'paused') AND notify_email IS NULL AND notify_pending IS NULL LIMIT 50").bind(now),
   );
-  if (!due.length || (await listDestinations(cf)).length >= DESTINATION_LIMIT) return;
+  if (!due.length || (book.limit !== null && (await book.list()).length >= book.limit)) return;
   for (const id of due) await guardian(env, id).pauseForEmail();
 }
 
@@ -182,7 +189,7 @@ async function status(env: Env): Promise<Response> {
   // Sign-in and email are part of the service: report them so the watchdog
   // notices if a deploy or a settings change breaks either one.
   const signIn = signInConfigured(env);
-  const email = Boolean(env.EMAIL);
+  const email = Boolean(mailer(env));
   // Repos fall overdue on purpose while everything is stopped.
   const stopped = settings().stopAll;
   const ok = sweepFresh && s.sweep_error === null && (stopped || s.overdue_wakes === 0) && signIn && email;
@@ -194,7 +201,7 @@ async function status(env: Env): Promise<Response> {
       checked_at: new Date(now).toISOString(),
       sign_in_ready: signIn,
       email_ready: email,
-      self_service_alerts: Boolean(cfConfig(env)),
+      self_service_alerts: Boolean(addressBook(env)),
       ...s,
     },
     { headers: { "cache-control": "no-store" } },
@@ -251,7 +258,10 @@ async function admin(req: Request, env: Env, url: URL): Promise<Response> {
   if (url.pathname === "/admin/settings") {
     const next = fromForm(await req.formData());
     if (typeof next === "string") return back("/admin/settings", next);
+    if (next.emailProvider === "ses" && !sesConfig(env)) return back("/admin/settings", "Add the Amazon SES keys first. The Setup page says how.");
     const changes = await saveSettings(env.DB, next);
+    // Next time SES is picked, copy what Cloudflare verified in the meantime.
+    if (next.emailProvider === "cloudflare") await forgetCopy(env.DB);
     // Logged as Guardian's own events (repo 0), so they show in Activity.
     await addEvents(env.DB, 0, changes.map((c) => ({ kind: "setting_changed", detail: `${c}, by ${email}.` })), Date.now());
     return back("/admin/settings", changes.length ? "Saved. Guardian uses the new settings within 5 minutes." : "Nothing changed.");
@@ -292,16 +302,16 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
   const session = await getSession(req, key);
   if (!session) return Response.redirect(`${url.origin}/auth/login`, 302);
 
-  const cf = cfConfig(env);
+  const book = addressBook(env);
   const ids = session.repos.slice(0, 100);
 
   if (req.method === "GET" && url.pathname === "/apps") {
     let rows: RepoRow[] = [];
-    if (ids.length && cf) {
+    if (ids.length && book) {
       // Pick up an address the person has just verified with Cloudflare.
       const marks = ids.map((_, i) => `?${i + 1}`).join(",");
       const hasPending = await env.DB.prepare(`SELECT 1 FROM repos WHERE notify_pending IS NOT NULL AND repo_id IN (${marks}) LIMIT 1`).bind(...ids).first();
-      if (hasPending) await promoteVerified(env.DB, cf, ids, fetch, catchUp(env)).catch(() => 0);
+      if (hasPending) await promoteVerified(env.DB, book, ids, catchUp(env)).catch(() => 0);
     }
     const loadRows = async () => {
       if (!ids.length) return [];
@@ -332,7 +342,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     // an organization they added later) uses the one their other repos use.
     const addresses = [...new Set(rows.map((r) => r.notify_email).filter((e): e is string => Boolean(e)))];
     const missing = rows.filter((r) => !r.notify_email && !r.notify_pending);
-    if (cf && addresses.length === 1 && missing.length) {
+    if (book && addresses.length === 1 && missing.length) {
       await env.DB.prepare(`UPDATE repos SET notify_email = ?1 WHERE notify_email IS NULL AND notify_pending IS NULL AND repo_id IN (${missing.map((_, i) => `?${i + 2}`).join(",")})`)
         .bind(addresses[0], ...missing.map((r) => r.repo_id))
         .run();
@@ -394,11 +404,11 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     const w = url.searchParams.get("welcome");
     const noAddress = !rows.some((r) => r.notify_email || r.notify_pending);
     // An address given before the GitHub install: use it once the repos are in.
-    const given = cf ? await unseal<{ e: string; exp: number }>(key, readCookie(req, SIGNUP_COOKIE)) : null;
+    const given = book ? await unseal<{ e: string; exp: number }>(key, readCookie(req, SIGNUP_COOKIE)) : null;
     if (given && (given.exp < Date.now() || rows.length)) {
       let notice: string | null = null;
       if (given.exp >= Date.now() && noAddress && (await allowAlertRequest(env.DB, session.uid))) {
-        notice = (await setAddress(env, cf!, rows.map((x) => x.repo_id), given.e)).notice;
+        notice = (await setAddress(env, book!, rows.map((x) => x.repo_id), given.e)).notice;
       }
       const q = new URLSearchParams();
       if (w !== null) q.set("welcome", w);
@@ -413,15 +423,15 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     // and the page tells them so, with a way to change it.
     // Otherwise ask for one. Someone who only came to check is asked when they
     // turn on protection.
-    if (cf && w !== null && rows.length && noAddress && !given && !checking) {
+    if (book && w !== null && rows.length && noAddress && !given && !checking) {
       if (session.email && (await allowAlertRequest(env.DB, session.uid))) {
-        const r = await setAddress(env, cf, rows.map((x) => x.repo_id), session.email);
+        const r = await setAddress(env, book, rows.map((x) => x.repo_id), session.email);
         if (r.ok) return alertsDefaultedPage(session.login, rows.length, session.email, Boolean(r.verified));
       }
       return emailStepPage(session.login, rows.length, session.email);
     }
     const page = appsPage(session.login, rows, url.searchParams.get("notice"), Date.now(), {
-      selfService: Boolean(cf),
+      selfService: Boolean(book),
       welcome: w !== null && /^\d$/.test(w) ? Number(w) : null,
       waiting,
       denied,
@@ -435,15 +445,22 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
   const a = url.pathname.match(/^\/apps\/alerts(?:\/(check|weekly-on|weekly-off))?$/);
   if (req.method === "POST" && a) {
     if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
-    if (!cf) return new Response("Not found", { status: 404 });
+    if (!book) return new Response("Not found", { status: 404 });
     const marks = ids.map((_, i) => `?${i + 1}`).join(",");
     const mine = ids.length
       ? (await env.DB.prepare(`SELECT repo_id FROM repos WHERE status != 'removed' AND repo_id IN (${marks})`).bind(...ids).all<{ repo_id: number }>()).results.map((r) => r.repo_id)
       : [];
     let notice: string;
     if (a[1] === "check") {
-      const n = await promoteVerified(env.DB, cf, mine, fetch, catchUp(env)).catch(() => -1);
-      notice = n > 0 ? "Verified. Alerts will go to that address." : n === 0 ? "Cloudflare hasn't seen the click yet. Open the link in Cloudflare's email, then try again." : "Couldn't check just now. Please try again in a minute.";
+      const n = await promoteVerified(env.DB, book, mine, catchUp(env)).catch(() => -1);
+      notice =
+        n > 0
+          ? "Verified. Alerts will go to that address."
+          : n === 0
+            ? book.kind === "ses"
+              ? "That address isn't confirmed yet. Open the link in Guardian's email, then try again."
+              : "Cloudflare hasn't seen the click yet. Open the link in Cloudflare's email, then try again."
+            : "Couldn't check just now. Please try again in a minute.";
     } else if (a[1] === "weekly-on" || a[1] === "weekly-off") {
       const on = a[1] === "weekly-on";
       for (const id of mine) await guardian(env, id).setWeeklyNote(on);
@@ -451,7 +468,7 @@ async function user(req: Request, env: Env, url: URL): Promise<Response> {
     } else if (!(await allowAlertRequest(env.DB, session.uid))) {
       notice = "That's a lot of address changes for one day. Please try again tomorrow.";
     } else {
-      notice = (await setAddress(env, cf, mine, String((await req.formData()).get("email") ?? ""))).notice;
+      notice = (await setAddress(env, book, mine, String((await req.formData()).get("email") ?? ""))).notice;
     }
     return Response.redirect(`${url.origin}/apps?notice=${encodeURIComponent(notice)}`, 303);
   }
@@ -530,7 +547,7 @@ async function check(req: Request, env: Env, url: URL): Promise<Response> {
 async function start(req: Request, env: Env, url: URL): Promise<Response> {
   if (!settings().signupOpen) return Response.redirect(`${url.origin}/`, 302);
   // Without self-service alerts there's nothing to ask for.
-  if (!cfConfig(env) || !signInConfigured(env)) return Response.redirect(INSTALL_URL, 302);
+  if (!addressBook(env) || !signInConfigured(env)) return Response.redirect(INSTALL_URL, 302);
   if (req.method === "GET") return startPage();
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
@@ -561,9 +578,25 @@ async function needsEmail(env: Env, repoId: number): Promise<boolean> {
   );
 }
 
+// The button in Guardian's confirmation email (only sent with Amazon SES).
+// Opening the link shows a button; pressing it confirms. Mail scanners that
+// open links on their own don't press buttons.
+async function confirm(req: Request, env: Env, url: URL): Promise<Response> {
+  const email = await readConfirmLink(env, url.searchParams.get("t"));
+  if (!email) return confirmPage("expired");
+  if (req.method === "GET") return confirmPage("ask");
+  if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
+  if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+  // Back on Cloudflare, only Cloudflare's link turns alerts on.
+  const book = addressBook(env);
+  if (book?.kind !== "ses" || !(await markConfirmed(env.DB, email))) return confirmPage("expired");
+  await promoteVerified(env.DB, book, [], catchUp(env)).catch(() => 0);
+  return confirmPage("done");
+}
+
 // Sets where alerts go for a person's repos, then catches them up.
-async function setAddress(env: Env, cf: CfConfig, repoIds: number[], raw: string): Promise<AlertResult> {
-  const r = await requestAlertAddress(env.DB, cf, repoIds, raw);
+async function setAddress(env: Env, book: AddressBook, repoIds: number[], raw: string): Promise<AlertResult> {
+  const r = await requestAlertAddress(env.DB, book, repoIds, raw);
   if (r.full) await addressesFull(env);
   if (r.repoIds) await catchUp(env)(r.repoIds);
   return r;
@@ -585,6 +618,7 @@ export default {
     if (url.pathname === "/apps" || url.pathname.startsWith("/apps/") || url.pathname.startsWith("/auth/") || url.pathname === "/setup") return user(req, env, url);
     if (url.pathname === "/start") return start(req, env, url);
     if (url.pathname === "/check") return check(req, env, url);
+    if (url.pathname === "/confirm") return confirm(req, env, url);
     if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
     if (url.pathname === "/health") return new Response("ok");
     const icon = iconResponse(url.pathname);
@@ -609,7 +643,7 @@ export default {
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     await loadSettings(env.DB);
     // The hourly sweep, plus a light check every 10 minutes for welcome emails that are due.
-    if (event.cron === WELCOME_CRON) ctx.waitUntil(sendDueWelcomes(env.DB, env.EMAIL).catch((e) => console.log(JSON.stringify({ msg: "welcome send failed", error: String(e) }))));
+    if (event.cron === WELCOME_CRON) ctx.waitUntil(sendDueWelcomes(env.DB, mailer(env)).catch((e) => console.log(JSON.stringify({ msg: "welcome send failed", error: String(e) }))));
     else ctx.waitUntil(sweep(env));
   },
 } satisfies ExportedHandler<Env>;

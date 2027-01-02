@@ -1,5 +1,5 @@
-// Which alert addresses an email can go to right now. Kept free of Cloudflare
-// and storage calls so the rules can be tested on their own.
+// Which alert addresses an email can go to right now. Kept free of mail
+// service and storage calls so the rules can be tested on their own.
 
 // How long after Cloudflare verifies an address before Guardian emails it.
 // Right after someone clicks the link, the mail service can still refuse it.
@@ -18,12 +18,12 @@ export interface Blocked {
 
 export interface Gate {
   ready: string[]; // send to these now
-  unverified: string[]; // not verified in Cloudflare at all
+  unverified: string[]; // not confirmed yet, or not on the list at all
   retryAt: number | null; // when to wake to try the ones held back, if any
 }
 
-// verifiedAt: when Cloudflare verified each address (null = not verified,
-// missing = not in Cloudflare). Pass null when Cloudflare couldn't be asked;
+// verifiedAt: when each address was confirmed (null = not yet, missing = not
+// on the list). Pass null when the list couldn't be read;
 // then only refusals hold anything back.
 export function gate(
   all: string[],
@@ -31,6 +31,7 @@ export function gate(
   blocked: Record<string, Blocked>,
   key: string | null,
   now: number,
+  settleMs = SETTLE_MS,
 ): Gate {
   const ready: string[] = [];
   const unverified: string[] = [];
@@ -47,8 +48,8 @@ export function gate(
         unverified.push(a);
         continue;
       }
-      if (v > now - SETTLE_MS) {
-        waits.push(v + SETTLE_MS);
+      if (v > now - settleMs) {
+        waits.push(v + settleMs);
         continue;
       }
     }

@@ -1,9 +1,10 @@
 // Former users: accounts that once had protected repos and now have none.
 // Their history stays. After a number of days (an admin setting, 65 by
-// default) their alert addresses are taken off Cloudflare's list, which has a
-// hard limit, unless someone still protected uses the same address.
+// default) their alert addresses are taken off the address list (Cloudflare's
+// has a hard limit), unless someone still protected uses the same address.
 
-import { type CfConfig, deleteDestination, listDestinations, splitCc } from "./alerts";
+import { splitCc } from "./alerts";
+import type { AddressBook } from "./book";
 import { addEvents } from "./store";
 import { DAY } from "./time";
 import { settings } from "./settings";
@@ -27,9 +28,9 @@ export async function markFormer(db: D1Database, now: number): Promise<void> {
 const addressesOf = (r: { notify_email: string | null; notify_cc: string | null; notify_pending: string | null }) =>
   [r.notify_email, r.notify_pending].filter((e): e is string => Boolean(e)).map((e) => e.toLowerCase()).concat(splitCc(r.notify_cc));
 
-// Takes the alert addresses of accounts gone that many days off Cloudflare's list.
+// Takes the alert addresses of accounts gone that many days off the address list.
 // keep: addresses never to delete (the operator's). Returns how many were deleted.
-export async function clearFormerAddresses(db: D1Database, cf: CfConfig, now: number, keep: string[], fetcher: typeof fetch = fetch): Promise<number> {
+export async function clearFormerAddresses(db: D1Database, book: AddressBook, now: number, keep: string[]): Promise<number> {
   const days = settings().leaveDays;
   const due = (
     await db
@@ -41,16 +42,16 @@ export async function clearFormerAddresses(db: D1Database, cf: CfConfig, now: nu
   type Row = { repo_id: number; notify_email: string | null; notify_cc: string | null; notify_pending: string | null };
   const inUse = new Set(keep.map((e) => e.toLowerCase()));
   for (const r of (await db.prepare("SELECT notify_email, notify_cc, notify_pending FROM repos WHERE status != 'removed'").all<Row>()).results) for (const e of addressesOf(r)) inUse.add(e);
-  const listed = new Map((await listDestinations(cf, fetcher)).map((d) => [d.email, d.tag]));
+  const listed = new Set((await book.list()).map((d) => d.email));
+  const where = book.kind === "ses" ? "Guardian's address list" : "Cloudflare's list";
   let deleted = 0;
   for (const { installation_id } of due) {
     const repos = (await db.prepare("SELECT repo_id, notify_email, notify_cc, notify_pending FROM repos WHERE installation_id = ?1").bind(installation_id).all<Row>()).results;
     const theirs = [...new Set(repos.flatMap(addressesOf))];
     const gone: string[] = [];
     for (const email of theirs) {
-      const tag = listed.get(email);
-      if (inUse.has(email) || !tag) continue;
-      await deleteDestination(cf, tag, fetcher);
+      if (inUse.has(email) || !listed.has(email)) continue;
+      await book.remove(email);
       listed.delete(email);
       gone.push(email);
       deleted++;
@@ -66,8 +67,8 @@ export async function clearFormerAddresses(db: D1Database, cf: CfConfig, now: nu
     await db.batch(stmts);
     if (repos[0]) {
       const detail = gone.length
-        ? `${days} days after this account left Guardian, its alert address was taken off Cloudflare's list: ${gone.join(", ")}.`
-        : `${days} days after this account left Guardian, its alert addresses were set aside. None were taken off Cloudflare's list: someone still protected uses them, or they weren't on it.`;
+        ? `${days} days after this account left Guardian, its alert address was taken off ${where}: ${gone.join(", ")}.`
+        : `${days} days after this account left Guardian, its alert addresses were set aside. None were taken off ${where}: someone still protected uses them, or they weren't on it.`;
       await addEvents(db, repos[0].repo_id, [{ kind: "addresses_cleared", detail }], now);
     }
   }

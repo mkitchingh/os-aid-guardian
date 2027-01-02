@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { normalizeEmail, promoteVerified, requestAlertAddress, splitCc, type CfConfig } from "../src/alerts";
 import { makeD1 } from "./d1-shim";
+import { cloudflareBook } from "../src/book";
 
 const c: CfConfig = { accountId: "acct", token: "tok" };
 
@@ -59,21 +60,21 @@ describe("alert addresses", () => {
   });
 
   it("asks Cloudflare to verify a new address, then uses it once verified", async () => {
-    const r = await requestAlertAddress(db, c, [1, 2], "Mom@Example.com", cf.fetcher);
+    const r = await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [1, 2], "Mom@Example.com");
     expect(r.ok).toBe(true);
     expect(r.notice).toContain("verification link");
     expect(row(1)).toEqual({ notify_email: null, notify_pending: "mom@example.com" });
     expect(row(3).notify_pending).toBeNull();
 
-    expect(await promoteVerified(db, c, [1, 2], cf.fetcher)).toBe(0);
+    expect(await promoteVerified(db, cloudflareBook(c, cf.fetcher), [1, 2])).toBe(0);
     cf.verify("mom@example.com");
-    expect(await promoteVerified(db, c, [], cf.fetcher)).toBe(1);
+    expect(await promoteVerified(db, cloudflareBook(c, cf.fetcher), [])).toBe(1);
     expect(row(1)).toEqual({ notify_email: "mom@example.com", notify_pending: null });
     expect(row(2)).toEqual({ notify_email: "mom@example.com", notify_pending: null });
   });
 
   it("gives the address to the person's other repos too, even one that wasn't on the page", async () => {
-    await requestAlertAddress(db, c, [1], "kid@example.com", cf.fetcher);
+    await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [1], "kid@example.com");
     expect(row(2).notify_pending).toBe("kid@example.com");
     expect(row(3).notify_pending).toBeNull();
   });
@@ -88,32 +89,32 @@ describe("alert addresses", () => {
   });
 
   it("uses an address straight away when Cloudflare already verified it", async () => {
-    await requestAlertAddress(db, c, [1], "dad@example.com", cf.fetcher);
+    await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [1], "dad@example.com");
     cf.verify("dad@example.com");
-    const r = await requestAlertAddress(db, c, [3], "dad@example.com", cf.fetcher);
+    const r = await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [3], "dad@example.com");
     expect(r.notice).toBe("Alerts will go to dad@example.com.");
     expect(row(3).notify_email).toBe("dad@example.com");
     expect(cf.calls.filter((x) => x.startsWith("POST"))).toHaveLength(1);
   });
 
   it("only promotes the person's own repos when asked to", async () => {
-    await requestAlertAddress(db, c, [1], "a@example.com", cf.fetcher);
-    await requestAlertAddress(db, c, [3], "a@example.com", cf.fetcher);
+    await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [1], "a@example.com");
+    await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [3], "a@example.com");
     cf.verify("a@example.com");
-    await promoteVerified(db, c, [1], cf.fetcher);
+    await promoteVerified(db, cloudflareBook(c, cf.fetcher), [1]);
     expect(row(1).notify_email).toBe("a@example.com");
     expect(row(3)).toEqual({ notify_email: null, notify_pending: "a@example.com" });
   });
 
   it("says so when Cloudflare's address limit is reached", async () => {
     cf.setFull();
-    const r = await requestAlertAddress(db, c, [1], "x@example.com", cf.fetcher);
+    const r = await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [1], "x@example.com");
     expect(r).toMatchObject({ ok: false, full: true });
     expect(row(1).notify_pending).toBeNull();
   });
 
   it("refuses a bad address without calling Cloudflare", async () => {
-    expect((await requestAlertAddress(db, c, [1], "nope", cf.fetcher)).ok).toBe(false);
+    expect((await requestAlertAddress(db, cloudflareBook(c, cf.fetcher), [1], "nope")).ok).toBe(false);
     expect(cf.calls).toEqual([]);
   });
 

@@ -9,6 +9,11 @@ import { DAY } from "./time";
 import { APP_GROUP_HELP, SETUP_ORDER, SETUP_STEPS } from "./setup";
 import type { SetupStep } from "./state";
 import { TESTFLIGHT_DAYS } from "./decide";
+import { settings } from "./settings";
+
+// Who sends the link that confirms an alert address.
+const ses = () => settings().emailProvider === "ses";
+const linkFrom = () => (ses() ? "Guardian" : "Cloudflare, which runs Guardian,");
 
 // Public and signed-in pages, in the look of the approved mockup. Server
 // rendered, no framework. Times are sent as ISO and shown in the reader's own
@@ -181,7 +186,7 @@ const HELP: { q: string; a: string }[] = [
   { q: 'How does "Build as soon as possible" work?', a: "<ol><li>Press <strong>Build as soon as possible</strong> on your app.</li><li>Guardian starts trying tonight, overnight US time, when GitHub has the most Macs free. It keeps restarting the build until it gets one.</li><li>No Mac all night? Guardian emails you in the morning and tries again the next night, for up to two weeks.</li><li>When the build lands in TestFlight, or fails and needs a fix, Guardian stops and emails you.</li></ol>" },
   { q: "What is holiday mode?", a: "<p>On days GitHub is usually quiet, like major holidays, Guardian turns on holiday mode. It tries builds all day instead of only overnight, so builds can land sooner. It turns off on its own afterward.</p>" },
   { q: "My build failed. What do I do?", a: "<ol><li>Open your Guardian page or the email Guardian sent. It says why the build failed and how to fix it.</li><li>Fix it.</li><li>Press <strong>I fixed it, try again</strong>.</li></ol>" },
-  { q: "I didn't get an email from Guardian.", a: "<ol><li>Check your spam folder.</li><li>Make sure you clicked the link in Cloudflare's email. It confirms your address.</li><li>On your Guardian page, check the address. Press <strong>Use a different email</strong> to change it.</li></ol>" },
+  { q: "I didn't get an email from Guardian.", a: "<ol><li>Check your spam folder.</li><li>Make sure you clicked the link in {CONFIRMER}'s email. It confirms your address.</li><li>On your Guardian page, check the address. Press <strong>Use a different email</strong> to change it.</li></ol>" },
   { q: 'My page says "Guardian can\'t protect your app yet."', a: `<p>You picked "All repositories" on GitHub. Press <strong>Fix this on GitHub</strong>, choose <strong>Only select repositories</strong>, pick your apps, and press Save.</p><img src="/img/faq-github-only-select.webp" alt="GitHub's repository choice with Only select repositories picked" width="590" height="270" loading="lazy" class="shot">` },
   { q: "Can Guardian protect more than one app?", a: "<p>Yes. On GitHub, pick every app you want protected, like Trio, LoopWorkspace and LoopFollow.</p><p>To add one later:</p><ol><li>Press <strong>Add it on GitHub</strong> at the bottom of your page.</li><li>Pick the account your app is in.</li><li>Add the app and press Save.</li></ol>" },
   { q: "My page says protection is paused.", a: "<p>If there's a <strong>Resume</strong> button, press it. If not, Guardian paused it because there's no alert email. Add one at the top of the page, and protection starts again right away.</p>" },
@@ -206,7 +211,7 @@ export function helpPage(signedIn: string | null, common: { cause: string; fix: 
   const body = `<style>.help .card p{margin:0}.help .card ol,.help .card ul{margin:0;padding-left:22px}.help .card p+ul,.help .card ul+p,.help .card p+p{margin-top:8px}.help .shot{display:block;max-width:100%;height:auto;margin:12px 0;border:1px solid #E2E6EC;border-radius:10px}</style>
 <main class="wrap help" style="padding-top:16px;max-width:760px">
 <h1 style="margin:0 0 28px;font-size:36px">FAQ &amp; Troubleshooting</h1>
-<div class="card">${HELP.map((h) => item(h.q, h.a)).join("\n")}</div>
+<div class="card">${HELP.map((h) => item(h.q, h.a.replace("{CONFIRMER}", ses() ? "Guardian" : "Cloudflare"))).join("\n")}</div>
 ${errors}
 </main>`;
   return layout("FAQ & Troubleshooting · OS-AID Guardian", body, signedIn);
@@ -548,8 +553,8 @@ function emailField(prefill?: string): string {
 }
 function emailHint(prefill?: string): string {
   return prefill
-    ? `<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. After you press Save, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>`
-    : `<p class="hint">Cloudflare, which runs Guardian, will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>`;
+    ? `<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. After you press Save, ${linkFrom()} will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>`
+    : `<p class="hint">${linkFrom()} will email you a one-time link to confirm the address. Guardian only emails you about your apps.</p>`;
 }
 
 // Where alerts go, and a way to change it. Applies to all of this person's apps.
@@ -571,7 +576,9 @@ function alertsBlock(rows: RepoRow[], selfService: boolean, prefill?: string): s
           ? `<strong>Add an alert email by ${t(due, "date")}, or Guardian will pause protection.</strong>`
           : "<strong>No alert email set.</strong> Without one, you won't get status notifications. Guardian can't tell you when a build fails or your app is about to expire, and the first sign of trouble could be your app not opening. Add one below. Guardian only emails you when something needs you.";
   const wait = pending.length
-    ? `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Cloudflare sent a link to that inbox (check spam too). Click it, then come back here.</p>
+    ? ses()
+      ? `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Guardian sent a link to that inbox (check spam too). Click it to turn on alerts.</p>`
+      : `<p class="hint" style="margin:10px 0 0">Confirm <strong>${pending.map(esc).join(", ")}</strong>: Cloudflare sent a link to that inbox (check spam too). Click it, then come back here.</p>
 <form method="post" action="/apps/alerts/check" data-busy="Checking..." class="f"><button class="primary">I've verified it</button></form>`
     : "";
   const noEmail = !emails.length && !pending.length;
@@ -674,6 +681,23 @@ function githubSteps(): string {
 <ol style="margin:6px 0 0;padding-left:22px"><li>Pick the account your app is in. If your app is at github.com/my-org/Trio, pick my-org.</li><li>Choose <strong>Only select repositories</strong>.</li><li>Pick every app you want protected, like Trio, LoopWorkspace or LoopFollow. You can pick more than one.</li><li>Press Install.</li></ol>`;
 }
 
+// The page the link in Guardian's confirmation email opens (Amazon SES only).
+export function confirmPage(step: "ask" | "done" | "expired"): Response {
+  const inner =
+    step === "ask"
+      ? `<h1 style="margin:0 0 12px;font-size:34px">Confirm your email address</h1>
+<p style="margin:0 0 20px">Press the button to get Guardian's emails about your apps.</p>
+<form method="post" data-busy="Confirming..."><button class="primary">Confirm my address</button></form>`
+      : step === "done"
+        ? `<h1 style="margin:0 0 12px;font-size:34px">You're all set</h1>
+<p style="margin:0 0 20px">Guardian will email you about your apps at this address.</p>
+<p style="margin:0"><a class="btn primary" href="/apps">Open my Guardian page</a></p>`
+        : `<h1 style="margin:0 0 12px;font-size:34px">This link has expired</h1>
+<p style="margin:0 0 20px">Open your Guardian page and enter your email again to get a new link.</p>
+<p style="margin:0"><a class="btn primary" href="/apps">Open my Guardian page</a></p>`;
+  return layout("Confirm your email · OS-AID Guardian", `<main class="wrap" style="padding-top:16px;max-width:640px">\n${inner}\n</main>`, null);
+}
+
 // "Check why my build failed": the GitHub steps, then on to the install.
 export function checkStartPage(): Response {
   const body = `<main class="wrap" style="padding-top:16px;max-width:640px">
@@ -699,7 +723,7 @@ ${error ? `<p class="notice">${esc(error)}</p>` : ""}
 <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email" style="width:100%">
 ${githubSteps()}
 <button class="primary" style="margin-top:14px">Continue to GitHub</button></form>
-<p class="hint">After that, Cloudflare, which runs Guardian, will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
+<p class="hint">After that, ${linkFrom()} will email you a one-time link to confirm this address. Guardian only emails you about your apps.</p>
 </section>
 </main>`;
   return layout("Set up · OS-AID Guardian", body, null);
@@ -714,7 +738,7 @@ export function alertsDefaultedPage(login: string, apps: number, email: string, 
 <p style="margin:0 0 20px">Guardian is now protecting ${apps === 1 ? "your app" : `your ${apps} apps`}.</p>
 <section class="alerts">
 <p style="margin:0">Alerts will go to <strong>${esc(email)}</strong>, the public email on your GitHub profile. Guardian emails you when a build fails, when your app is about to expire, or when it had to start a build for you.</p>
-${verified ? "" : `<p style="margin:12px 0 0"><strong>Cloudflare, which runs Guardian, has sent that address a one-time link to confirm it.</strong> Click the link to turn on alerts (check spam too). Until you do, Guardian can't email you.</p>`}
+${verified ? "" : `<p style="margin:12px 0 0"><strong>${linkFrom()} has sent that address a one-time link to confirm it.</strong> Click the link to turn on alerts (check spam too). Until you do, Guardian can't email you.</p>`}
 <details class="sched" style="margin-top:16px"><summary>Use a different email</summary>
 <form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
 ${emailField()}
@@ -739,7 +763,7 @@ ${
   prefill
     ? `<form method="post" action="/apps/alerts" data-busy="Saving...">
 <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" aria-label="Alert email" value="${esc(prefill)}" style="width:100%">
-<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. When you press Continue, Cloudflare, which runs Guardian, will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>
+<p class="hint">We filled in the public email from your GitHub profile. Change it if you want alerts to go somewhere else. When you press Continue, ${linkFrom()} will email that address a one-time link to confirm it. Click the link to turn on alerts. Guardian only emails you about your apps.</p>
 <button class="primary" style="margin-top:12px">Continue</button></form>
 </section>`
     : `<form method="post" action="/apps/alerts" data-busy="Saving..." class="f">
